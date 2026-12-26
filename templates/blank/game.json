@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "id": "{{ID}}",
+  "name": "{{NAME}}",
+  "version": "0.1.0",
+  "abi": 2,
+  "targets": ["aarch64"],
+  "tier": "modern",
+  "fps": 60,
+  "screens": ["hd", "4:3", "3:2", "16:9"],
+  "buttons": ["dpad"],
+  "memory": { "heap": "32K", "stack": "8K" }
+}

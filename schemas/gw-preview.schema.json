@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/abxys-games/abxys-sdk/schemas/gw-preview.schema.json",
+  "title": "gw preview --json",
+  "description": "Output of gw preview --json. The errors of gw test and gw pack appear with their own codes; uploaded is false then. With --card nothing is uploaded and card says where the game was copied.",
+  "type": "object",
+  "required": [
+    "gw",
+    "command",
+    "ok",
+    "exit_code",
+    "result",
+    "errors"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "gw": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+"
+    },
+    "command": {
+      "const": "preview"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "exit_code": {
+      "enum": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "result": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "project",
+            "id",
+            "version",
+            "tests",
+            "uploaded",
+            "size",
+            "handhelds",
+            "cannot_play",
+            "gnw",
+            "page"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "previous_version": {
+              "type": "string",
+              "description": "The version that was in game.json before gw raised it above the last upload, or above the copy on the card with --card."
+            },
+            "tests": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Tests that passed."
+            },
+            "uploaded": {
+              "type": "boolean"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "handhelds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The player's handhelds that get this preview. Empty: none is bound to the account yet."
+            },
+            "cannot_play": {
+              "type": "array",
+              "description": "The player's handhelds that cannot play this version and why: system (ABXYS on it is too old), code (not built for it) or screen (too small).",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "reason"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "card": {
+              "type": "object",
+              "description": "With --card: the card the game was copied to.",
+              "required": [
+                "id",
+                "handheld",
+                "system",
+                "file",
+                "copied",
+                "ejected"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "handheld": {
+                  "type": "string"
+                },
+                "system": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string",
+                  "description": "The file on the card."
+                },
+                "copied": {
+                  "type": "boolean",
+                  "description": "Written and read back."
+                },
+                "ejected": {
+                  "type": "boolean",
+                  "description": "False: the player ejects the card on the computer before taking it out."
+                }
+              }
+            },
+            "gnw": {
+              "type": "boolean",
+              "description": "There is a Game & Watch version to download at page."
+            },
+            "page": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/problem"
+      }
+    }
+  },
+  "$defs": {
+    "problem": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z]+\\.[a-z_]+$"
+        },
+        "message": {
+          "type": "string"
+        },
+        "fix": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

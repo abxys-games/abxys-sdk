@@ -1,0 +1,22 @@
+# 存档：每局结束时保存局数和最高分，重新开机后还在；
+# 存档写到一半断电时，上一次的存档仍然完好（A/B 双份存档）
+press start
+wait 110             # 一直向右撞墙，第 72 帧结束
+expect state == 2
+expect plays == 1
+restart
+wait 1
+expect state == 0
+expect plays == 1
+press start
+wait 110
+expect plays == 2
+powercut             # 下一次存档写到一半断电，然后自动重新开机
+press start
+wait 110             # 这一局结束时存档断电
+wait 1
+expect state == 0
+expect plays == 2
+press start
+wait 110
+expect plays == 3

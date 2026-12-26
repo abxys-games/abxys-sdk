@@ -1,0 +1,11 @@
+# 种子 1 时第一个苹果在 (13, 16)，蛇头从 (12, 11) 向右走，每 6 帧走一格
+press start          # 第 0、1 帧
+wait 5               # 第 6 帧走一格，蛇头到 (13, 11)
+hold down 1          # 转向下
+wait 29              # 第 12–36 帧向下走 5 格，第 36 帧吃到苹果
+expect sound eat     # 这段时间里播过吃苹果的音效
+expect head_x == 13
+expect head_y == 16
+expect score == 1
+expect length == 4
+snapshot eating

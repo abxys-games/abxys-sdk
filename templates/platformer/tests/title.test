@@ -1,0 +1,9 @@
+# 标题画面，按 START 开始；主角站在起点的地面上
+wait 30
+snapshot title
+expect state == 0
+press start
+expect state == 1
+expect y == 208
+expect on_ground == 1
+expect score == 0

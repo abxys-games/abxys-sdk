@@ -1,0 +1,278 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/abxys-games/abxys-sdk/schemas/gw-setup.schema.json",
+  "title": "gw setup --json",
+  "description": "Output of gw setup --json. doctor is the same result as gw doctor's, taken after installing.",
+  "type": "object",
+  "required": [
+    "gw",
+    "command",
+    "ok",
+    "exit_code",
+    "result",
+    "errors"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "gw": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+"
+    },
+    "command": {
+      "const": "setup"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "exit_code": {
+      "enum": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "result": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "tools_dir",
+            "installed",
+            "downloaded",
+            "doctor"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "tools_dir": {
+              "type": "string"
+            },
+            "installed": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The packages installed by this run."
+            },
+            "downloaded": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Bytes."
+            },
+            "doctor": {
+              "type": "object",
+              "required": [
+                "host",
+                "tools_dir",
+                "checks",
+                "summary"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "host": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]+/[a-z0-9]+$"
+                },
+                "tools_dir": {
+                  "type": "string"
+                },
+                "checks": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "$ref": "#/$defs/check"
+                  }
+                },
+                "summary": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "warn",
+                    "fail"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "ok": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "warn": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "fail": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/problem"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "exit_code": {
+            "const": 0
+          },
+          "errors": {
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "exit_code": {
+            "enum": [
+              1,
+              2,
+              3
+            ]
+          },
+          "errors": {
+            "minItems": 1
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "problem": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z]+\\.[a-z_]+$"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fix": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "required": [
+        "name",
+        "purpose",
+        "required",
+        "status"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "warn",
+            "fail"
+          ]
+        },
+        "want": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "fix": {
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "ok"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "message"
+                  ]
+                },
+                {
+                  "required": [
+                    "fix"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "message",
+              "fix"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "fail"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "required": {
+                "const": true
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

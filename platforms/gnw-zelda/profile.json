@@ -1,0 +1,15 @@
+{
+  "id": "gnw-zelda",
+  "name": "Game & Watch: The Legend of Zelda",
+  "profile": "armv7em-dp",
+  "screen": [320, 240],
+  "tiers": ["classic"],
+  "buttons": ["up", "down", "left", "right", "a", "b", "start", "select"],
+  "audio": {"rate": 22050, "channels": 1},
+  "effects": 1,
+  "draw_budget": 1300000,
+  "draw_costs": "gnw",
+  "game_ram": 741376,
+  "max_stack": 32768,
+  "stock_system": true
+}

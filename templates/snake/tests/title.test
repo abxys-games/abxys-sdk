@@ -1,0 +1,8 @@
+# 标题画面，按 START 开始
+wait 30
+snapshot title
+expect state == 0
+expect best == 0
+press start
+expect state == 1
+expect length == 3

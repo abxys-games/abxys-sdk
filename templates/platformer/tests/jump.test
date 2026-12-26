@@ -1,0 +1,12 @@
+# 按 A 起跳，最高约 56 像素，能跳上 3 格高的砖块，站上去吃到上面的金币
+press start
+hold right 20
+hold a+right 1       # A 只在按下的那一帧起跳
+expect sound jump    # 起跳的音效
+wait 10
+expect on_ground == 0
+hold right 20
+expect y == 160      # 站在砖块上
+expect on_ground == 1
+expect score == 2
+snapshot bricks

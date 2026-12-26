@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/abxys-games/abxys-sdk/schemas/gw-inspect.schema.json",
+  "title": "gw inspect --json",
+  "description": "Contents of a .gwp game package as reported by gw inspect --json. The outer object is shared by all gw commands.",
+  "type": "object",
+  "required": ["gw", "command", "ok", "exit_code", "result", "errors"],
+  "additionalProperties": false,
+  "properties": {
+    "gw": { "type": "string" },
+    "command": { "const": "inspect" },
+    "ok": { "type": "boolean" },
+    "exit_code": { "enum": [0, 1, 2, 3] },
+    "result": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["file", "size", "header", "signature", "sections", "code", "assets"],
+          "additionalProperties": false,
+          "properties": {
+            "file": { "type": "string" },
+            "size": { "type": "integer", "minimum": 0 },
+            "header": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "required": ["abi", "id", "name", "version", "fps", "tier", "width", "height", "buttons", "heap", "stack"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "abi": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2 },
+                    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$" },
+                    "name": { "type": "string", "minLength": 1, "maxLength": 31 },
+                    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+                    "fps": { "enum": [30, 60] },
+                    "tier": { "enum": ["classic", "modern"] },
+                    "width": { "type": "integer" },
+                    "height": { "type": "integer" },
+                    "buttons": { "type": "array", "items": { "enum": ["up", "down", "left", "right", "a", "b", "start", "select", "x", "y", "l1", "r1"] } },
+                    "heap": { "type": "integer", "minimum": 0 },
+                    "stack": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              ]
+            },
+            "signature": {
+              "description": "Platform signature: missing (no signature section, older gw), unsigned (placeholder written by gw pack), valid (signed with an ABXYS key), personal (a preview its maker uploaded, not reviewed), unknown_key, invalid (changed after signing).",
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "required": ["status", "key_id"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "status": { "enum": ["missing", "unsigned", "valid", "player", "personal", "unknown_key", "invalid"] },
+                    "key_id": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              ]
+            },
+            "sections": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["type", "profile", "offset", "size", "crc32", "crc_ok", "mem_size"],
+                "additionalProperties": false,
+                "properties": {
+                  "type": { "type": "string", "pattern": "^(code|reloc|cover|cover2x|assets|assets-classic|screens|records|signature|unknown-[0-9]+)$" },
+                  "profile": { "type": "string" },
+                  "offset": { "type": "integer", "multipleOf": 32 },
+                  "size": { "type": "integer", "minimum": 0 },
+                  "crc32": { "type": "string", "pattern": "^0x[0-9a-f]{8}$" },
+                  "crc_ok": { "type": "boolean" },
+                  "mem_size": { "type": "integer", "minimum": 0 }
+                }
+              }
+            },
+            "code": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "required": ["entry", "image_size", "bss_size", "init_count", "text_size", "relocations"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "entry": { "type": "integer" },
+                    "image_size": { "type": "integer", "minimum": 0 },
+                    "bss_size": { "type": "integer", "minimum": 0 },
+                    "init_count": { "type": "integer", "minimum": 0 },
+                    "text_size": { "type": "integer", "minimum": 0 },
+                    "relocations": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              ]
+            },
+            "assets": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["name", "type", "size"],
+                "additionalProperties": false,
+                "properties": {
+                  "name": { "type": "string", "minLength": 1, "maxLength": 23 },
+                  "type": { "enum": ["image", "palette", "sound", "data", "map", "font", "smooth font", ""] },
+                  "size": { "type": "integer", "minimum": 0 }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "message"],
+        "additionalProperties": false,
+        "properties": {
+          "code": { "type": "string" },
+          "message": { "type": "string" },
+          "fix": { "type": "string" }
+        }
+      }
+    }
+  }
+}

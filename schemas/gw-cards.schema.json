@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/abxys-games/abxys-sdk/schemas/gw-cards.schema.json",
+  "title": "gw cards --json",
+  "description": "Output of gw cards --json: the handheld cards plugged into this computer. Without any card ok is false with cards.none. Ask the player before copying to one of them.",
+  "type": "object",
+  "required": [
+    "gw",
+    "command",
+    "ok",
+    "exit_code",
+    "result",
+    "errors"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "gw": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+"
+    },
+    "command": {
+      "const": "cards"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "exit_code": {
+      "enum": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "result": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "project",
+            "cards"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "project": {
+              "type": "string",
+              "description": "The project the cards were checked for, empty outside a project."
+            },
+            "cards": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "volume",
+                  "path",
+                  "handheld",
+                  "system",
+                  "source",
+                  "gwgo",
+                  "abi",
+                  "games",
+                  "package",
+                  "free_mb",
+                  "ready",
+                  "problem"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "The number for gw preview --card. Empty: not recognized."
+                  },
+                  "volume": {
+                    "type": "string",
+                    "description": "The card's name on this computer."
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "handheld": {
+                    "type": "string",
+                    "description": "The handheld's name, empty when unknown."
+                  },
+                  "system": {
+                    "type": "string",
+                    "description": "gwgo, Knulli, muOS, ROCKNIX or Game & Watch, empty when unknown."
+                  },
+                  "source": {
+                    "enum": [
+                      "",
+                      "handheld",
+                      "files"
+                    ],
+                    "description": "handheld: the handheld wrote it on the card. files: worked out from the files on the card."
+                  },
+                  "gwgo": {
+                    "type": "string",
+                    "description": "The gwgo version on the handheld, empty when unknown."
+                  },
+                  "abi": {
+                    "type": "string"
+                  },
+                  "games": {
+                    "type": "string",
+                    "description": "The folder on the card for games."
+                  },
+                  "package": {
+                    "enum": [
+                      "",
+                      "universal",
+                      "gnw-zelda"
+                    ]
+                  },
+                  "free_mb": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "ready": {
+                    "type": "boolean",
+                    "description": "The game can be copied to this card."
+                  },
+                  "problem": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "$ref": "#/$defs/problem"
+                      }
+                    ],
+                    "description": "Why it cannot be copied and what to do."
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/problem"
+      }
+    }
+  },
+  "$defs": {
+    "problem": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z]+\\.[a-z_]+$"
+        },
+        "message": {
+          "type": "string"
+        },
+        "fix": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

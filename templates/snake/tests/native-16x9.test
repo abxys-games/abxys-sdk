@@ -1,0 +1,8 @@
+# 原生 16:9（1280×720、1080p 的屏和电视，分数在场地两边）：开局走两格，状态和别的画面相同，只是排版不同
+# （3:2 的画面是其他脚本的截图：没写 screen 的脚本在 RG34XX 上运行，用原生 3:2）
+screen native 16:9
+press start
+wait 11              # 第 6、12 帧各走一格，蛇头到 (14, 11)
+expect head_x == 14
+expect head_y == 11
+snapshot playing-16x9

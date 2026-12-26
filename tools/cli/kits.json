@@ -1,0 +1,86 @@
+{
+  "darwin/arm64 aarch64-none-elf": {
+    "name": "arm-gnu-toolchain-14.3.rel1-darwin-arm64-min-aarch64-none-elf",
+    "file": "arm-gnu-toolchain-14.3.rel1-darwin-arm64-min-aarch64-none-elf-c9f9a25f.tar.bz2",
+    "sha256": "c9f9a25fed30f839466b81b7fb656e5c3acf625c376635f56aec45672fd0f591",
+    "size": 24038948,
+    "unpacked": 85336801
+  },
+  "darwin/arm64 arm-none-eabi": {
+    "name": "arm-gnu-toolchain-14.3.rel1-darwin-arm64-min-arm-none-eabi",
+    "file": "arm-gnu-toolchain-14.3.rel1-darwin-arm64-min-arm-none-eabi-915197b4.tar.bz2",
+    "sha256": "915197b4fe853eb574585614c5b5c87ea8826d5ef3710de9a07f80b876e266a5",
+    "size": 16365355,
+    "unpacked": 51709864
+  },
+  "darwin/arm64 desktop": {
+    "name": "desktop-1-darwin-arm64",
+    "file": "desktop-1-darwin-arm64-6f7301f7.tar.bz2",
+    "sha256": "6f7301f7cccc4c103dcc782c7285668e32b81c1fbd7435caedbe84f8f52656a0",
+    "size": 1663805,
+    "unpacked": 6756116
+  },
+  "darwin/arm64 video": {
+    "name": "video-1-darwin-arm64",
+    "file": "video-1-darwin-arm64-a05670f7.tar.bz2",
+    "sha256": "a05670f7d4d37c341c7d08a84d750de7db589f59ed37c7e00565127f7edfc23c",
+    "size": 1705585,
+    "unpacked": 3852499
+  },
+  "linux/amd64 aarch64-none-elf": {
+    "name": "arm-gnu-toolchain-14.3.rel1-x86_64-min-aarch64-none-elf",
+    "file": "arm-gnu-toolchain-14.3.rel1-x86_64-min-aarch64-none-elf-c4045022.tar.bz2",
+    "sha256": "c4045022f2e78faa2238e25d93c60d508b94937b42339e6db4aeccdde62ab64b",
+    "size": 25716964,
+    "unpacked": 87730385
+  },
+  "linux/amd64 arm-none-eabi": {
+    "name": "arm-gnu-toolchain-14.3.rel1-x86_64-min-arm-none-eabi",
+    "file": "arm-gnu-toolchain-14.3.rel1-x86_64-min-arm-none-eabi-4308d9fa.tar.bz2",
+    "sha256": "4308d9fa783302728109260bd69f3d2111297bec6e8f937cc9394d7b067f8cc2",
+    "size": 18162903,
+    "unpacked": 54596624
+  },
+  "linux/amd64 desktop": {
+    "name": "desktop-1-linux-x86_64",
+    "file": "desktop-1-linux-x86_64-86599cf8.tar.bz2",
+    "sha256": "86599cf85b0d03b311bc558eb6730b4c5bbfe3f75c4c1d7ecb824e18477ae654",
+    "size": 39828585,
+    "unpacked": 111348752
+  },
+  "linux/amd64 video": {
+    "name": "video-1-linux-x86_64",
+    "file": "video-1-linux-x86_64-474aa300.tar.bz2",
+    "sha256": "474aa300d2fa5f0c824f8e45c2d83c4cb2eeb66ede0c33f3add41ff599f48813",
+    "size": 2061032,
+    "unpacked": 4926187
+  },
+  "linux/arm64 aarch64-none-elf": {
+    "name": "arm-gnu-toolchain-14.3.rel1-aarch64-min-aarch64-none-elf",
+    "file": "arm-gnu-toolchain-14.3.rel1-aarch64-min-aarch64-none-elf-eab12b0f.tar.bz2",
+    "sha256": "eab12b0f1ad9c5b46db7e71cd227bf2eb9eff46ec474ebdda9446d450a5fbdeb",
+    "size": 25823986,
+    "unpacked": 86933217
+  },
+  "linux/arm64 arm-none-eabi": {
+    "name": "arm-gnu-toolchain-14.3.rel1-aarch64-min-arm-none-eabi",
+    "file": "arm-gnu-toolchain-14.3.rel1-aarch64-min-arm-none-eabi-273708b6.tar.bz2",
+    "sha256": "273708b6431f61797baacf7254002a250dbc6f27014253ba920229812c988fa5",
+    "size": 18218567,
+    "unpacked": 53705928
+  },
+  "linux/arm64 desktop": {
+    "name": "desktop-1-linux-aarch64",
+    "file": "desktop-1-linux-aarch64-354921ce.tar.bz2",
+    "sha256": "354921ce451fae2bee4d0f308ac0c964a850e5a2bade8426279b4e42a76b1ecd",
+    "size": 36966335,
+    "unpacked": 117731087
+  },
+  "linux/arm64 video": {
+    "name": "video-1-linux-aarch64",
+    "file": "video-1-linux-aarch64-8ca94349.tar.bz2",
+    "sha256": "8ca94349aec534f3e5f6b1b40b4edb20f4445c28a10c40ac2aaf511b1cf60d12",
+    "size": 1935275,
+    "unpacked": 3871659
+  }
+}

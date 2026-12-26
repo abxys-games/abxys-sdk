@@ -1,0 +1,8 @@
+# 在坑前起跳，越过坑走到终点旗就过关
+press start
+hold right 60
+hold a+right 1
+hold right 150
+expect state == 2
+expect score == 2
+snapshot win

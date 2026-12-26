@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/abxys-games/abxys-sdk/schemas/gw-test.schema.json",
+  "title": "gw test --json",
+  "description": "Report of gw test --json. The outer object is shared by all gw commands.",
+  "type": "object",
+  "required": ["gw", "command", "ok", "exit_code", "result", "errors"],
+  "additionalProperties": false,
+  "properties": {
+    "gw": { "type": "string" },
+    "command": { "const": "test" },
+    "ok": { "type": "boolean" },
+    "exit_code": { "enum": [0, 1, 2, 3] },
+    "result": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["project", "tests", "summary"],
+          "additionalProperties": false,
+          "properties": {
+            "notes": { "type": "array", "items": { "type": "string" }, "description": "Hints that do not affect the result, for example that AGENTS.md is older than this gw." },
+            "project": { "type": "string" },
+            "tests": { "type": "array", "items": { "$ref": "#/$defs/test" } },
+            "summary": {
+              "type": "object",
+              "required": ["passed", "failed"],
+              "additionalProperties": false,
+              "properties": {
+                "passed": { "type": "integer", "minimum": 0 },
+                "failed": { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "message"],
+        "additionalProperties": false,
+        "properties": {
+          "code": { "type": "string", "pattern": "^[a-z]+\\.[a-z_]+$" },
+          "message": { "type": "string", "minLength": 1 },
+          "fix": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "test": {
+      "type": "object",
+      "required": ["kind", "name", "file", "passed", "frames", "restarts", "updated", "failures", "log"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["unit", "script"], "description": "unit: one GW_TEST in tests/<name>_test.c, named <file stem>/<test name>; script: one tests/<name>.test" },
+        "name": { "type": "string" },
+        "file": { "type": "string" },
+        "passed": { "type": "boolean" },
+        "frames": { "type": "integer", "minimum": 0 },
+        "restarts": { "type": "integer", "minimum": 0 },
+        "updated": { "type": "array", "items": { "type": "string" } },
+        "failures": { "type": "array", "items": { "$ref": "#/$defs/failure" } },
+        "values": { "type": "array", "items": { "type": "string" }, "description": "Lines written by the print and watch commands: the frame number and the exported values." },
+        "sheets": { "type": "array", "items": { "type": "string" }, "description": "Pictures written by the sheet command: several frames side by side, for looking at animation." },
+        "peak": {
+          "description": "Test scripts only: the highest resource use while the script ran (the maximum over restarts).",
+          "type": "object",
+          "required": ["draw", "draw_frame", "draw_restarts", "draw_budget", "heap", "heap_size"],
+          "additionalProperties": false,
+          "properties": {
+            "draw": { "type": "integer", "minimum": 0, "description": "Most drawing in one frame, in drawing units (sdk/src/core/gw_render.h)." },
+            "draw_frame": { "type": "integer", "minimum": 0 },
+            "draw_restarts": { "type": "integer", "minimum": 0 },
+            "draw_budget": { "type": "integer", "minimum": 0, "description": "The platform's drawing budget per frame at the game's frame rate." },
+            "draw_parts": {
+              "type": "array",
+              "maxItems": 5,
+              "description": "The most expensive kinds of drawing in that frame, most expensive first.",
+              "items": {
+                "type": "object",
+                "required": ["what", "calls", "units"],
+                "additionalProperties": false,
+                "properties": {
+                  "what": { "type": "string", "minLength": 1 },
+                  "asset": { "type": "string", "minLength": 1 },
+                  "blended": { "type": "boolean" },
+                  "calls": { "type": "integer", "minimum": 1 },
+                  "units": { "type": "integer", "minimum": 0 }
+                }
+              }
+            },
+            "heap": { "type": "integer", "minimum": 0, "description": "Highest heap use in bytes, including images and sounds the system cached for the game." },
+            "heap_size": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "draw_highest": {
+          "description": "Test scripts only: the frame that used the largest share of the drawing budget on any of the screens the script ran on.",
+          "type": "object",
+          "required": ["percent", "frame", "on"],
+          "additionalProperties": false,
+          "properties": {
+            "percent": { "type": "integer", "minimum": 0 },
+            "frame": { "type": "integer", "minimum": 0 },
+            "on": { "type": "string", "minLength": 1 }
+          }
+        },
+        "log": { "type": "array", "items": { "type": "string" } }
+      },
+      "if": { "properties": { "passed": { "const": true } } },
+      "then": { "properties": { "failures": { "maxItems": 0 } } },
+      "else": { "properties": { "failures": { "minItems": 1 } } }
+    },
+    "failure": {
+      "type": "object",
+      "required": ["line", "frame", "restarts", "command", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string", "description": "unit tests: the source file of the failed check" },
+        "line": { "type": "integer", "minimum": 0, "description": "line in the test script, or in file for unit tests" },
+        "frame": { "type": "integer", "minimum": 0, "description": "frames run since the last (re)start" },
+        "restarts": { "type": "integer", "minimum": 0 },
+        "command": { "type": "string" },
+        "message": { "type": "string" },
+        "expected": { "type": "string" },
+        "actual": { "type": "string" },
+        "image": { "type": "string" },
+        "golden": { "type": "string" },
+        "diff": { "type": "string" }
+      }
+    }
+  }
+}

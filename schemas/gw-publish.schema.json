@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/abxys-games/abxys-sdk/schemas/gw-publish.schema.json",
+  "title": "gw publish --json",
+  "description": "Output of gw publish --json. The errors of gw test and gw pack appear with their own codes; uploaded is false then. An uploaded game is only a draft: the player opens url and submits it. With --status nothing is uploaded and submissions says what became of the earlier ones.",
+  "type": "object",
+  "required": [
+    "gw",
+    "command",
+    "ok",
+    "exit_code",
+    "result",
+    "errors"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "gw": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+"
+    },
+    "command": {
+      "const": "publish"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "exit_code": {
+      "enum": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "result": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "project",
+            "id",
+            "version",
+            "tests",
+            "uploaded",
+            "url",
+            "gnw",
+            "source",
+            "media",
+            "published",
+            "submissions"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "previous_version": {
+              "type": "string",
+              "description": "The version that was in game.json before gw raised it above the published one."
+            },
+            "tests": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Tests that passed."
+            },
+            "uploaded": {
+              "type": "boolean"
+            },
+            "url": {
+              "type": "string",
+              "description": "Where the player looks at the draft and taps Submit for review. Empty when nothing was uploaded."
+            },
+            "gnw": {
+              "type": "boolean",
+              "description": "The Game & Watch version was uploaded too."
+            },
+            "source": {
+              "type": "boolean",
+              "description": "The game's source was uploaded with it (store.json has \"source\": true, or the game is a remix): other players can remix it."
+            },
+            "media": {
+              "type": "string",
+              "description": "The directory with the demo video, the screenshots and the key art that were uploaded."
+            },
+            "published": {
+              "type": "string",
+              "description": "The latest published version, empty before the first one."
+            },
+            "submissions": {
+              "type": "array",
+              "description": "With --status: the latest ones first.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "number",
+                  "version",
+                  "state",
+                  "url",
+                  "submitted_at",
+                  "decided_at",
+                  "reasons",
+                  "note"
+                ],
+                "properties": {
+                  "number": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "enum": [
+                      "draft",
+                      "pending",
+                      "approved",
+                      "rejected",
+                      "withdrawn"
+                    ]
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "submitted_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "decided_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "reasons": {
+                    "type": "array",
+                    "description": "Why it was sent back.",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "code",
+                        "en",
+                        "zh"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "en": {
+                          "type": "string"
+                        },
+                        "zh": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "note": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "What the reviewer wrote to the player."
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/problem"
+      }
+    }
+  },
+  "$defs": {
+    "problem": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z]+\\.[a-z_]+$"
+        },
+        "message": {
+          "type": "string"
+        },
+        "fix": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/abxys-games/abxys-sdk/schemas/gw-login.schema.json",
+  "title": "gw login --json",
+  "description": "Output of gw login --json. pending: show url and code to the player, who confirms the code on a phone; then run gw login again.",
+  "type": "object",
+  "required": [
+    "gw",
+    "command",
+    "ok",
+    "exit_code",
+    "result",
+    "errors"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "gw": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+"
+    },
+    "command": {
+      "const": "login"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "exit_code": {
+      "enum": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "result": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "enum": [
+                "logged_in",
+                "pending"
+              ]
+            },
+            "url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "code": {
+              "type": "string",
+              "pattern": "^[0-9]{6}$"
+            },
+            "expires_in": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Seconds until the code expires."
+            }
+          },
+          "if": {
+            "properties": {
+              "status": {
+                "const": "pending"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "url",
+              "code",
+              "expires_in"
+            ]
+          }
+        }
+      ]
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/problem"
+      }
+    }
+  },
+  "$defs": {
+    "problem": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z]+\\.[a-z_]+$"
+        },
+        "message": {
+          "type": "string"
+        },
+        "fix": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "id": "rg34xx",
+  "name": "Anbernic RG34XX",
+  "profile": "aarch64",
+  "screen": [720, 480],
+  "tiers": ["classic", "modern"],
+  "buttons": ["up", "down", "left", "right", "a", "b", "start", "select", "x", "y", "l1", "r1", "l2", "r2"],
+  "audio": {"rate": 22050, "channels": 1},
+  "effects": 2,
+  "draw_budget": 1200000,
+  "game_ram": 16777216,
+  "max_stack": 32768,
+  "rumble": true,
+  "tv_output": true,
+  "features": ["store"]
+}

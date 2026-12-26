@@ -1,0 +1,7 @@
+# 第一帧的画面，然后按住右键 10 帧，小人向右走 20 像素
+wait 1
+snapshot start
+expect x == 112
+hold right 10
+expect x == 132
+expect y == 112

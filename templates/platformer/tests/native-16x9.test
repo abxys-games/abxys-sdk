@@ -1,0 +1,8 @@
+# 原生 16:9（1280×720、1080p 的屏和电视：关卡在中间，两边露出天空）；走法和 walk.test 相同
+# （3:2 的画面是其他脚本的截图：没写 screen 的脚本在 RG34XX 上运行，用原生 3:2）
+screen native 16:9
+press start
+hold right 40
+expect x == 98
+expect score == 1
+snapshot walk-16x9

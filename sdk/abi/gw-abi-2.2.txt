@@ -1,0 +1,887 @@
+== gw/gw.h
+#ifndef GW_H
+#define GW_H
+#include "gw_api.h"
+#include "gw_math.h"
+GW_EXTERN_C_BEGIN
+extern const gw_api *gw;
+void game_init(void);
+void game_update(void);
+void game_render(void);
+void game_event(gw_event ev, uint32_t arg);
+#define GW_SCREEN_HEIGHT 240
+#define GW_RGB(r,g,b) ((gw_color)((((uint32_t)(r) & 0xFFu) << 16) | (((uint32_t)(g) & 0xFFu) << 8) | ((uint32_t)(b) & 0xFFu)))
+#define GW_BLACK GW_RGB(0x00, 0x00, 0x00)
+#define GW_DARK_GRAY GW_RGB(0x55, 0x55, 0x60)
+#define GW_LIGHT_GRAY GW_RGB(0xAA, 0xAA, 0xB4)
+#define GW_WHITE GW_RGB(0xFF, 0xFF, 0xFF)
+#define GW_RED GW_RGB(0xE8, 0x38, 0x38)
+#define GW_ORANGE GW_RGB(0xF8, 0x90, 0x30)
+#define GW_YELLOW GW_RGB(0xF8, 0xE0, 0x48)
+#define GW_GREEN GW_RGB(0x48, 0xC8, 0x48)
+#define GW_DARK_GREEN GW_RGB(0x20, 0x78, 0x40)
+#define GW_CYAN GW_RGB(0x48, 0xD0, 0xE8)
+#define GW_BLUE GW_RGB(0x30, 0x60, 0xE0)
+#define GW_NAVY GW_RGB(0x18, 0x28, 0x78)
+#define GW_PURPLE GW_RGB(0x90, 0x48, 0xC8)
+#define GW_PINK GW_RGB(0xF0, 0x70, 0xB8)
+#define GW_BROWN GW_RGB(0xA0, 0x68, 0x30)
+static inline gw_rect gw_make_rect(int32_t x, int32_t y, int32_t w, int32_t h)
+{
+gw_rect r = {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+return r;
+}
+static inline void gw_clear(gw_color c) { gw->gfx->clear(c); }
+static inline void gw_fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, gw_color c)
+{
+gw->gfx->fill_rect(gw_make_rect(x, y, w, h), c);
+}
+static inline void gw_set_clip(int32_t x, int32_t y, int32_t w, int32_t h)
+{
+gw->gfx->set_clip(gw_make_rect(x, y, w, h));
+}
+static inline int32_t gw_width(void) { return (int32_t)gw->sys->screen_width(); }
+static inline int32_t gw_height(void) { return (int32_t)gw->sys->screen_height(); }
+static inline void gw_reset_clip(void) { gw_set_clip(0, 0, gw_width(), gw_height()); }
+static inline void gw_text(int32_t x, int32_t y, const char *text, gw_color c)
+{
+gw->gfx->draw_text(0, x, y, text, c);
+}
+void gw_textf(int32_t x, int32_t y, gw_color c, const char *fmt, ...)
+__attribute__((format(printf, 4, 5)));
+static inline void gw_text_font(gw_handle font, int32_t x, int32_t y, const char *text, gw_color c)
+{
+gw->gfx->draw_text(font, x, y, text, c);
+}
+void gw_textf_font(gw_handle font, int32_t x, int32_t y, gw_color c, const char *fmt, ...)
+__attribute__((format(printf, 5, 6)));
+int32_t gw_text_width(gw_handle font, const char *text);
+static inline void gw_image(gw_handle image, uint32_t frame, int32_t x, int32_t y, uint32_t flags)
+{
+gw->gfx->draw_image(image, frame, x, y, flags);
+}
+static inline void gw_tiles(gw_handle tiles, const uint8_t *map, uint32_t map_w, uint32_t map_h,
+int32_t x, int32_t y)
+{
+gw->gfx->draw_tiles(tiles, map, map_w, map_h, x, y);
+}
+static inline void gw_pixel(int32_t x, int32_t y, gw_color c) { gw->gfx->fill_rect(gw_make_rect(x, y, 1, 1), c); }
+static inline void gw_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, gw_color c)
+{
+gw->gfx->draw_line(x0, y0, x1, y1, c);
+}
+static inline void gw_draw_rect(int32_t x, int32_t y, int32_t w, int32_t h, gw_color c)
+{
+gw->gfx->draw_rect(gw_make_rect(x, y, w, h), c);
+}
+static inline void gw_draw_circle(int32_t cx, int32_t cy, int32_t r, gw_color c) { gw->gfx->draw_circle(cx, cy, r, c, 0); }
+static inline void gw_fill_circle(int32_t cx, int32_t cy, int32_t r, gw_color c) { gw->gfx->draw_circle(cx, cy, r, c, 1); }
+static inline void gw_fill_triangle(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, gw_color c)
+{
+gw->gfx->fill_triangle(x0, y0, x1, y1, x2, y2, c);
+}
+static inline void gw_set_origin(int32_t x, int32_t y) { gw->gfx->set_origin(x, y); }
+static inline void gw_blend_alpha(uint32_t alpha) { gw->gfx->set_blend(GW_BLEND_ALPHA, alpha); }
+static inline void gw_blend_add(uint32_t alpha) { gw->gfx->set_blend(GW_BLEND_ADD, alpha); }
+static inline void gw_blend_multiply(uint32_t alpha) { gw->gfx->set_blend(GW_BLEND_MULTIPLY, alpha); }
+static inline void gw_blend_none(void) { gw->gfx->set_blend(GW_BLEND_NONE, 255); }
+static inline int32_t gw_image_width(gw_handle image)
+{
+gw_image_info info = {0, 0, 0, 0};
+(void)gw->gfx->image_info(image, &info);
+return info.width;
+}
+static inline int32_t gw_image_height(gw_handle image)
+{
+gw_image_info info = {0, 0, 0, 0};
+(void)gw->gfx->image_info(image, &info);
+return info.height;
+}
+static inline uint32_t gw_image_frames(gw_handle image)
+{
+gw_image_info info = {0, 0, 0, 0};
+(void)gw->gfx->image_info(image, &info);
+return info.frames;
+}
+static inline gw_image_draw gw_image_draw_at(int32_t x, int32_t y)
+{
+gw_image_draw d = {sizeof(gw_image_draw), x, y, {0, 0, 0, 0}, 0, 0, 0, 0, 0, 0, 0};
+return d;
+}
+static inline void gw_image_ex(gw_handle image, uint32_t frame, const gw_image_draw *draw)
+{
+gw->gfx->draw_image_ex(image, frame, draw);
+}
+static inline void gw_image_tinted(gw_handle image, uint32_t frame, int32_t x, int32_t y, uint32_t flags, gw_color color)
+{
+gw_image_draw d = gw_image_draw_at(x, y);
+d.flags = flags | GW_DRAW_TINT;
+d.tint = color;
+gw->gfx->draw_image_ex(image, frame, &d);
+}
+static inline void gw_image_part(gw_handle image, uint32_t frame, int32_t sx, int32_t sy, int32_t sw, int32_t sh, int32_t x,
+int32_t y)
+{
+gw_image_draw d = gw_image_draw_at(x, y);
+d.src = gw_make_rect(sx, sy, sw, sh);
+gw->gfx->draw_image_ex(image, frame, &d);
+}
+static inline void gw_image_rotated(gw_handle image, uint32_t frame, int32_t cx, int32_t cy, int32_t angle, gw_fixed scale)
+{
+gw_image_info info = {0, 0, 0, 0};
+(void)gw->gfx->image_info(image, &info);
+gw_image_draw d = gw_image_draw_at(cx, cy);
+d.origin_x = (int16_t)(info.width / 2);
+d.origin_y = (int16_t)(info.height / 2);
+d.scale_x = scale;
+d.scale_y = scale;
+d.angle = angle;
+gw->gfx->draw_image_ex(image, frame, &d);
+}
+static inline void gw_image_scaled(gw_handle image, uint32_t frame, int32_t x, int32_t y, gw_fixed scale)
+{
+gw_image_draw d = gw_image_draw_at(x, y);
+d.scale_x = scale;
+d.scale_y = scale;
+gw->gfx->draw_image_ex(image, frame, &d);
+}
+static inline void gw_gradient(int32_t x, int32_t y, int32_t w, int32_t h, gw_color from, gw_color to, uint32_t flags)
+{
+gw->gfx->fill_gradient(gw_make_rect(x, y, w, h), from, to, flags);
+}
+static inline void gw_draw_map(gw_handle tiles, const uint16_t *map, uint32_t map_w, uint32_t map_h, int32_t x, int32_t y)
+{
+gw_image_info info = {0, 0, 0, 0};
+gw->gfx->image_info(tiles, &info);
+gw_tile_layer l = {sizeof(gw_tile_layer), tiles, map, (uint16_t)map_w, (uint16_t)map_h,
+gw_make_rect(x, y, (int32_t)(map_w * info.width), (int32_t)(map_h * info.height)), 0, 0, 0, 0};
+gw->gfx->draw_tile_layer(&l);
+}
+static inline void gw_draw_layer(const gw_tile_layer *layer) { gw->gfx->draw_tile_layer(layer); }
+static inline gw_handle gw_canvas(uint32_t width, uint32_t height) { return gw->gfx->canvas_create(width, height); }
+static inline void gw_canvas_free(gw_handle canvas) { gw->gfx->canvas_free(canvas); }
+static inline void gw_set_target(gw_handle canvas) { gw->gfx->set_target(canvas); }
+static inline void gw_draw_canvas(gw_handle canvas, int32_t x, int32_t y)
+{
+gw_image_draw d = gw_image_draw_at(x, y);
+gw->gfx->draw_canvas(canvas, &d);
+}
+static inline void gw_draw_canvas_ex(gw_handle canvas, const gw_image_draw *draw) { gw->gfx->draw_canvas(canvas, draw); }
+static inline void gw_draw_pixels(const gw_color *pixels, uint32_t width, uint32_t height, int32_t x, int32_t y, gw_fixed scale)
+{
+gw_image_draw d = gw_image_draw_at(x, y);
+d.scale_x = scale;
+d.scale_y = scale;
+gw->gfx->draw_pixels(pixels, width, height, &d);
+}
+static inline uint32_t gw_screen_mode(void) { return gw->sys->info(GW_INFO_SCREEN_MODE); }
+static inline uint32_t gw_density(void) { return gw->sys->info(GW_INFO_DENSITY); }
+static inline const char *gw_device(void) { return gw->sys->device(); }
+static inline void gw_fill_shape(const gw_shape *s) { gw->gfx->fill_shape(s); }
+static inline gw_shape gw_shape_new(uint32_t kind, gw_color c)
+{
+gw_shape s;
+uint8_t *p = (uint8_t *)&s;
+for (uint32_t i = 0; i < sizeof(s); i++) {
+p[i] = 0;
+}
+s.size = sizeof(s);
+s.kind = (uint8_t)kind;
+s.color0 = c;
+return s;
+}
+static inline gw_shape gw_shape_rect(gw_fixed x, gw_fixed y, gw_fixed w, gw_fixed h, gw_fixed r, gw_color c)
+{
+gw_shape s = gw_shape_new(GW_SHAPE_RECT, c);
+s.x0 = x;
+s.y0 = y;
+s.x1 = x + w;
+s.y1 = y + h;
+s.radius = r;
+return s;
+}
+static inline gw_shape gw_shape_circle(gw_fixed cx, gw_fixed cy, gw_fixed r, gw_color c)
+{
+gw_shape s = gw_shape_new(GW_SHAPE_CIRCLE, c);
+s.x0 = cx;
+s.y0 = cy;
+s.radius = r;
+return s;
+}
+static inline gw_shape gw_shape_glow(gw_fixed cx, gw_fixed cy, gw_fixed r, gw_color c)
+{
+gw_shape s = gw_shape_circle(cx, cy, r, c);
+s.feather = r;
+s.edge_curve = GW_CURVE_EASE_IN;
+return s;
+}
+static inline gw_shape gw_shape_line(gw_fixed x0, gw_fixed y0, gw_fixed x1, gw_fixed y1, gw_fixed width, gw_color c)
+{
+gw_shape s = gw_shape_new(GW_SHAPE_LINE, c);
+s.x0 = x0;
+s.y0 = y0;
+s.x1 = x1;
+s.y1 = y1;
+s.radius = width / 2;
+return s;
+}
+static inline gw_handle gw_canvas_hd(uint32_t width, uint32_t height) { return gw->gfx->canvas_create_hd(width, height); }
+static inline void gw_canvas_blur(gw_handle canvas, gw_fixed radius) { gw->gfx->canvas_blur(canvas, radius); }
+static inline gw_handle gw_asset(const char *name) { return gw->assets->open(name); }
+static inline int32_t gw_preload(gw_handle asset) { return gw->assets->preload(asset); }
+static inline void gw_preload_all(uint32_t count)
+{
+for (gw_handle h = 1; h <= count; h++) {
+(void)gw->assets->preload(h);
+}
+}
+void gw_use_palette(gw_handle palette);
+static inline uint32_t gw_held(void) { return gw->input->held(); }
+static inline uint32_t gw_pressed(void) { return gw->input->pressed(); }
+static inline uint32_t gw_released(void) { return gw->input->released(); }
+static inline void gw_play_sfx(gw_handle sound, uint32_t channel, uint32_t volume)
+{
+(void)gw->audio->play_sfx(sound, channel, volume);
+}
+static inline void gw_play_music(gw_handle music, uint32_t loop) { (void)gw->audio->play_music(music, loop); }
+static inline void gw_stop_music(void) { gw->audio->stop_music(); }
+static inline void gw_set_music_volume(uint32_t volume) { gw->audio->set_music_volume(volume); }
+static inline void gw_play_sfx_pitch(gw_handle sound, uint32_t channel, uint32_t volume, gw_fixed pitch)
+{
+gw_sfx s = {sizeof(gw_sfx), channel, volume, pitch, 0, 0, 0};
+(void)gw->audio->play_sfx_ex(sound, &s);
+}
+static inline int32_t gw_play_sfx_auto(gw_handle sound, uint32_t volume)
+{
+gw_sfx s = {sizeof(gw_sfx), GW_CHANNEL_AUTO, volume, 0, 0, 0, 0};
+return gw->audio->play_sfx_ex(sound, &s);
+}
+static inline void gw_loop_sfx(gw_handle sound, uint32_t channel, uint32_t volume)
+{
+gw_sfx s = {sizeof(gw_sfx), channel, volume, 0, 0, GW_SOUND_LOOP, 0};
+(void)gw->audio->play_sfx_ex(sound, &s);
+}
+static inline void gw_stop_sfx(uint32_t channel) { gw->audio->stop_sfx(channel); }
+static inline void gw_set_sfx(uint32_t channel, uint32_t volume, gw_fixed pitch) { gw->audio->set_sfx(channel, volume, pitch); }
+static inline uint32_t gw_sfx_playing(uint32_t channel) { return gw->audio->sfx_playing(channel); }
+static inline int32_t gw_play_sfx_ex(gw_handle sound, const gw_sfx *sfx) { return gw->audio->play_sfx_ex(sound, sfx); }
+static inline void gw_pause_music(void) { gw->audio->pause_music(1); }
+static inline void gw_resume_music(void) { gw->audio->pause_music(0); }
+static inline uint32_t gw_music_position(void) { return gw->audio->music_position(); }
+static inline uint32_t gw_music_playing(void) { return gw->audio->music_playing(); }
+static inline void gw_fade_music(uint32_t volume, uint32_t frames) { gw->audio->fade_music(volume, frames); }
+static inline void gw_play_music_fade(gw_handle music, uint32_t loop, uint32_t fade_frames)
+{
+gw_music m = {sizeof(gw_music), loop ? GW_SOUND_LOOP : 0u, 0, fade_frames};
+(void)gw->audio->play_music_ex(music, &m);
+}
+static inline void gw_play_music_at(gw_handle music, uint32_t loop, uint32_t start_ms)
+{
+gw_music m = {sizeof(gw_music), loop ? GW_SOUND_LOOP : 0u, start_ms, 0};
+(void)gw->audio->play_music_ex(music, &m);
+}
+static inline uint32_t gw_frame(void) { return gw->time->frame(); }
+static inline uint32_t gw_random(void) { return gw->time->random(); }
+static inline uint32_t gw_random_below(uint32_t n) { return (uint32_t)(((uint64_t)gw_random() * n) >> 32); }
+static inline int32_t gw_save(uint32_t slot, const void *data, uint32_t len)
+{
+return gw->storage->save(slot, data, len);
+}
+static inline int32_t gw_load(uint32_t slot, void *data, uint32_t len)
+{
+return gw->storage->load(slot, data, len);
+}
+#define GW_EFFECTS_BASIC 1u
+#define GW_EFFECTS_ENHANCED 2u
+static inline uint32_t gw_info(uint32_t key) { return GW_HAS(gw->sys, info) ? gw->sys->info(key) : 0; }
+static inline uint32_t gw_effects(void)
+{
+uint32_t level = gw_info(GW_INFO_EFFECTS);
+return level != 0 ? level : GW_EFFECTS_BASIC;
+}
+static inline int gw_recording(void) { return gw_info(GW_INFO_RECORDING) != 0; }
+static inline void gw_log(const char *text) { gw->debug->log(text); }
+void gw_logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static inline void gw_export_int(const char *key, int32_t value)
+{
+gw->debug->export_state(key, &value, sizeof(value));
+}
+GW_EXTERN_C_END
+#include "kit/anim.h"
+#include "kit/camera.h"
+#include "kit/collide.h"
+#include "kit/fx.h"
+#include "kit/input.h"
+#include "kit/light.h"
+#include "kit/map.h"
+#include "kit/move.h"
+#include "kit/save.h"
+#include "kit/scene.h"
+#include "kit/text.h"
+#include "kit/ui.h"
+#endif
+== gw/gw_api.h
+#ifndef GW_API_H
+#define GW_API_H
+#include "gw_common.h"
+GW_EXTERN_C_BEGIN
+typedef uint32_t gw_handle;
+typedef uint32_t gw_color;
+typedef int32_t gw_fixed;
+typedef struct gw_rect {
+int16_t x, y, w, h;
+} gw_rect;
+typedef uint32_t gw_event;
+#define GW_EVENT_INIT 1u
+#define GW_EVENT_UPDATE 2u
+#define GW_EVENT_RENDER 3u
+#define GW_EVENT_SUSPEND 4u
+#define GW_EVENT_RESUME 5u
+#define GW_EVENT_LOW_BATTERY 6u
+#define GW_EVENT_EXIT_REQUESTED 7u
+#define GW_EVENT_SHUTDOWN 8u
+#define GW_EVENT_MENU_CLOSED 9u
+#define GW_BUTTON_UP (1u << 0)
+#define GW_BUTTON_DOWN (1u << 1)
+#define GW_BUTTON_LEFT (1u << 2)
+#define GW_BUTTON_RIGHT (1u << 3)
+#define GW_BUTTON_A (1u << 4)
+#define GW_BUTTON_B (1u << 5)
+#define GW_BUTTON_START (1u << 6)
+#define GW_BUTTON_SELECT (1u << 7)
+#define GW_BUTTON_X (1u << 8)
+#define GW_BUTTON_Y (1u << 9)
+#define GW_BUTTON_L1 (1u << 10)
+#define GW_BUTTON_R1 (1u << 11)
+#define GW_BUTTON_L2 (1u << 12)
+#define GW_BUTTON_R2 (1u << 13)
+#define GW_HAS(table,field) \
+((table)->size >= offsetof(__typeof__(*(table)), field) + sizeof((table)->field))
+#define GW_FLIP_X (1u << 0)
+#define GW_FLIP_Y (1u << 1)
+#define GW_DRAW_TINT (1u << 2)
+#define GW_DRAW_KEYED (1u << 3)
+#define GW_DRAW_SUBPIXEL (1u << 4)
+#define GW_DRAW_SMOOTH (1u << 5)
+#define GW_COLOR_KEY ((gw_color)0xFF00FF)
+#define GW_GRADIENT_HORIZONTAL (1u << 0)
+#define GW_GRADIENT_DITHER (1u << 1)
+#define GW_TILE_INDEX 0x0FFFu
+#define GW_TILE_FLIP_X 0x1000u
+#define GW_TILE_FLIP_Y 0x2000u
+#define GW_TILES_WRAP (1u << 0)
+typedef struct gw_tile_layer {
+uint32_t size;
+gw_handle tiles;
+const uint16_t *map;
+uint16_t map_w, map_h;
+gw_rect dest;
+int32_t scroll_x, scroll_y;
+const int16_t *line_scroll;
+uint32_t flags;
+} gw_tile_layer;
+#define GW_BLEND_NONE 0u
+#define GW_BLEND_ALPHA 1u
+#define GW_BLEND_ADD 2u
+#define GW_BLEND_MULTIPLY 3u
+typedef struct gw_image_info {
+uint16_t width, height;
+uint16_t frames;
+uint16_t reserved;
+} gw_image_info;
+typedef struct gw_image_draw {
+uint32_t size;
+int32_t x, y;
+gw_rect src;
+int16_t origin_x, origin_y;
+gw_fixed scale_x, scale_y;
+int32_t angle;
+uint32_t flags;
+gw_color tint;
+} gw_image_draw;
+#define GW_SCREEN_PIXEL 0u
+#define GW_SCREEN_HD 1u
+#define GW_SCREEN_NATIVE 2u
+#define GW_SHAPE_RECT 0u
+#define GW_SHAPE_CIRCLE 1u
+#define GW_SHAPE_LINE 2u
+#define GW_SHAPE_TRIANGLE 3u
+#define GW_PAINT_SOLID 0u
+#define GW_PAINT_LINEAR 1u
+#define GW_PAINT_RADIAL 2u
+#define GW_CURVE_LINEAR 0u
+#define GW_CURVE_SMOOTH 1u
+#define GW_CURVE_EASE_OUT 2u
+#define GW_CURVE_EASE_IN 3u
+typedef struct gw_shape {
+uint32_t size;
+uint8_t kind;
+uint8_t paint;
+uint8_t edge_curve;
+uint8_t paint_curve;
+gw_fixed x0, y0, x1, y1, x2, y2;
+gw_fixed radius;
+gw_fixed stroke;
+gw_fixed feather;
+gw_color color0, color1;
+uint8_t fade0, fade1;
+uint8_t reserved[2];
+gw_fixed gx0, gy0, gx1, gy1;
+} gw_shape;
+typedef struct gw_gfx_api {
+uint32_t size;
+void (*clear)(gw_color color);
+void (*fill_rect)(gw_rect rect, gw_color color);
+void (*set_clip)(gw_rect rect);
+void (*set_palette)(const gw_color *colors, uint32_t first, uint32_t count);
+void (*draw_image)(gw_handle image, uint32_t frame, int32_t x, int32_t y, uint32_t flags);
+void (*draw_text)(gw_handle font, int32_t x, int32_t y, const char *text, gw_color color);
+void (*draw_tiles)(gw_handle tiles, const uint8_t *map, uint32_t map_w, uint32_t map_h,
+int32_t x, int32_t y);
+void (*set_origin)(int32_t x, int32_t y);
+void (*set_blend)(uint32_t mode, uint32_t alpha);
+void (*draw_line)(int32_t x0, int32_t y0, int32_t x1, int32_t y1, gw_color color);
+void (*draw_rect)(gw_rect rect, gw_color color);
+void (*draw_circle)(int32_t cx, int32_t cy, int32_t r, gw_color color, uint32_t fill);
+void (*fill_triangle)(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, gw_color color);
+int32_t (*image_info)(gw_handle image, gw_image_info *info);
+void (*draw_image_ex)(gw_handle image, uint32_t frame, const gw_image_draw *draw);
+gw_handle (*canvas_create)(uint32_t width, uint32_t height);
+void (*canvas_free)(gw_handle canvas);
+void (*set_target)(gw_handle canvas);
+void (*draw_canvas)(gw_handle canvas, const gw_image_draw *draw);
+void (*draw_pixels)(const gw_color *pixels, uint32_t width, uint32_t height, const gw_image_draw *draw);
+void (*fill_gradient)(gw_rect rect, gw_color from, gw_color to, uint32_t flags);
+void (*draw_tile_layer)(const gw_tile_layer *layer);
+int32_t (*text_width)(gw_handle font, const char *text);
+gw_handle (*canvas_create_hd)(uint32_t width, uint32_t height);
+void (*fill_shape)(const gw_shape *shape);
+void (*canvas_blur)(gw_handle canvas, gw_fixed radius);
+} gw_gfx_api;
+#define GW_FONT_WIDTH 6
+#define GW_FONT_HEIGHT 8
+#define GW_FONT_LARGE 0xFFFF0001u
+#define GW_FONT_LARGE_WIDTH 12
+#define GW_FONT_LARGE_HEIGHT 16
+typedef struct gw_input_api {
+uint32_t size;
+uint32_t (*held)(void);
+uint32_t (*pressed)(void);
+uint32_t (*released)(void);
+} gw_input_api;
+#define GW_CHANNEL_AUTO 0xFFFFFFFFu
+#define GW_SOUND_LOOP (1u << 0)
+typedef struct gw_sfx {
+uint32_t size;
+uint32_t channel;
+uint32_t volume;
+gw_fixed pitch;
+int32_t pan;
+uint32_t flags;
+uint32_t priority;
+} gw_sfx;
+typedef struct gw_music {
+uint32_t size;
+uint32_t flags;
+uint32_t start_ms;
+uint32_t fade_frames;
+} gw_music;
+typedef struct gw_audio_api {
+uint32_t size;
+int32_t (*play_sfx)(gw_handle sound, uint32_t channel, uint32_t volume);
+void (*stop_sfx)(uint32_t channel);
+int32_t (*play_music)(gw_handle music, uint32_t loop);
+void (*stop_music)(void);
+void (*set_volume)(uint32_t volume);
+void (*set_music_volume)(uint32_t volume);
+int32_t (*play_sfx_ex)(gw_handle sound, const gw_sfx *sfx);
+void (*set_sfx)(uint32_t channel, uint32_t volume, gw_fixed pitch);
+uint32_t (*sfx_playing)(uint32_t channel);
+int32_t (*play_music_ex)(gw_handle music, const gw_music *params);
+void (*pause_music)(uint32_t paused);
+uint32_t (*music_position)(void);
+uint32_t (*music_playing)(void);
+void (*fade_music)(uint32_t volume, uint32_t frames);
+} gw_audio_api;
+typedef struct gw_assets_api {
+uint32_t size;
+gw_handle (*open)(const char *name);
+void (*close)(gw_handle asset);
+int32_t (*read)(gw_handle asset, uint32_t offset, void *buf, uint32_t len);
+uint32_t (*length)(gw_handle asset);
+int32_t (*preload)(gw_handle asset);
+} gw_assets_api;
+typedef struct gw_storage_api {
+uint32_t size;
+int32_t (*load)(uint32_t slot, void *buf, uint32_t len);
+int32_t (*save)(uint32_t slot, const void *buf, uint32_t len);
+} gw_storage_api;
+typedef struct gw_time_api {
+uint32_t size;
+uint32_t (*frame)(void);
+uint32_t (*random)(void);
+uint32_t (*seed)(void);
+} gw_time_api;
+typedef struct gw_mem_api {
+uint32_t size;
+void *(*alloc)(uint32_t bytes);
+void (*free)(void *ptr);
+uint32_t (*heap_free)(void);
+} gw_mem_api;
+typedef struct gw_sys_api {
+uint32_t size;
+void (*request_exit)(void);
+uint32_t (*screen_width)(void);
+uint32_t (*screen_height)(void);
+uint32_t (*buttons_available)(void);
+uint32_t (*info)(uint32_t key);
+const char *(*device)(void);
+} gw_sys_api;
+#define GW_INFO_EFFECTS 1u
+#define GW_INFO_DRAW_BUDGET 2u
+#define GW_INFO_DRAW_LAST 3u
+#define GW_INFO_RECORDING 4u
+#define GW_INFO_DENSITY 5u
+#define GW_INFO_SCREEN_MODE 6u
+typedef struct gw_debug_api {
+uint32_t size;
+void (*log)(const char *text);
+uint32_t (*cycles)(void);
+void (*export_state)(const char *key, const void *data, uint32_t len);
+} gw_debug_api;
+typedef struct gw_api {
+uint16_t abi_major;
+uint16_t abi_minor;
+uint32_t size;
+const gw_gfx_api *gfx;
+const gw_input_api *input;
+const gw_audio_api *audio;
+const gw_assets_api *assets;
+const gw_storage_api *storage;
+const gw_time_api *time;
+const gw_mem_api *mem;
+const gw_sys_api *sys;
+const gw_debug_api *debug;
+} gw_api;
+typedef int32_t (*gw_main_fn)(const gw_api *api, gw_event ev, uint32_t arg);
+int32_t gw_main(const gw_api *api, gw_event ev, uint32_t arg);
+GW_STATIC_ASSERT(sizeof(gw_rect) == 8, "gw_rect layout");
+GW_STATIC_ASSERT(sizeof(gw_image_info) == 8, "gw_image_info layout");
+GW_STATIC_ASSERT(sizeof(gw_image_draw) == 44, "gw_image_draw layout");
+GW_STATIC_ASSERT(sizeof(gw_sfx) == 28, "gw_sfx layout");
+GW_STATIC_ASSERT(sizeof(gw_music) == 16, "gw_music layout");
+GW_STATIC_ASSERT(sizeof(gw_shape) == 72, "gw_shape layout");
+GW_STATIC_ASSERT(offsetof(gw_shape, gx0) == 56, "gw_shape.gx0 offset");
+GW_STATIC_ASSERT(offsetof(gw_api, size) == 4, "gw_api header layout");
+#if GW_TARGET_ILP32
+GW_STATIC_ASSERT(sizeof(gw_api) == 44, "gw_api layout");
+GW_STATIC_ASSERT(offsetof(gw_api, gfx) == 8, "gw_api.gfx offset");
+GW_STATIC_ASSERT(offsetof(gw_api, debug) == 40, "gw_api.debug offset");
+GW_STATIC_ASSERT(sizeof(gw_gfx_api) == 108, "gw_gfx_api layout");
+GW_STATIC_ASSERT(sizeof(gw_tile_layer) == 40, "gw_tile_layer layout");
+GW_STATIC_ASSERT(sizeof(gw_input_api) == 16, "gw_input_api layout");
+GW_STATIC_ASSERT(sizeof(gw_audio_api) == 60, "gw_audio_api layout");
+GW_STATIC_ASSERT(sizeof(gw_assets_api) == 24, "gw_assets_api layout");
+GW_STATIC_ASSERT(sizeof(gw_storage_api) == 12, "gw_storage_api layout");
+GW_STATIC_ASSERT(sizeof(gw_time_api) == 16, "gw_time_api layout");
+GW_STATIC_ASSERT(sizeof(gw_mem_api) == 16, "gw_mem_api layout");
+GW_STATIC_ASSERT(sizeof(gw_sys_api) == 28, "gw_sys_api layout");
+GW_STATIC_ASSERT(sizeof(gw_debug_api) == 16, "gw_debug_api layout");
+#endif
+GW_EXTERN_C_END
+#endif
+== gw/gw_common.h
+#ifndef GW_COMMON_H
+#define GW_COMMON_H
+#include <stddef.h>
+#include <stdint.h>
+#ifdef __cplusplus
+#define GW_STATIC_ASSERT(cond,msg) static_assert(cond, msg)
+#define GW_EXTERN_C_BEGIN extern "C" {
+#define GW_EXTERN_C_END }
+#else
+#define GW_STATIC_ASSERT(cond,msg) _Static_assert(cond, msg)
+#define GW_EXTERN_C_BEGIN
+#define GW_EXTERN_C_END
+#endif
+#define GW_ABI_MAJOR 2u
+#define GW_ABI_MINOR 2u
+#define GW_TIER_CLASSIC 0u
+#define GW_TIER_MODERN 1u
+#define GW_PROFILE_ANY 0u
+#define GW_PROFILE_ARMV7EM_DP 1u
+#define GW_PROFILE_AARCH64 2u
+#if UINTPTR_MAX == 0xFFFFFFFFu
+#define GW_TARGET_ILP32 1
+#else
+#define GW_TARGET_ILP32 0
+#endif
+#endif
+== gw/gw_math.h
+#ifndef GW_MATH_H
+#define GW_MATH_H
+#include "gw_api.h"
+GW_EXTERN_C_BEGIN
+#define GW_FX_ONE 65536
+#define GW_FX_HALF 32768
+#define GW_FX(x) ((gw_fixed)((x) * 65536.0))
+static inline gw_fixed gw_fx_from_int(int32_t v) { return (gw_fixed)((uint32_t)v << 16); }
+static inline int32_t gw_fx_floor(gw_fixed v) { return v >> 16; }
+static inline int32_t gw_fx_round(gw_fixed v) { return (v + GW_FX_HALF) >> 16; }
+static inline gw_fixed gw_fx_mul(gw_fixed a, gw_fixed b) { return (gw_fixed)(((int64_t)a * b) >> 16); }
+static inline gw_fixed gw_fx_div(gw_fixed a, gw_fixed b)
+{
+return b == 0 ? 0 : (gw_fixed)(((int64_t)a * GW_FX_ONE) / b);
+}
+static inline gw_fixed gw_fx_abs(gw_fixed v) { return v < 0 ? -v : v; }
+#define GW_ANGLE_FULL 4096
+#define GW_ANGLE_HALF 2048
+#define GW_ANGLE_QUARTER 1024
+gw_fixed gw_sin(int32_t angle);
+gw_fixed gw_cos(int32_t angle);
+int32_t gw_atan2(int32_t y, int32_t x);
+uint32_t gw_isqrt(uint32_t v);
+gw_fixed gw_fx_sqrt(gw_fixed v);
+#define GW_PI 3.14159265358979f
+float gw_sinf(float x);
+float gw_cosf(float x);
+float gw_atan2f(float y, float x);
+float gw_sqrtf(float x);
+typedef struct gw_rng {
+uint32_t s[4];
+} gw_rng;
+void gw_rng_seed(gw_rng *rng, uint32_t seed);
+uint32_t gw_rng_next(gw_rng *rng);
+uint32_t gw_rng_below(gw_rng *rng, uint32_t n);
+int32_t gw_rng_range(gw_rng *rng, int32_t lo, int32_t hi);
+GW_EXTERN_C_END
+#endif
+== gw/gwa.h
+#ifndef GW_GWA_H
+#define GW_GWA_H
+#include "gw_common.h"
+GW_EXTERN_C_BEGIN
+#define GWA_DIR_MAGIC 0x53415747u
+#define GWA_NAME_LEN 24u
+#define GWA_TYPE_IMAGE 1u
+#define GWA_TYPE_PALETTE 2u
+#define GWA_TYPE_SOUND 3u
+#define GWA_TYPE_DATA 4u
+#define GWA_TYPE_MAP 5u
+#define GWA_TYPE_FONT 6u
+typedef struct gwa_dir {
+uint32_t magic;
+uint32_t count;
+} gwa_dir;
+typedef struct gwa_entry {
+char name[GWA_NAME_LEN];
+uint32_t type;
+uint32_t offset;
+uint32_t size;
+} gwa_entry;
+#define GWA_IMAGE_MAGIC 0x4D495747u
+#define GWA_IMAGE_PAL_MAGIC 0x50495747u
+typedef struct gwa_image {
+uint32_t magic;
+uint16_t width;
+uint16_t height;
+uint16_t frames;
+uint16_t first_char;
+} gwa_image;
+#define GWA_IMAGE_RGBA_MAGIC 0x41495747u
+typedef struct gwa_image_variant {
+uint8_t density;
+uint8_t reserved[3];
+uint32_t offset;
+uint32_t size;
+} gwa_image_variant;
+#define GWA_MAP_MAGIC 0x504D5747u
+typedef struct gwa_map {
+uint32_t magic;
+uint16_t width;
+uint16_t height;
+uint16_t objects;
+uint16_t reserved;
+} gwa_map;
+typedef struct gwa_map_object {
+uint8_t kind;
+uint8_t reserved;
+uint16_t col, row;
+} gwa_map_object;
+#define GWA_FONT_MAGIC 0x4E465747u
+typedef struct gwa_font {
+uint32_t magic;
+uint16_t height;
+uint16_t glyphs;
+uint16_t missing;
+uint16_t reserved;
+} gwa_font;
+typedef struct gwa_font_glyph {
+uint32_t code;
+uint32_t offset;
+uint8_t width;
+uint8_t advance;
+uint16_t reserved;
+} gwa_font_glyph;
+#define GWA_PALETTE_MAGIC 0x4C505747u
+typedef struct gwa_palette {
+uint32_t magic;
+uint16_t first;
+uint16_t count;
+} gwa_palette;
+#define GWA_SOUND_MAGIC 0x4E535747u
+#define GWA_SOUND_RATE 22050u
+#define GWA_SOUND_BLOCK 256u
+#define GWA_SOUND_SFX 1u
+#define GWA_SOUND_MUSIC 2u
+typedef struct gwa_sound {
+uint32_t magic;
+uint32_t sample_count;
+uint16_t sample_rate;
+uint16_t block_size;
+uint16_t kind;
+uint16_t loop_block;
+} gwa_sound;
+typedef struct gwa_sound_block {
+int16_t predictor;
+uint8_t step_index;
+uint8_t reserved;
+} gwa_sound_block;
+#define GWA_SOUND_BLOCK_SAMPLES(block_size) (((block_size) - 4u) * 2u)
+GW_STATIC_ASSERT(sizeof(gwa_dir) == 8, "gwa_dir layout");
+GW_STATIC_ASSERT(sizeof(gwa_entry) == 36, "gwa_entry layout");
+GW_STATIC_ASSERT(sizeof(gwa_image) == 12, "gwa_image layout");
+GW_STATIC_ASSERT(sizeof(gwa_image_variant) == 12, "gwa_image_variant layout");
+GW_STATIC_ASSERT(sizeof(gwa_sound) == 16, "gwa_sound layout");
+GW_STATIC_ASSERT(sizeof(gwa_sound_block) == 4, "gwa_sound_block layout");
+GW_STATIC_ASSERT(sizeof(gwa_palette) == 8, "gwa_palette layout");
+GW_STATIC_ASSERT(sizeof(gwa_map) == 12, "gwa_map layout");
+GW_STATIC_ASSERT(sizeof(gwa_map_object) == 6, "gwa_map_object layout");
+GW_STATIC_ASSERT(sizeof(gwa_font) == 12, "gwa_font layout");
+GW_STATIC_ASSERT(sizeof(gwa_font_glyph) == 12, "gwa_font_glyph layout");
+GW_EXTERN_C_END
+#endif
+== gw/gwp.h
+#ifndef GW_GWP_H
+#define GW_GWP_H
+#include "gw_common.h"
+GW_EXTERN_C_BEGIN
+#define GWP_MAGIC 0x4B505747u
+#define GWP_FORMAT 1u
+#define GWP_ID_LEN 64u
+#define GWP_NAME_LEN 32u
+#define GWP_SECTION_ALIGN 32u
+#define GWP_COVER_WIDTH 128u
+#define GWP_COVER_HEIGHT 128u
+#define GWP_COVER_2X_WIDTH 256u
+#define GWP_COVER_2X_HEIGHT 256u
+#define GWP_SECTION_CODE 1u
+#define GWP_SECTION_RELOC 2u
+#define GWP_SECTION_COVER 3u
+#define GWP_SECTION_ASSETS 4u
+#define GWP_SECTION_COVER_2X 5u
+#define GWP_SECTION_SIGNATURE 6u
+#define GWP_SECTION_ASSETS_CLASSIC 7u
+#define GWP_SECTION_SCREENS 8u
+#define GWP_SIG_NONE 0u
+#define GWP_SIG_ECDSA_P256 1u
+typedef struct gwp_code {
+uint32_t entry;
+uint32_t image_size;
+uint32_t bss_size;
+uint32_t init_array;
+uint32_t init_count;
+uint32_t reserved[3];
+} gwp_code;
+typedef struct gwp_signature {
+uint32_t algorithm;
+uint32_t key_id;
+uint8_t signature[64];
+uint8_t reserved[56];
+} gwp_signature;
+#define GWP_SCREENS_HD (1u << 0)
+#define GWP_SCREENS_DEVICES 8u
+typedef struct gwp_screens {
+uint32_t flags;
+char native[GWP_SCREENS_DEVICES][16];
+} gwp_screens;
+typedef struct gwp_header {
+uint32_t magic;
+uint16_t format;
+uint16_t header_size;
+uint16_t abi_major;
+uint16_t abi_minor;
+char id[GWP_ID_LEN];
+char name[GWP_NAME_LEN];
+uint16_t version[3];
+uint8_t fps;
+uint8_t tier;
+uint16_t width;
+uint16_t height;
+uint32_t buttons;
+uint32_t heap_size;
+uint32_t stack_size;
+uint32_t section_count;
+uint32_t section_offset;
+uint32_t header_crc32;
+} gwp_header;
+typedef struct gwp_section {
+uint32_t type;
+uint32_t profile;
+uint32_t offset;
+uint32_t size;
+uint32_t crc32;
+uint32_t mem_size;
+} gwp_section;
+GW_STATIC_ASSERT(sizeof(gwp_header) == 144, "gwp_header layout");
+GW_STATIC_ASSERT(offsetof(gwp_header, id) == 12, "gwp_header.id offset");
+GW_STATIC_ASSERT(offsetof(gwp_header, name) == 76, "gwp_header.name offset");
+GW_STATIC_ASSERT(offsetof(gwp_header, version) == 108, "gwp_header.version offset");
+GW_STATIC_ASSERT(offsetof(gwp_header, fps) == 114, "gwp_header.fps offset");
+GW_STATIC_ASSERT(offsetof(gwp_header, buttons) == 120, "gwp_header.buttons offset");
+GW_STATIC_ASSERT(offsetof(gwp_header, header_crc32) == 140, "gwp_header.header_crc32 offset");
+GW_STATIC_ASSERT(sizeof(gwp_section) == 24, "gwp_section layout");
+GW_STATIC_ASSERT(sizeof(gwp_code) == 32, "gwp_code layout");
+GW_STATIC_ASSERT(sizeof(gwp_signature) == 128, "gwp_signature layout");
+GW_STATIC_ASSERT(sizeof(gwp_screens) == 132, "gwp_screens layout");
+GW_STATIC_ASSERT(offsetof(gwp_section, crc32) == 16, "gwp_section.crc32 offset");
+GW_EXTERN_C_END
+#endif
+== gw/gwr.h
+#ifndef GW_GWR_H
+#define GW_GWR_H
+#include "gw_common.h"
+GW_EXTERN_C_BEGIN
+#define GWR_MAGIC 0x50525747u
+#define GWR_FORMAT 2u
+#define GWR_FRAMES_UNKNOWN 0xFFFFFFFFu
+#define GWR_FLAG_SAVES_INCOMPLETE 1u
+#define GWR_FLAG_EVENTS 2u
+#define GWR_FLAG_EVENTS_INCOMPLETE 4u
+#define GWR_MAX_EVENTS 64u
+typedef struct gwr_header {
+uint32_t magic;
+uint16_t format;
+uint16_t header_size;
+char game_id[64];
+uint16_t game_version[3];
+uint8_t fps;
+uint8_t flags;
+uint32_t seed;
+uint32_t save_bytes;
+uint32_t frames;
+} gwr_header;
+typedef struct gwr_save {
+uint32_t slot;
+uint32_t len;
+} gwr_save;
+typedef struct gwr_event {
+uint32_t frame;
+uint32_t event;
+} gwr_event;
+GW_STATIC_ASSERT(sizeof(gwr_header) == 92, "gwr_header layout");
+GW_STATIC_ASSERT(sizeof(gwr_event) == 8, "gwr_event layout");
+GW_STATIC_ASSERT(offsetof(gwr_header, seed) == 80, "gwr_header.seed offset");
+GW_STATIC_ASSERT(sizeof(gwr_save) == 8, "gwr_save layout");
+GW_EXTERN_C_END
+#endif

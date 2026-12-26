@@ -1,0 +1,8 @@
+# 每帧走 2 像素；起点右边第 2 格的金币顺路吃到；左边是墙，走不出画面
+press start
+hold right 40
+expect x == 98
+expect score == 1
+expect on_ground == 1
+hold left 100
+expect x == 0
