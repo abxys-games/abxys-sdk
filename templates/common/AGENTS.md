@@ -130,4 +130,4 @@ When the player says "send it to my handheld" or "I want to try it on the handhe
 
 ## Publishing on ABXYS
 
-When the player says "publish", follow `guide/publish.md`: prepare the cover, attract mode, screenshots, key art and `store.json`, then run `gw publish`. It only uploads a draft and prints an address: the player opens it, looks it over and **chooses "Submit for review" themselves**. The game is listed after we approve it. `gw publish --status` shows the result and the reason if it was rejected.
+When the player says "publish", follow `guide/publish.md`: prepare the cover, attract mode, screenshots, key art and `store.json`, then run `gw publish`. It uploads a draft and gives you a question for the player in `tell_player`. **Submit it only after they said yes to that question**: `gw publish --submit <number> --lang <zh or en>`. The game is listed after we approve it. `gw publish --status` shows the result and the reason if it was rejected.

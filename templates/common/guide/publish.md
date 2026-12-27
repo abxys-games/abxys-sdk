@@ -1,9 +1,9 @@
 # Publishing
 
-When the player says "publish": prepare the cover, attract mode, screenshots, key art and `store.json` described below, then run `gw publish`. It runs `gw test` and `gw pack`, records the demo video and uploads everything as a **draft**, and prints an address.
+When the player says "publish": prepare the cover, attract mode, screenshots, key art and `store.json` described below, then run `gw publish`. It runs `gw test` and `gw pack`, records the demo video and uploads everything as a **draft**.
 
 1. Look at the video and images in `build/publish/` first (`demo.mp4`, `shot-1.png`, `art.png`). If something isn't right, fix it and run again; the new draft replaces the old one.
-2. Say: "Open <address>, look it over and choose Submit for review." You can't submit it, and must not do it for them. An uploaded draft is not published yet.
+2. Ask the player what `tell_player` says: one question that holds everything they agree to. After a yes, run `gw publish --submit <number> --lang zh` or `--lang en`: the `number` of the draft they were asked about, and the language you speak with them (the email with the result uses it). If there is a `jam`, add `--jam <id>`: a plain yes covers it too, leave it out only if they don't want to enter. If you changed the game since, run `gw publish` again and ask again. Never submit without that yes, and don't send the player to the website to do it.
 3. The player gets an email after we have reviewed it. When they ask for the result, run `gw publish --status`. A rejected one (`rejected`) comes with the reason and the reviewer's words: explain them to the player, fix the game and run `gw publish` again.
 
 The review looks at four things: does it work (no crashes, has an attract mode); is it a copy of an existing game (name, characters, art and levels must be your own); is the content appropriate; is the information true. Games made by players can't include online play yet.
@@ -20,7 +20,7 @@ The review looks at four things: does it work (no crashes, has an attract mode);
   - Each one shows a different main feature: modes, levels, bosses, special rules, versus play. Don't use several similar pictures; people must see at a glance what sets this game apart. The first one represents the game best.
   - Something must be going on in the picture (a screen full of blocks, a boss fight), no empty scenes. The hints of the attract mode must not be visible.
   - `gw validate` checks that the reference images exist, the captions are complete and no two images are almost the same.
-- Store information: `store.json` in the project directory; it is not packed into the game. Draft it, read it to the player, and upload it once they agree.
+- Store information: `store.json` in the project directory; it is not packed into the game. Write it yourself; the player sees it on the page of the draft and can ask for changes.
 
   ```json
   {
@@ -36,11 +36,11 @@ The review looks at four things: does it work (no crashes, has an attract mode);
   - `category` is one of `action`, `adventure`, `arcade`, `platformer`, `puzzle`, `racing`, `shooter`, `sports`, `strategy`.
   - The names come from `name` (English) and `name_zh` (Chinese, optional, at most 15 characters) in `game.json`, and can't be the same as another game on ABXYS.
   - Fields ending in `_en` are in English, those ending in `_zh` in Simplified Chinese. `tagline_*` says in one sentence what is fun about it (at most 120 characters in English, 40 in Chinese). `summary_*` is the description (600 in English, 300 in Chinese): what is special about the gameplay and how much content there is. Write only what is really in the game, and no controls.
-  - Price: free by default, nothing to write. If the player wants to sell it for credits, add `"price": 300, "trial": 10`. Ask the player first; don't decide for them.
+  - Price: free by default, nothing to write. Only if the player says they want to sell it for credits, add `"price": 300, "trial": 10`.
     - `price` is 100 to 1000 credits (100 credits are 1 US dollar), and the author gets 70% of every sale. `trial` is how many minutes can be played before buying: 5, 10 or 20, and 10 if omitted.
     - The system handles the trial clock, the purchase screen and whether the game has been bought; the game does nothing. The trial minutes must show what is fun: no long cutscenes or explanations at the start.
     - A game that was listed for free can't become paid; a paid one can become free. A game with a price can't include a G&W version, because that handheld can't check purchases.
-  - Source code: not attached by default. If the player wants to let others remix the game, add `"source": true`. Ask first; don't decide for them.
+  - Source code: not attached by default. Only if the player says that others may remix the game, add `"source": true`.
     - It includes `game.json`, `store.json`, the PNGs at the top level and the files in `src/`, `assets/`, `tests/` and `tools/`, at most 32 MiB. Nothing else is included (documents, `build/`, these instruction files, hidden files). Reviewers look at it, and once the game is listed other players can get it: keep things that others must not have (passwords, private data) out of these four directories.
     - In these four directories: file names use only letters, digits and `. _ + - @` (no spaces, no Chinese), and there are no links. `src/` holds only `.c` and `.h`; `tests/` only `.c`, `.h`, `.test` and `.png`; `tools/` only scripts (`.py`, `.sh`, `.js`, `.go`, `.c`, `.h`, `.html`); `assets/` holds no documents, scripts, compiled files or files without an extension. There is no `node_modules` at any level. The cover named in `game.json` is at the top level of the project, spelled exactly as in the manifest. `gw publish` names any file that doesn't comply: rename or move it, then publish again.
     - The player gets 20% of every sale of a remix made by someone else.

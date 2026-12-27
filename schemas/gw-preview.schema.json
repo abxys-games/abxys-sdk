@@ -86,6 +86,13 @@
               },
               "description": "The player's handhelds that get this preview. Empty: none is bound to the account yet."
             },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "For the AI: what to improve in the game. The preview was sent all the same."
+            },
             "tell_player": {
               "type": "string",
               "description": "The one thing to tell the player now. Say it in the player's language and add nothing."

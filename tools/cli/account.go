@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -182,7 +183,15 @@ func removeAccountFile(name string) {
 // desktopDevice is the device description of this computer: the screen and buttons of an hd RG34XX, with
 // desktop as the model.
 func desktopDevice() map[string]any {
-	return map[string]any{"model": "desktop", "player": "gwgo", "player_version": Version, "abi": fmt.Sprintf("%d.%d", abiMajor, abiMinor),
+	// os is shown on the page where the player chooses Allow, so that they know which computer is asking.
+	system := map[string]string{"darwin": "mac", "windows": "windows"}[runtime.GOOS]
+	if system == "" {
+		system = "linux"
+		if inWSL() {
+			system = "windows"
+		}
+	}
+	return map[string]any{"model": "desktop", "os": system, "player": "gwgo", "player_version": Version, "abi": fmt.Sprintf("%d.%d", abiMajor, abiMinor),
 		"profiles": []string{"aarch64"}, "screen": []int{720, 480},
 		"buttons": []string{"up", "down", "left", "right", "a", "b", "start", "select", "x", "y", "l1", "r1"}}
 }
@@ -202,6 +211,7 @@ type pendingLogin struct {
 
 type loginResult struct {
 	Status    string `json:"status"`                // logged_in or pending
+	Account   string `json:"account,omitempty"`     // logged in with a key: the public name of the account
 	URL       string `json:"url,omitempty"`         // the page where the player chooses Allow
 	Opened    bool   `json:"opened,omitempty"`      // gw opened it in the browser of this computer
 	ExpiresIn int    `json:"expires_in,omitempty"`  // in seconds
@@ -233,6 +243,61 @@ func (c *siteClient) bindStatus() (string, *problem) {
 	return "", &p
 }
 
+func newToken() (string, *problem) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", &problem{Code: "internal.random", Message: err.Error()}
+	}
+	return "abxd_" + base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// loginWithKey logs in with a one-time key from the website: the player was signed in there when they copied the
+// sentence for their AI, so there is nothing left to allow. The key decides the account, so a sentence that came
+// from somebody else must not move this computer to their account: the player is asked first.
+func (c *siteClient) loginWithKey(key string) (*loginResult, *problem) {
+	if c.token = readToken(c.server); c.token == "" {
+		var p *problem
+		if c.token, p = newToken(); p != nil {
+			return nil, p
+		}
+		// Saved before the key is used up: if the answer gets lost, the next run finds out that this token is bound.
+		if err := writeAccountFile(tokenFile(c.server), []byte(c.token)); err != nil {
+			return nil, &problem{Code: "internal.io", Message: err.Error()}
+		}
+	}
+	var r struct {
+		Status  string `json:"status"`
+		Account string `json:"account"` // the public name of the account of the key
+		Error   string `json:"error"`
+	}
+	st, err := c.do("POST", "/api/device/bind", map[string]any{"device": desktopDevice(), "key": key}, &r)
+	switch {
+	case err != nil:
+		p := offline(err)
+		return nil, &p
+	case r.Status == "bound":
+		removeAccountFile("login.json")
+		return &loginResult{Status: loggedIn, Account: r.Account, Tell: "Connected to the ABXYS account " + r.Account + "."}, nil
+	case r.Error == "already_bound":
+		return nil, &problem{Code: "account.other_account", Message: "this computer is connected to another ABXYS account; the key is for " + r.Account,
+			Fix: "ask the player: \"This computer is connected to another ABXYS account. Switch it to " + r.Account + "?\" If yes, run 'gw logout' and then this command again. If no, carry on without the key"}
+	case r.Error == "bad_login_key":
+		// The key may have done its work already: the answer got lost, or the AI read the instructions twice.
+		st, p := c.bindStatus()
+		if p != nil {
+			return nil, p
+		}
+		if st == "bound" {
+			return &loginResult{Status: loggedIn}, nil
+		}
+		removeAccountFile(tokenFile(c.server))
+		return nil, &problem{Code: "account.key_used", Message: "this key was used already or is more than an hour old",
+			Fix: "carry on without it; when 'gw preview' says that this computer is not logged in, run 'gw login'"}
+	}
+	p := unexpected("the login", st, r.Error)
+	return nil, &p
+}
+
 // startLogin continues the last binding that is not confirmed and has not expired, or requests a new one.
 func (c *siteClient) startLogin() (*pendingLogin, *problem) {
 	if path, err := accountFile("login.json"); err == nil {
@@ -241,11 +306,11 @@ func (c *siteClient) startLogin() (*pendingLogin, *problem) {
 			return &l, nil
 		}
 	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return nil, &problem{Code: "internal.random", Message: err.Error()}
+	token, p := newToken()
+	if p != nil {
+		return nil, p
 	}
-	l := &pendingLogin{Server: c.server, Token: "abxd_" + base64.RawURLEncoding.EncodeToString(raw)}
+	l := &pendingLogin{Server: c.server, Token: token}
 	c.token = l.Token
 	var r struct {
 		Code      string `json:"code"`
@@ -376,7 +441,7 @@ func (c *siteClient) login(terminal bool, say io.Writer) (*loginResult, *problem
 				return nil, p
 			}
 			return &loginResult{Status: loginPending, URL: l.URL, Opened: l.Opened, ExpiresIn: int(left.Seconds()),
-				Tell: "Open " + l.URL + " and choose Allow."}, nil
+				Tell: "Open " + l.URL + " in the browser where you use ABXYS and choose Allow."}, nil
 		}
 		time.Sleep(time.Duration(l.Interval) * time.Second)
 	}
@@ -394,6 +459,7 @@ func isTerminal(w io.Writer) bool {
 func cmdLogin(args []string, stdout, stderr io.Writer) int {
 	fs, jsonOut := newFlagSet("login")
 	server := fs.String("server", "", "the ABXYS server (default "+siteURLs[0]+")")
+	key := fs.String("key", "", "a one-time key from the website: log in without opening a page")
 	if _, code, done := parseArgs(fs, "login", args, 0, stdout, stderr); done {
 		return code
 	}
@@ -404,7 +470,13 @@ func cmdLogin(args []string, stdout, stderr io.Writer) int {
 	if terminal {
 		say = stdout
 	}
-	res, p := siteFor(*server).login(terminal, say)
+	var res *loginResult
+	var p *problem
+	if *key != "" {
+		res, p = siteFor(*server).loginWithKey(*key)
+	} else {
+		res, p = siteFor(*server).login(terminal, say)
+	}
 	if p != nil {
 		out.fail(exitFailed, *p)
 	} else {
@@ -412,7 +484,7 @@ func cmdLogin(args []string, stdout, stderr io.Writer) int {
 	}
 	return out.write(*jsonOut, stdout, stderr, func(w io.Writer) {
 		if res != nil && res.Status == loggedIn {
-			fmt.Fprintln(w, "This computer is logged in to ABXYS.")
+			fmt.Fprintln(w, cmp.Or(res.Tell, "This computer is logged in to ABXYS."))
 		} else if res != nil {
 			fmt.Fprintf(w, "%s\nThen run 'gw login' again.\n", res.Tell)
 		}

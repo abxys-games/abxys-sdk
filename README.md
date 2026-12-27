@@ -29,7 +29,7 @@ cd my-game
 gw run                                      # play it in a window
 gw test                                     # unit tests, scripted play-throughs, reference screenshots
 gw pack                                     # build/my-game.gwp, the file a handheld runs
-gw login                                    # opens your browser: allow this computer to send games, once
+gw login                                    # opens a page: allow this computer to send games, once
 gw preview                                  # test, pack and send the game to your own handhelds
 gw cards                                    # no network on the handheld: tell which handheld the card in this computer is from
 gw preview --card <number>                  # test, pack and copy the game to that card

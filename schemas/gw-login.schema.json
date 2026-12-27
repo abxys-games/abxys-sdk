@@ -50,6 +50,10 @@
                 "pending"
               ]
             },
+            "account": {
+              "type": "string",
+              "description": "The public name of the account that this computer was just connected to with --key."
+            },
             "url": {
               "type": "string",
               "format": "uri"
@@ -65,7 +69,7 @@
             },
             "tell_player": {
               "type": "string",
-              "description": "pending: the one thing to tell the player now. Say it in the player's language and add nothing."
+              "description": "The one thing to tell the player now. Say it in the player's language and add nothing."
             }
           },
           "if": {

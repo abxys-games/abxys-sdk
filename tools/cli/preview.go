@@ -31,6 +31,7 @@ type previewResult struct {
 	Cannot    []cannotPlay `json:"cannot_play"`           // handhelds that cannot play this version, and why
 	Card      *cardCopy    `json:"card,omitempty"`        // the card it was copied to (--card)
 	GnW       bool         `json:"gnw"`                   // has a G&W version: download it from page and copy it to the card
+	Notes     []string     `json:"notes,omitempty"`       // for the AI: what to improve, not a reason to stop
 	Tell      string       `json:"tell_player,omitempty"` // the one thing to tell the player now
 	Page      string       `json:"page"`                  // my games and previews on the website
 }
@@ -106,6 +107,10 @@ func uploadProblem(c *siteClient, m *manifest, cmd string, status int, e *upload
 		return one("publish.price_low", fmt.Sprintf("a remix cannot cost less than the game it came from, which is %d credits", e.Price), fmt.Sprintf("set \"price\" in store.json to %d or more, then %s", e.Price, again))
 	case "remix_fixed":
 		return one("publish.remix_fixed", m.ID+" is already out, and which game it is a remix of cannot change after that", "put \"remix_of\" in store.json back as it was when the game came out (or remove it if it had none), then "+again)
+	case "jam_closed":
+		return one("publish.jam_closed", "the game jam does not take entries any more, or this game cannot enter it", "tell the player, and submit it without --jam if they still want to")
+	case "not_a_draft", "try_again", "no_submission":
+		return one("publish.changed", "the draft was changed or submitted somewhere else just now", "run 'gw publish --status' to see how it stands")
 	case "busy":
 		return one("publish.busy", "another upload of this game is still running", "wait a minute and "+again)
 	case "bad_package", "bad_submission", "too_big":
@@ -203,6 +208,7 @@ func cmdPreview(args []string, stdout, stderr io.Writer) int {
 	out := newOutput("preview")
 	res := &previewResult{Project: dir, Handhelds: []string{}, Updating: []string{}, Cannot: []cannotPlay{}}
 	out.Result = res
+	var m *manifest
 	finish := func() int {
 		if !out.OK {
 			what := " (nothing was uploaded)"
@@ -213,6 +219,9 @@ func cmdPreview(args []string, stdout, stderr io.Writer) int {
 		}
 		if out.OK {
 			res.Tell = tellPreview(res)
+			if m != nil && m.Cover == "" {
+				res.Notes = append(res.Notes, "the game has no cover, so it is a blank tile in the list on the handheld: draw one (see guide/publish.md) and send the game again")
+			}
 		}
 		return out.write(*jsonOut, stdout, stderr, func(w io.Writer) { printPreview(w, res) })
 	}
@@ -223,8 +232,8 @@ func cmdPreview(args []string, stdout, stderr io.Writer) int {
 		return finish()
 	}
 
-	m, p := loadManifest(dir)
-	if p != nil {
+	var p *problem
+	if m, p = loadManifest(dir); p != nil {
 		return fail(*p)
 	}
 	res.ID, res.Version = m.ID, m.Version
@@ -443,6 +452,9 @@ func printPreview(w io.Writer, r *previewResult) {
 		fmt.Fprintln(w, r.Tell)
 	} else if r.Uploaded {
 		fmt.Fprintln(w, "No handheld gets it: it is not built for them. Add them to \"targets\" in game.json and run 'gw preview' again.")
+	}
+	for _, n := range r.Notes {
+		fmt.Fprintf(w, "note: %s\n", n)
 	}
 }
 

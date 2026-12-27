@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/abxys-games/abxys-sdk/schemas/gw-publish.schema.json",
   "title": "gw publish --json",
-  "description": "Output of gw publish --json. The errors of gw test and gw pack appear with their own codes; uploaded is false then. An uploaded game is only a draft: the player opens url and submits it. With --status nothing is uploaded and submissions says what became of the earlier ones.",
+  "description": "Output of gw publish --json. The errors of gw test and gw pack appear with their own codes; uploaded is false then. An uploaded game is only a draft: ask the player what tell_player says and, after a yes, run gw publish --submit <number>, which submits that draft and uploads nothing. With --status nothing is uploaded and submissions says what became of the earlier ones.",
   "type": "object",
   "required": [
     "gw",
@@ -45,6 +45,7 @@
             "version",
             "tests",
             "uploaded",
+            "submitted",
             "url",
             "gnw",
             "source",
@@ -77,7 +78,41 @@
             },
             "url": {
               "type": "string",
-              "description": "Where the player looks at the draft and taps Submit for review. Empty when nothing was uploaded."
+              "description": "Where the player can look at the draft, and submit it too. Empty without a draft."
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The number of the draft, for gw publish --submit."
+            },
+            "submitted": {
+              "type": "boolean",
+              "description": "With --submit: the draft is waiting for review now."
+            },
+            "jam": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "title_en",
+                "title_zh"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "title_en": {
+                  "type": "string"
+                },
+                "title_zh": {
+                  "type": "string"
+                }
+              },
+              "description": "The game jam this game can enter. tell_player asks about it together with the review: after a yes, add --jam <id> to gw publish --submit."
+            },
+            "tell_player": {
+              "type": "string",
+              "description": "The one thing to tell or ask the player now. Say it in the player's language and add nothing."
             },
             "gnw": {
               "type": "boolean",

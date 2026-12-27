@@ -2,10 +2,12 @@
 
 **Talk to the player in one or two short sentences.** Give the one thing to do now, the fastest way. When a result has `tell_player`, say that in the player's language and add nothing. No list of what might happen, no explanations they didn't ask for, no commands, no error texts. Do everything else yourself.
 
+**Before the first version goes out, draw the cover** if `game.json` has none: in the list on the handheld, a game without a cover is a blank tile. Only the cover, as its item in `guide/publish.md` says; the rest of that file is for publishing. Do it before sending, so that the player doesn't wait after choosing Allow.
+
 ## Over the network
 
-1. `gw login --json`, once per computer. Before it, say: "Your browser will open an ABXYS page. Choose Allow." It waits up to a minute, so give it a time limit of 90 seconds; if it gets cut off, run it again. On `pending`, say `tell_player`, and run it again when the player is done. Never sign in for the player or ask for their sign-in code.
-2. `gw preview --json`, for every version. It tests, packs and uploads, and only the player can see the result. Don't ask beforehand whether the handheld is ready. Then say `tell_player`.
+1. `gw preview --json`, for every version. It tests, packs and uploads, and only the player can see the result. Don't ask beforehand whether the handheld is ready. Then say `tell_player`.
+2. Only if it reports `account.not_logged_in`: say "An ABXYS page will open. Choose Allow.", run `gw login --json`, then `gw preview` again. The login waits up to a minute, so give it a time limit of 90 seconds; if it gets cut off, run it again. On `pending`, say `tell_player`, and run it again when the player is done. Never sign in for the player or ask for their sign-in code.
 3. When the player wants something changed, change it and run `gw preview` again. The handheld fetches the new version by itself and keeps the save data.
 
 - `cannot_play` with the reason `code` is yours to fix: add that kind of handheld to `targets` in `game.json` and send it again.

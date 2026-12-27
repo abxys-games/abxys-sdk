@@ -16,7 +16,7 @@ import (
 )
 
 // Version is the same as the project VERSION in CMakeLists.txt, checked by a test.
-const Version = "0.2.34"
+const Version = "0.2.35"
 
 // Exit codes, the same for all commands.
 const (
@@ -46,7 +46,7 @@ func commands() []command {
 		{"logout", "log this computer out of ABXYS", cmdLogout},
 		{"new", "create a game project from a template (blank, snake or platformer)", cmdNew},
 		{"pack", "validate the game and write the .gwp game package", cmdPack},
-		{"publish", "test and pack the game, record its demo and upload it as a draft; the player submits it for review on the website (needs gw login)", cmdPublish},
+		{"publish", "test and pack the game, record its demo and upload it as a draft; --submit <number> hands the draft in for review (needs gw login)", cmdPublish},
 		{"preview", "test and pack the game, then send it to your own handhelds through ABXYS (needs gw login) or copy it to a card (--card)", cmdPreview},
 		{"remix", "fetch the source of a game on ABXYS and set it up as a new project of your own (needs gw login)", cmdRemix},
 		{"replay", "replay an input recording from the device (/system/replays/last.gwr) and print the state hash", cmdReplay},

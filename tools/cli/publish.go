@@ -2,8 +2,9 @@ package main
 
 // gw publish hands a version of a game to ABXYS for review (docs/creators.md; see docs/creator-api.md for the
 // API). It runs the tests, builds the package, records a demo video, takes the cover, screenshots and key art,
-// and uploads them with the store information in store.json. The upload is only a draft: it is submitted when
-// the player has looked at it at the given address and tapped "Submit for review".
+// and uploads them with the store information in store.json. The upload is only a draft: AI asks the
+// player whether to submit it, and gw publish --submit does that after a yes. The player can also look at it at
+// the given address and submit it there.
 
 import (
 	"bytes"
@@ -29,12 +30,23 @@ type publishResult struct {
 	Previous    string       `json:"previous_version,omitempty"` // version in game.json before gw raised it: it was not newer than the listed one
 	Tests       int          `json:"tests"`                      // number of tests passed
 	Uploaded    bool         `json:"uploaded"`
-	URL         string       `json:"url"`         // where the player looks at the draft and taps "Submit for review"
-	GnW         bool         `json:"gnw"`         // the G&W version is included
-	Source      bool         `json:"source"`      // the source is attached: other players can remix the game
-	Media       string       `json:"media"`       // directory with the demo video, screenshots and key art: look at them before handing over to the player
-	Published   string       `json:"published"`   // the latest listed version, empty if there is none
-	Submissions []submission `json:"submissions"` // --status: earlier submissions, newest first
+	Number      int          `json:"number,omitempty"`      // the number of the draft: gw publish --submit takes it
+	Submitted   bool         `json:"submitted"`             // --submit: it is waiting for review
+	URL         string       `json:"url"`                   // where the player can look at the draft
+	Jam         *jam         `json:"jam,omitempty"`         // the game jam that this game can enter: ask the player, then pass --jam
+	Tell        string       `json:"tell_player,omitempty"` // the one thing to tell or ask the player now
+	GnW         bool         `json:"gnw"`                   // the G&W version is included
+	Source      bool         `json:"source"`                // the source is attached: other players can remix the game
+	Media       string       `json:"media"`                 // directory with the demo video, screenshots and key art: look at them before handing over to the player
+	Published   string       `json:"published"`             // the latest listed version, empty if there is none
+	Submissions []submission `json:"submissions"`           // --status: earlier submissions, newest first
+}
+
+// jam is a game jam that is taking entries.
+type jam struct {
+	ID int    `json:"id"`
+	En string `json:"title_en"`
+	Zh string `json:"title_zh"`
 }
 
 // submission is one submission.
@@ -181,6 +193,9 @@ func cmdPublish(args []string, stdout, stderr io.Writer) int {
 	fs, jsonOut := newFlagSet("publish")
 	server := fs.String("server", "", "the ABXYS server (default "+siteURLs[0]+")")
 	status := fs.Bool("status", false, "upload nothing; show the drafts, the ones waiting for review and the results")
+	submit := fs.Int("submit", 0, "submit the draft with this number for review; only after the player said yes")
+	lang := fs.String("lang", "", "with --submit: the language of the email with the result, zh or en")
+	jamID := fs.Int("jam", 0, "with --submit: enter this game jam (the id that gw publish gave)")
 	pos, code, done := parseArgs(fs, "publish", args, 1, stdout, stderr)
 	if done {
 		return code
@@ -193,7 +208,7 @@ func cmdPublish(args []string, stdout, stderr io.Writer) int {
 	res := &publishResult{Project: dir, Submissions: []submission{}}
 	out.Result = res
 	finish := func() int {
-		if !out.OK && !*status {
+		if !out.OK && !*status && *submit == 0 {
 			out.Errors[len(out.Errors)-1].Message += " (nothing was uploaded)"
 		}
 		return out.write(*jsonOut, stdout, stderr, func(w io.Writer) { printPublish(w, res, *status) })
@@ -202,6 +217,12 @@ func cmdPublish(args []string, stdout, stderr io.Writer) int {
 		for _, p := range ps {
 			out.fail(exitFailed, p)
 		}
+		return finish()
+	}
+
+	if *submit != 0 && (*status || *lang != "zh" && *lang != "en") || *submit == 0 && (*lang != "" || *jamID != 0) {
+		out.fail(exitUsage, problem{Code: "usage.bad_arguments", Message: "--submit takes --lang and --jam, and not --status",
+			Fix: "run 'gw publish --submit <number> --lang zh' or '--lang en': the language you speak with the player"})
 		return finish()
 	}
 
@@ -214,7 +235,7 @@ func cmdPublish(args []string, stdout, stderr io.Writer) int {
 		return fail(*p)
 	}
 	var l *listing
-	if !*status {
+	if !*status && *submit == 0 {
 		var ps []problem
 		if l, ps = loadListing(dir, m); len(ps) > 0 {
 			return fail(ps...)
@@ -250,6 +271,12 @@ func cmdPublish(args []string, stdout, stderr io.Writer) int {
 	}
 	if *status {
 		res.Submissions = append(res.Submissions, state.Submissions...)
+		return finish()
+	}
+	if *submit != 0 {
+		if ps := submitDraft(c, m, res, state.Submissions, *submit, *lang, *jamID); len(ps) > 0 {
+			return fail(ps...)
+		}
 		return finish()
 	}
 	// A classic game has its G&W code in the universal package, so there is no separate G&W version that could
@@ -301,6 +328,7 @@ func cmdPublish(args []string, stdout, stderr io.Writer) int {
 	var r struct {
 		uploadError
 		submission
+		Jam *jam `json:"jam"`
 	}
 	st, p = form.post(c, "/api/device/submissions", &r, &r.uploadError, stderr)
 	if p != nil {
@@ -309,8 +337,55 @@ func cmdPublish(args []string, stdout, stderr io.Writer) int {
 	if st/100 != 2 {
 		return fail(uploadProblem(c, m, "publish", st, &r.uploadError)...)
 	}
-	res.Uploaded, res.URL = true, r.URL
+	res.Uploaded, res.Number, res.URL, res.Jam = true, r.Number, r.URL, r.Jam
+	res.Tell = askToSubmit(m, l, res)
 	return finish()
+}
+
+// askToSubmit is the question AI asks the player when the draft is uploaded. It holds everything the player
+// agrees to with a yes.
+func askToSubmit(m *manifest, l *listing, r *publishResult) string {
+	s := fmt.Sprintf("%s %s is ready, and this is its page: %s. ", m.Name, m.Version, r.URL)
+	if l.Price != 0 {
+		s += fmt.Sprintf("It will cost %d credits, with %d minutes to try it for free. ", l.Price, l.Trial)
+	} else if r.Published == "" {
+		s += "It is free, and stays free once it is out. " // a free game can never become a paid one
+	}
+	if r.Source {
+		s += "Its source comes with it, so other players can remix it. "
+	}
+	s += "Shall I submit it for review"
+	if r.Jam != nil {
+		s += fmt.Sprintf(" and enter it in the game jam \"%s\" (%s)", r.Jam.En, r.Jam.Zh)
+	}
+	return s + "? Once it is approved, everyone can play it."
+}
+
+// submitDraft hands the draft with this number to the reviewers. The number is what the player said yes to:
+// another computer or another AI may have uploaded a newer draft since. Nothing is built or uploaded again.
+func submitDraft(c *siteClient, m *manifest, res *publishResult, list []submission, number int, lang string, jamID int) []problem {
+	i := slices.IndexFunc(list, func(s submission) bool { return s.Number == number })
+	if i < 0 || list[i].State != "draft" && list[i].State != "pending" {
+		return []problem{{Code: "publish.no_draft", Message: fmt.Sprintf("there is no draft %d of %s to submit", number, m.ID),
+			Fix: "run 'gw publish --status' to see how it stands; to submit the game as it is now, run 'gw publish' and ask the player again"}}
+	}
+	if list[i].State == "draft" { // else the answer of the last run got lost, or the player submitted it on the website
+		body := map[string]any{"lang": lang}
+		if jamID != 0 {
+			body["jam"] = jamID
+		}
+		var r uploadError
+		st, err := c.do("POST", fmt.Sprintf("/api/device/submissions/%d/submit", number), body, &r)
+		if err != nil {
+			return []problem{offline(err)}
+		}
+		if st/100 != 2 {
+			return uploadProblem(c, m, "publish", st, &r)
+		}
+	}
+	res.Number, res.Version, res.URL, res.Submitted = number, list[i].Version, list[i].URL, true
+	res.Tell = fmt.Sprintf("%s %s is submitted for review. You get an email with the result.", m.Name, res.Version)
+	return nil
 }
 
 // meta is the information uploaded with the package.
@@ -472,18 +547,19 @@ func printPublish(w io.Writer, r *publishResult, status bool) {
 		}
 		return
 	}
-	if !r.Uploaded {
-		return
+	if r.Tell != "" {
+		fmt.Fprintln(w, r.Tell)
 	}
-	fmt.Fprintf(w, "%s %s is uploaded as a draft. It is not submitted yet.\n", r.ID, r.Version)
-	fmt.Fprintf(w, "Ask the player to open %s in a browser, look at the page and choose Submit for review.\n", r.URL)
+	if r.Uploaded {
+		fmt.Fprintf(w, "It is a draft until then. After a yes, run 'gw publish --submit %d --lang zh' or '--lang en'.\n", r.Number)
+	}
 }
 
 // explain tells the state of a submission and what to do next.
 func (s submission) explain() string {
 	switch s.State {
 	case "draft":
-		return "a draft; the player submits it at " + s.URL
+		return "a draft, not submitted yet: " + s.URL
 	case "pending":
 		return "waiting for review"
 	case "approved":
