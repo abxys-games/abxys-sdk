@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// 资源类型，与 gwa.h 一致。
+// Asset types, the same as in gwa.h.
 const (
 	TypeImage   = 1
 	TypePalette = 2
@@ -15,50 +15,53 @@ const (
 	TypeData    = 4
 	TypeMap     = 5
 	TypeFont    = 6
-	TypeTFont   = 7 // 平滑字（GWTF，aafont.go）
+	TypeTFont   = 7 // smooth font (GWTF, aafont.go)
 
 	dirMagic = 0x53415747 // "GWAS"
 	nameLen  = 24
 )
 
-// Asset 是一个编译好的资源。
+// Asset is one compiled asset.
 type Asset struct {
 	Name string
 	Type uint32
 	Data []byte
-	// Image 是图像的大小和元数据，只用来生成资源头文件（见 header.go），不进资源数据。
+	// Image is the size and metadata of an image. It is used only to generate the asset header (see header.go)
+	// and is not part of the asset data.
 	Image *ImageInfo
-	// Map 是地图的大小，同样只用来生成资源头文件和总览图。
+	// Map is the size of a map, also used only for the asset header and the overview sheet.
 	Map *MapInfo
-	// Font 是点阵字体（GWFN）的行高和字形数。
+	// Font is the line height and glyph count of a font (GWFN or GWTF).
 	Font *FontInfo
-	// Native 表示是原生模式的素材（名字最后一段是 @native，见 IsNative）。
+	// Native reports that the asset is for native mode (the last part of its name is @native, see IsNative).
 	Native bool
-	// Note 是编译时发现的可疑之处（不是错误），gw assets 报给作者。
+	// Note is something suspicious found while compiling (not an error). gw assets reports it to the author.
 	Note string
 }
 
-// NativeSuffix 是原生模式的素材名的最后一段（docs/dev-platform.md 的素材表）：图和字按 480 行的原生画布做，三档比例共用。
+// NativeSuffix is the last part of the name of an asset for native mode (see the asset table in
+// docs/dev-platform.md): images and text made for the 480-line native canvas, shared by all three aspect
+// ratios.
 const NativeSuffix = "@native"
 
-// IsNative 判断资源名 name 是不是原生模式的素材。
+// IsNative reports whether the asset called name is for native mode.
 func IsNative(name string) bool {
 	return strings.HasSuffix(name, NativeSuffix)
 }
 
-// MapInfo 是一张文本地图的大小、物体数和它用的瓦片图。
+// MapInfo is the size and object count of a text map, and the tile image it uses.
 type MapInfo struct {
 	W, H, Objects int
-	Tiles         string // map 行的 tiles=NAME（总览图用它画地图）
+	Tiles         string // tiles=NAME on the map line (the overview sheet draws the map with it)
 }
 
-// MapObject 是地图里的一个物体。
+// MapObject is one object on a map.
 type MapObject struct {
 	Kind     byte
 	Col, Row int
 }
 
-// EncodeMap 编码 GWMP 地图：cells 按行存放，objects 按行的顺序。
+// EncodeMap encodes a GWMP map: cells are stored row by row, objects in row order.
 func EncodeMap(w, h int, cells []uint16, objects []MapObject) []byte {
 	out := make([]byte, 12, 12+2*len(cells)+6*len(objects))
 	binary.LittleEndian.PutUint32(out[0:], 0x504D5747) // "GWMP"
@@ -76,23 +79,24 @@ func EncodeMap(w, h int, cells []uint16, objects []MapObject) []byte {
 	return out
 }
 
-// ImageInfo 是一张图像的大小和素材里写的元数据。
+// ImageInfo is the size of an image and the metadata written in the assets.
 type ImageInfo struct {
 	W, H, Frames int
-	Origin       *[2]int // origin=X,Y：原点（脚底、中心等）在一帧里的位置
-	Box          *[4]int // box=X,Y,W,H：碰撞框在一帧里的位置和大小
+	Origin       *[2]int // origin=X,Y: position of the origin (feet, center, etc.) in a frame
+	Box          *[4]int // box=X,Y,W,H: position and size of the collision box in a frame
 	Anims        []Anim  // anim=NAME:FIRST-LAST@TICKS
-	Palette      string  // 文本像素图的 palette=NAME：画它时要先启用的调色板（总览图用）
-	Font         bool    // font 块：非 0 的像素是笔画，颜色由 gw_text_font 指定
+	Palette      string  // palette=NAME of text pixel art: the palette to enable before drawing it (for the overview sheet)
+	Font         bool    // font block: pixels other than 0 are strokes, colored by gw_text_font
 }
 
-// Anim 是图像里的一段动画：从 First 帧起的 Count 帧，每帧显示 Ticks 个游戏帧。
+// Anim is an animation in an image: Count frames starting at frame First, each shown for Ticks game frames.
 type Anim struct {
 	Name                string
 	First, Count, Ticks int
 }
 
-// Pack 把资源打成资源段：目录（按名字排序）加数据，每个资源按 4 字节对齐。
+// Pack builds an asset section: a directory (sorted by name) followed by the data, with each asset aligned to 4
+// bytes.
 func Pack(list []Asset) ([]byte, error) {
 	sorted := append([]Asset(nil), list...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
@@ -121,8 +125,9 @@ func Pack(list []Asset) ([]byte, error) {
 	return out, nil
 }
 
-// ImageOwnPalette 编码自带调色板的索引图（GWIP）：colors 是索引 1 起的颜色（0x00RRGGBB），最多 255 种，
-// 按档位存（经典档每个 2 字节的 RGB565，现代档每个 4 字节）。
+// ImageOwnPalette encodes an indexed image with its own palette (GWIP). colors are the colors from index 1 up
+// (0x00RRGGBB), at most 255, stored according to the profile (2-byte RGB565 for classic, 4 bytes each for
+// modern).
 func ImageOwnPalette(w, h, frames int, pixels []byte, colors []uint32, tier Tier) ([]byte, error) {
 	if len(colors) < 1 || len(colors) > 255 {
 		return nil, fmt.Errorf("an image palette has 1..255 colors, got %d", len(colors))
@@ -149,12 +154,13 @@ func ImageOwnPalette(w, h, frames int, pixels []byte, colors []uint32, tier Tier
 	return append(out, plain[12:]...), nil
 }
 
-// Image 编码 GWIM 索引图；pixels 依次是各帧，每帧 w×h 个调色板索引。
+// Image encodes a GWIM indexed image. pixels holds the frames one after another, each w×h palette indexes.
 func Image(w, h, frames int, pixels []byte) ([]byte, error) {
 	return Font(w, h, 0, frames, pixels)
 }
 
-// Font 编码一张当字体用的图像：第 i 帧是字符 first+i 的字形（first 为 0 表示从空格开始）。
+// Font encodes an image used as a font: frame i is the glyph of character first+i (first is 0 to start at the
+// space).
 func Font(w, h, first, frames int, pixels []byte) ([]byte, error) {
 	if first < 0 || first > 126 {
 		return nil, fmt.Errorf("bad first character %d", first)
@@ -171,8 +177,9 @@ func Font(w, h, first, frames int, pixels []byte) ([]byte, error) {
 	return append(out, pixels...), nil
 }
 
-// ParseImage 解析 GWIM 或 GWIP 图像：返回一帧的大小、帧数、各帧的像素（调色板索引）和图像自带的调色板
-// （0x00RRGGBB，经典档的 RGB565 已展开；下标是调色板索引；GWIM 用系统的调色板，返回 nil）。
+// ParseImage parses a GWIM or GWIP image. It returns the size of a frame, the number of frames, the pixels of
+// all frames (palette indexes) and the palette of the image (0x00RRGGBB, with classic RGB565 expanded; indexed
+// by palette index; nil for GWIM, which uses the system palette).
 func ParseImage(data []byte) (w, h, frames int, pixels []byte, palette []uint32, err error) {
 	if len(data) < 12 {
 		return 0, 0, 0, nil, nil, fmt.Errorf("image is too short")

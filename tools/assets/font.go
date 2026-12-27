@@ -1,15 +1,19 @@
 package assets
 
-// 点阵字体（GWFN，见 sdk/include/gw/gwa.h 的 gwa_font）：变宽、按 Unicode 码位查找。两种来源：
+// Bitmap fonts (GWFN, see gwa_font in sdk/include/gw/gwa.h): proportional, looked up by Unicode code point. The
+// sources are:
 //
-//	*.txt 的 font 块：chars= 里有非 ASCII 的字符，或者写了 proportional 时编成 GWFN（否则仍是等宽的图像字体）。
-//	                  proportional 时每个字形的宽度按它最右边的笔画算，再加 spacing=N（默认 1）的字距；空格宽一半。
-//	NAME.sdkfont     随 SDK 提供的字体，文件内容是它的名字（见下面的 sdkFonts），裁剪规则与 NAME.bdf 相同；
-//	                  游戏包里另外附上它的许可证原文（数据资源 sdk-font-licenses）。
-//	NAME.bdf         BDF 点阵字体（很多开源的像素字体有这种格式）。只留下用到的字形：ASCII 32–126、
-//	                  项目 src/ 下 .c 和 .h 文件里所有字符串常量中的字符，以及 NAME.chars 文件里列出的字符
-//	                  （运行时拼出来的文字要用到的字；文件里有一行 all 时保留全部字形）。原因：中文字体有几万个字，
-//	                  全部放进游戏包太大，而一个游戏用到的往往只有几百个。
+//	a font block in *.txt: encoded as GWFN if chars= has non-ASCII characters or proportional is given (otherwise it stays a
+//	                  monospaced image font). With proportional, the width of each glyph extends to its rightmost
+//	                  stroke, plus letter spacing of spacing=N (default 1); a space is half the cell width.
+//	NAME.sdkfont      a font that comes with the SDK. The file holds its name (see sdkFonts below). Glyphs are selected
+//	                  as for NAME.bdf, and the text of its license is added to the game package (data asset
+//	                  sdk-font-licenses).
+//	NAME.bdf          BDF bitmap font (many open source pixel fonts come in this format). Only the glyphs in use are
+//	                  kept: ASCII 32–126, the characters in all string literals of the .c and .h files under src/ in the
+//	                  project, and the characters listed in NAME.chars (for text put together at run time; a line "all"
+//	                  in that file keeps every glyph). Reason: a Chinese font has tens of thousands of characters, too
+//	                  many for a game package, while a game often uses only a few hundred.
 
 import (
 	"bufio"
@@ -29,7 +33,8 @@ import (
 	"github.com/abxys-games/abxys-sdk"
 )
 
-// FontGlyph 是一个字形：位图有字体的行高那么多行，每行 Width 个像素。
+// FontGlyph is one glyph. The bitmap has as many rows as the line height of the font, with Width pixels in each
+// row.
 type FontGlyph struct {
 	Code    rune
 	Width   int
@@ -37,14 +42,15 @@ type FontGlyph struct {
 	Rows    [][]bool
 }
 
-// FontInfo 是字体的行高、字形数，以及源码里用到、字体里却没有的字符（gw assets 报告）。
+// FontInfo holds the line height and glyph count of a font, and the characters that the source code uses but
+// the font does not have (reported by gw assets).
 type FontInfo struct {
 	Height, Glyphs int
-	Baseline       int // 平滑字：行顶到基线的像素数（字号 1 倍的逻辑像素）；点阵字没有，为 0
+	Baseline       int // smooth fonts: pixels from the top of the line to the baseline (logical pixels at 1x); 0 for bitmap fonts, which have none
 	Missing        []rune
 }
 
-// EncodeFont 编码 GWFN 字体；glyphs 不必排好序。
+// EncodeFont encodes a GWFN font. glyphs need not be sorted.
 func EncodeFont(height, missing int, glyphs []FontGlyph) ([]byte, error) {
 	if height < 1 || height > 0xFFFF || missing < 1 || missing > 0xFFFF || len(glyphs) > 0xFFFF {
 		return nil, fmt.Errorf("bad font: height %d, missing advance %d, %d glyphs", height, missing, len(glyphs))
@@ -81,7 +87,8 @@ func EncodeFont(height, missing int, glyphs []FontGlyph) ([]byte, error) {
 	return append(out, bitmaps...), nil
 }
 
-// textFontGWFN 把 font 块编成 GWFN：等宽时每个字形整格；proportional 时按最右边的笔画收窄。
+// textFontGWFN encodes a font block as GWFN. A monospaced glyph fills its cell; with proportional it is
+// narrowed to its rightmost stroke.
 func textFontGWFN(b *textBlock, chars []rune) (Asset, error) {
 	spacing := 1
 	if s, ok := b.args["spacing"]; ok {
@@ -138,7 +145,8 @@ func containsRune(rs []rune, r rune) bool {
 	return false
 }
 
-// usedRunes 是 BDF 字体要保留的字符：ASCII 32–126、src/ 下字符串常量里的字符、NAME.chars 里的字符。all 为真时全部保留。
+// usedRunes returns the characters to keep in a BDF font: ASCII 32–126, characters in string literals under
+// src/, and characters in NAME.chars. If all is true, every glyph is kept.
 func usedRunes(projectDir string, chars []byte) (keep map[rune]bool, all bool) {
 	keep = map[rune]bool{}
 	for r := rune(32); r <= 126; r++ {
@@ -176,8 +184,9 @@ func usedRunes(projectDir string, chars []byte) (keep map[rune]bool, all bool) {
 
 var stringLiteral = regexp.MustCompile(`"(?:[^"\\\n]|\\.)*"`)
 
-// parseBDF 读 BDF 字体，只留 keep 里的字符（all 时全部）。行高是 FONT_ASCENT + FONT_DESCENT
-// （没有时用 FONTBOUNDINGBOX 的高）；每个字形按它的 BBX 放到基线上，宽度到最右边的像素为止。
+// parseBDF reads a BDF font and keeps only the characters in keep (every character if all is set). The line
+// height is FONT_ASCENT + FONT_DESCENT (the height of FONTBOUNDINGBOX if they are missing). Each glyph is
+// placed on the baseline by its BBX, and its width extends to its rightmost pixel.
 func parseBDF(file string, data []byte, keep map[rune]bool, all bool) (height int, glyphs []FontGlyph, err error) {
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -249,7 +258,7 @@ func parseBDF(file string, data []byte, keep map[rune]bool, all bool) (height in
 	}
 	for _, g := range raw {
 		x0 := max(g.xoff, 0)
-		top := ascent - (g.yoff + g.h) // 字形最上面一行在行里的位置
+		top := ascent - (g.yoff + g.h) // position of the top row of the glyph within the line
 		fg := FontGlyph{Code: g.code, Width: 0, Advance: g.dwidth, Rows: make([][]bool, height)}
 		for y := range fg.Rows {
 			fg.Rows[y] = make([]bool, x0+g.w)
@@ -275,7 +284,8 @@ func parseBDF(file string, data []byte, keep map[rune]bool, all bool) (height in
 	return height, glyphs, nil
 }
 
-// compileBDF 编译 NAME.bdf：dir 是 assets/ 目录（项目目录是它的上一级），chars 是 NAME.chars 的内容（可以为空）。
+// compileBDF compiles NAME.bdf. dir is the assets/ directory (the project directory is its parent), and chars
+// is the content of NAME.chars (may be empty).
 func compileBDF(rel, name, dir string, data, chars []byte) (Asset, error) {
 	keep, all := usedRunes(filepath.Dir(dir), chars)
 	height, glyphs, err := parseBDF(rel, data, keep, all)
@@ -300,18 +310,18 @@ func compileBDF(rel, name, dir string, data, chars []byte) (Asset, error) {
 	return Asset{Name: name, Type: TypeFont, Data: enc, Font: &FontInfo{Height: height, Glyphs: len(glyphs), Missing: missing}}, nil
 }
 
-// sdkFont 是随 SDK 提供的一套字体：点阵字体是 BDF（gzip 压缩，原样取自上游），平滑字是 TrueType（gzip 压缩），
-// 加上必须随字体分发的许可证原文。
+// sdkFont is a font that comes with the SDK: a bitmap font as BDF (gzip, unchanged from upstream) or a smooth
+// font as TrueType (gzip), plus the text of the licenses that must be distributed with it.
 type sdkFont struct {
 	bdf      string
 	ttf      string
 	licenses []string
 }
 
-// read 解压出 BDF 原文。
+// read returns the uncompressed BDF.
 func (f sdkFont) read() ([]byte, error) { return readGzip(f.bdf) }
 
-// readGzip 解压 SDK 自带的一个 gzip 文件。
+// readGzip uncompresses a gzip file that comes with the SDK.
 func readGzip(path string) ([]byte, error) {
 	gz, err := gwgo.SDKFonts.ReadFile(path)
 	if err != nil {
@@ -326,23 +336,27 @@ func readGzip(path string) ([]byte, error) {
 
 const notoSansSCFile = "third_party/noto-sans-sc/NotoSansSC-Medium-ui.ttf.gz"
 
-// sdkFonts 列出 NAME.sdkfont 里可以写的名字。
+// sdkFonts lists the names that can be used in NAME.sdkfont.
 var sdkFonts = map[string]sdkFont{
-	// 缝合像素字体（Fusion Pixel Font）12 像素、比例宽度、简体中文字形：行高 16，常用汉字齐全。OFL 1.1。
+	// Fusion Pixel Font, 12 pixels, proportional, Simplified Chinese glyphs: line height 16, with all common
+	// Chinese characters. OFL 1.1.
 	"fusion-pixel-12": {bdf: "third_party/fusion-pixel-font/fusion-pixel-12px-proportional-zh_hans.bdf.gz",
 		licenses: []string{"third_party/fusion-pixel-font/OFL.txt", "third_party/fusion-pixel-font/LICENSES/ark-pixel/OFL.txt",
 			"third_party/fusion-pixel-font/LICENSES/cubic-11/OFL.txt", "third_party/fusion-pixel-font/LICENSES/galmuri/LICENSE.txt"}},
-	// 平滑字：思源黑体的 Google 版本 Noto Sans SC Medium，ASCII、Latin-1 和 GB2312 的字符（和系统界面同一份，见 uifont.go）。
-	// 写法是名字加字号：noto-sans-sc 16。OFL 1.1。
+	// Smooth font: Noto Sans SC Medium (Google's version of Source Han Sans) with the characters of ASCII,
+	// Latin-1 and GB2312 (the same file as the system UI, see uifont.go). Written as the name plus a size:
+	// noto-sans-sc 16. OFL 1.1.
 	"noto-sans-sc": {ttf: notoSansSCFile, licenses: []string{"third_party/noto-sans-sc/OFL.txt"}},
 }
 
-// SDKFontLicenseAsset 是用了 SDK 字体的游戏包里附带的许可证原文（数据资源，游戏不用读它）。
-// 原因：SIL OFL 要求随字体（包括裁剪后的字体）的每一份副本附上版权声明和许可证。
+// SDKFontLicenseAsset is the license text added to game packages that use an SDK font (a data asset; the game
+// does not need to read it). Reason: the SIL OFL requires the copyright notice and license with every copy of
+// the font, including subsets.
 const SDKFontLicenseAsset = "sdk-font-licenses"
 
-// compileSDKFont 编译 NAME.sdkfont：内容是 SDK 字体的名字，平滑字后面再写字号（每 em 的逻辑像素）。
-// 裁剪规则与 NAME.bdf 相同；licenses 收集要附带的许可证文件。
+// compileSDKFont compiles NAME.sdkfont. The file holds the name of an SDK font, followed by the size for a
+// smooth font (logical pixels per em).
+// Glyphs are selected as for NAME.bdf. licenses collects the license files that must be included.
 func compileSDKFont(rel, name, dir string, data, chars []byte, licenses map[string]bool, densities int) (Asset, error) {
 	fields := strings.Fields(string(data))
 	id := ""
@@ -388,7 +402,7 @@ func compileSDKFont(rel, name, dir string, data, chars []byte, licenses map[stri
 	return compileBDF(f.bdf, name, dir, bdf, chars)
 }
 
-// sdkFontLicenses 把要附带的许可证原文接成一个数据资源。
+// sdkFontLicenses joins the license texts to include into one data asset.
 func sdkFontLicenses(licenses map[string]bool) (Asset, error) {
 	var names []string
 	for n := range licenses {

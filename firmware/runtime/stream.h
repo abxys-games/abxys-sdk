@@ -1,7 +1,11 @@
-/* 音乐流：混音器在音频中断里按块读 ADPCM 数据，中断里不能访问 TF 卡，所以由主循环从游戏包预读后面的块放进队列
- * （16 块，约 0.37 秒），中断只从队列里取。平时在等屏幕刷新的空档里补读（stream_idle，交给 hal_display_idle），
- * 不占游戏的帧：G&W 上读一块要 4ms 左右，算进帧里就容易超时；空档不够时每帧的 stream_service 兜底。队列空了就输出一块静音，
- * 主循环下一次补读时跳到中断正在要的位置。每次 stream_open 换一个编号，旧音乐的读取不会动新队列。 */
+/* Music stream. The mixer reads ADPCM data block by block in the audio interrupt, where the TF card cannot be
+ * accessed. So the main loop reads the following blocks ahead from the game package into a queue (16 blocks, about
+ * 0.37 s), and the interrupt only takes data from the queue. Normally the queue is filled while waiting for the
+ * screen refresh (stream_idle, handed to hal_display_idle), which takes no time from the game's frame: reading a
+ * block takes about 4 ms on the G&W, and counted in the frame it would easily make it late. stream_service, called
+ * every frame, is the fallback when there is not enough idle time. When the queue is empty a block of silence is
+ * output, and at the next fill the main loop jumps to the position the interrupt is asking for. Each stream_open
+ * takes a new number, so reads for the old music do not touch the new queue. */
 #ifndef GWGO_STREAM_H
 #define GWGO_STREAM_H
 
@@ -10,21 +14,26 @@
 #include "gw_mixer.h"
 #include "hal/hal.h"
 
-/* 打开 f 里 offset 处的声音（gwa_sound 文件头的位置），从第 start 个采样所在的块起预读，填好给混音器用的 sound；
- * *start 改成实际起播的采样位置（块的开头；超出声音长度时是 0）。循环时播完回到声音里标的循环点。
- * 打开时只预读头 2 块（约 45 毫秒），其余的由空档和之后每帧的 stream_service 补上。原因：换音乐的那一帧少读存储卡。
- * 返回 0 表示成功，数据不合法时返回 -1。 */
+/* Opens the sound at offset in f (the position of the gwa_sound header), reads ahead from the block that holds sample
+ * start, and fills in sound for the mixer. *start is changed to the sample where playback really starts (the
+ * beginning of the block; 0 when it is past the end of the sound). When looping, playback returns to the loop point
+ * marked in the sound.
+ * Opening reads only the first 2 blocks (about 45 ms); the rest is filled in idle time and by stream_service in later
+ * frames. Reason: less card reading in the frame that changes the music.
+ * Returns 0 on success, -1 when the data is invalid. */
 int stream_open(hal_file *f, uint32_t offset, int loop, uint32_t *start, gwm_sound *sound);
-/* 只读文件头，填好 sound 的长度和循环点、把 *start 改成 stream_open 会给的起播位置，不动正在播的流。
- * 联网对局回退重算的帧（docs/netplay.md 的“本地先算”）用它记音乐的账。返回值同 stream_open。 */
+/* Reads only the header: fills in the length and loop point of sound and changes *start to the start position
+ * stream_open would give, without touching the stream that is playing. Frames recomputed after a rollback in online
+ * play (docs/netplay.md) use it to keep track of the music. Return value as for stream_open. */
 int stream_probe(hal_file *f, uint32_t offset, uint32_t *start, gwm_sound *sound);
-/* 主循环每帧调用的兜底：队列剩一半以下时补 1 块，快空时补 4 块；队列多时不读卡。 */
+/* The fallback, called every frame by the main loop: reads 1 block when the queue is half full or less, 4 blocks when
+ * it is nearly empty, and does not read the card when there is more. */
 void stream_service(void);
-/* 等屏幕刷新的空档里调用：补读 1 块，返回 1 表示还可以再补。 */
+/* Called while waiting for the screen refresh: reads 1 block; returns 1 when more can be read. */
 int stream_idle(void);
-/* 不再预读（游戏退出时调用）。 */
+/* Stops reading ahead (called when the game exits). */
 void stream_close(void);
-/* 中断取数据时队列为空的次数。 */
+/* How many times the queue was empty when the interrupt asked for data. */
 uint32_t stream_underruns(void);
 
 #endif

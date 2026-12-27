@@ -1,5 +1,6 @@
-# 原生 16:9（1280×720、1080p 的屏和电视）：场地按 2 倍画在中间，两边是背景；走法和 basic.test 相同
-# （3:2 的画面是其他脚本的截图：没写 screen 的脚本在 RG34XX 上运行，用原生 3:2）
+# Native 16:9 (1280x720 and 1080p screens, TVs): the field at 2x in the middle, background on both sides; same moves as
+# basic.test
+# (3:2 is covered by the snapshots of the other scripts: a script without "screen" runs on the RG34XX in native 3:2)
 screen native 16:9
 wait 1
 hold right 10

@@ -12,29 +12,32 @@ import (
 	"strings"
 )
 
-// gw run --headless --record：录下一段画面和声音（原始数据），交给 ABXYS 的发布工具编码成演示视频。
-// 画面是设备屏幕的像素数（同截图），每像素 4 字节、小端的 0x00RRGGBB（ffmpeg 的 bgr0）；声音是混音的输出。
+// gw run --headless --record saves the picture and sound of a stretch of play as raw data, to be encoded as a
+// demo video. The picture has the pixels of the device screen (as in screenshots), 4 bytes per pixel,
+// little-endian 0x00RRGGBB (bgr0 in ffmpeg). The sound is the output of the mixer.
 
-// recordSampleRate 是混音固定的采样率（firmware/services/audio.h 的 AUDIO_RATE）。
+// recordSampleRate is the fixed sample rate of the mixer (AUDIO_RATE in firmware/services/audio.h).
 const recordSampleRate = 22050
 
-// maxRecordFrames 限制一次录多少帧：60 FPS 下一分钟，320×240 的画面约 1.1GB。
+// maxRecordFrames limits how many frames can be recorded at once: one minute at 60 FPS, about 1.1 GB for a
+// 320×240 picture.
 const maxRecordFrames = 3600
 
 type recordSpec struct {
 	From int    `json:"from"`
 	To   int    `json:"to"`
 	Dir  string `json:"dir"`
-	// 下面的字段在录完后填写，也写进 <Dir>/record.json。
+	// The fields below are filled in after recording and also written to <Dir>/record.json.
 	Frames int `json:"frames"`
-	// DistinctFrames 是和前一帧不同的帧数（第一帧算一个）。画面一直不变时是 1：游戏闲置时没有演示。
+	// DistinctFrames is the number of frames that differ from the one before (the first frame counts). It is 1
+	// if the picture never changes: the game has no demo when it is idle.
 	DistinctFrames int    `json:"distinct_frames"`
 	Width          int    `json:"width"`
 	Height         int    `json:"height"`
 	FPS            int    `json:"fps"`
 	SampleRate     int    `json:"sample_rate"`
 	Video          string `json:"video"`
-	PixelFormat    string `json:"pixel_format"` // 画面的格式，用 ffmpeg 的名字：bgr0
+	PixelFormat    string `json:"pixel_format"` // pixel format by its ffmpeg name: bgr0
 	Audio          string `json:"audio"`
 }
 
@@ -56,13 +59,13 @@ func parseRecord(v string) (*recordSpec, error) {
 	return &recordSpec{From: from, To: to, Dir: dir}, nil
 }
 
-// finish 数录下的帧和其中不同的画面，写 record.json。
+// finish counts the recorded frames and the distinct ones, and writes record.json.
 func (r *recordSpec) finish(width, height, fps int) error {
 	r.Width, r.Height, r.FPS, r.SampleRate = width, height, fps, recordSampleRate
 	r.Video, r.PixelFormat, r.Audio = "video.bgr0", "bgr0", "audio.s16le"
 	f, err := os.Open(filepath.Join(r.Dir, r.Video))
 	if os.IsNotExist(err) {
-		f = nil // 游戏在开始录之前就退出了：没有录到帧
+		f = nil // the game exited before recording started: no frames were recorded
 	} else if err != nil {
 		return err
 	} else {

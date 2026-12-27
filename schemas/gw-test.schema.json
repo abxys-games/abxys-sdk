@@ -93,7 +93,9 @@
               }
             },
             "heap": { "type": "integer", "minimum": 0, "description": "Highest heap use in bytes, including images and sounds the system cached for the game." },
-            "heap_size": { "type": "integer", "minimum": 0 }
+            "heap_size": { "type": "integer", "minimum": 0 },
+            "hd": { "type": "integer", "minimum": 1, "description": "Highest use of HD memory in bytes (HD canvases, HD images, smooth glyphs). Omitted when the game does not use it." },
+            "hd_size": { "type": "integer", "minimum": 1, "description": "Size of HD memory in bytes. Omitted together with hd." }
           }
         },
         "draw_highest": {

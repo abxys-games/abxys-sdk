@@ -6,7 +6,8 @@ import (
 	"io"
 )
 
-// output 是所有命令 --json 输出的外层结构。result 的内容由命令决定，schema 在 schemas/gw-<命令>.schema.json。
+// output is the outer structure of the --json output of every command. The content of result depends on the
+// command; its schema is schemas/gw-<command>.schema.json.
 type output struct {
 	GW       string    `json:"gw"`
 	Command  string    `json:"command"`
@@ -16,7 +17,8 @@ type output struct {
 	Errors   []problem `json:"errors"`
 }
 
-// problem 是一条需要处理的错误：code 供程序判断，message 说明发生了什么，fix 说明怎么修。
+// problem is one error to deal with: code is for programs, message tells what happened, and fix tells how to
+// fix it.
 type problem struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -27,7 +29,7 @@ func newOutput(cmd string) *output {
 	return &output{GW: Version, Command: cmd, OK: true, ExitCode: exitOK, Errors: []problem{}}
 }
 
-// fail 记录一条错误；退出码取已记录的最大值。
+// fail records an error. The exit code is the highest one recorded.
 func (o *output) fail(code int, p problem) {
 	o.OK = false
 	if code > o.ExitCode {
@@ -36,7 +38,8 @@ func (o *output) fail(code int, p problem) {
 	o.Errors = append(o.Errors, p)
 }
 
-// write 按模式输出并返回退出码。文本模式下 human 写正文，错误写到 stderr。
+// write prints the output in the chosen form and returns the exit code. In text form, human writes the body and
+// errors go to stderr.
 func (o *output) write(jsonOut bool, stdout, stderr io.Writer, human func(io.Writer)) int {
 	if jsonOut {
 		enc := json.NewEncoder(stdout)

@@ -1,5 +1,7 @@
-/* 游戏在设备上的链接脚本：链接到 0 地址，由加载器读入游戏区后按重定位表加上加载基址。
- * 布局：代码和只读数据、.init_array、可写数据，然后是 BSS（加载器清零）。规则见 docs/sdk-and-abi.md。 */
+/* Linker script for games on the device: linked at address 0; the loader reads the game into the game area and
+ * adds the load base by the relocation table.
+ * Layout: code and read-only data, .init_array, writable data, then BSS (zeroed by the loader). The rules are
+ * in docs/sdk-and-abi.md. */
 ENTRY(gw_main)
 
 SECTIONS
@@ -7,7 +9,7 @@ SECTIONS
     . = 0;
     .text : {
         *(.text .text.*)
-        __text_end = .; /* 指令到这里为止，写进代码段（docs/game-package.md 的 text_size） */
+        __text_end = .; /* the instructions end here; written to the code section (text_size in docs/game-package.md) */
         *(.rodata .rodata.*)
         . = ALIGN(4);
     }

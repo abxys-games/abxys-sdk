@@ -1,11 +1,14 @@
-/* 单元测试的运行器：和游戏、tests/<名字>_test.c、SDK、Host Runtime（编译时定义 GW_HOST_UNIT）链接成一个程序。
+/* The unit test runner: linked with the game, tests/<name>_test.c, the SDK and the Host Runtime (compiled with
+ * GW_HOST_UNIT defined) into one program.
  *
- * 用法：unit [--assets FILE] [--records FILE] [--save-dir DIR] [--seed N] [--heap BYTES] (--list | --run ID)
- *   --list     每个测试一行 "test <ID> <文件> <行号>"，按文件名和行号排序
- *   --run ID   运行一个测试：每处失败一行 "fail <行号>\t<文件>\t<检查>\t<说明>\t<期望>\t<实际>"，
- *              最后一行 "done <失败数>"。没有 done 就是测试崩溃了，原因在标准错误里
- * 结果写到标准输出；游戏自己的输出被改到标准错误，不会混进结果。 */
-#define _POSIX_C_SOURCE 200809L /* fdopen、dup */
+ * Usage: unit [--assets FILE] [--records FILE] [--save-dir DIR] [--seed N] [--heap BYTES] (--list | --run ID)
+ *   --list     one line per test: "test <ID> <file> <line>", sorted by file name and line number
+ *   --run ID   runs one test: one line per failure, "fail <line>\t<file>\t<check>\t<message>\t<expected>\t<actual>",
+ *              and at the end "done <number of failures>". No done line means the test crashed; the reason is in
+ *              standard error
+ * Results go to standard output; the game's own output is redirected to standard error, so it does not mix with
+ * them. */
+#define _POSIX_C_SOURCE 200809L /* fdopen, dup */
 
 #include "gw/gw_test.h"
 #include "host.h"
@@ -31,7 +34,7 @@ static uint32_t test_count;
 static FILE *out;
 static uint32_t failures;
 
-/* "tests/rules_test.c" → "rules"。 */
+/* "tests/rules_test.c" -> "rules". */
 static void test_id(char *dst, size_t len, const char *file, const char *name)
 {
     const char *base = strrchr(file, '/');
@@ -59,7 +62,7 @@ void gw_test_register(const char *name, const char *file, int line, void (*fn)(v
     t->fn = fn;
 }
 
-/* 结果是用制表符分隔的一行，字段里的制表符和换行换成空格。 */
+/* A result is one line separated by tabs; tabs and newlines inside a field become spaces. */
 static void field(const char *s)
 {
     fputc('\t', out);
@@ -163,7 +166,7 @@ int main(int argc, char **argv)
             return 2;
         }
         i++;
-        if (port_option(a, v)) { /* 设备参数：屏幕、按键、现代档的宽度 */
+        if (port_option(a, v)) { /* device parameters: screen, buttons, modern-profile width */
             continue;
         }
         if (strcmp(a, "--run") == 0) {

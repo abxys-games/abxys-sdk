@@ -1,4 +1,4 @@
-/* 工具库·移动控制器（见 gw/kit/move.h）。 */
+/* Kit: movement controllers (see gw/kit/move.h). */
 #include "gw/gw.h"
 
 void gw_platformer_init(gw_platformer *p, int32_t x, int32_t y, int32_t w, int32_t h)
@@ -42,7 +42,8 @@ uint32_t gw_platformer_step(gw_platformer *p, const gw_tilemap *map, uint32_t he
     } else {
         p->vx = approach_fx(p->vx, 0, p->decel);
     }
-    /* 跳：按下时开始缓冲；在地上或刚离地不久（土狼时间）且缓冲还在就起跳 */
+    /* Jump: a press starts the buffer; jumps if the buffer is still running while on the ground or shortly after
+     * leaving it (coyote time) */
     int a = (held & GW_BUTTON_A) != 0;
     if (a && !p->prev_a) {
         p->buffered = p->buffer_frames;
@@ -57,7 +58,7 @@ uint32_t gw_platformer_step(gw_platformer *p, const gw_tilemap *map, uint32_t he
     } else if (p->buffered > 0) {
         p->buffered--;
     }
-    /* 松开跳跃键时还在上升：截短（按得短跳得低） */
+    /* The jump key is released while still rising: cut the jump short (a shorter press jumps lower) */
     if (p->jumping && !a && p->vy < 0) {
         p->vy /= 2;
         p->jumping = 0;
@@ -115,7 +116,7 @@ uint32_t gw_topdown_step(gw_topdown *t, const gw_tilemap *map, uint32_t held)
     } else {
         t->facing = dy > 0 ? GW_FACE_DOWN : GW_FACE_UP;
     }
-    /* 斜着走时每个方向乘 181/256（约 1/√2），速度和直着走一样 */
+    /* Diagonally, each axis is multiplied by 181/256 (about 1/sqrt(2)), so the speed is the same as going straight */
     gw_fixed s = dx != 0 && dy != 0 ? (gw_fixed)(((int64_t)t->speed * 181) >> 8) : t->speed;
     return gw_move_box(map, &t->x, &t->y, t->w, t->h, dx * s, dy * s);
 }

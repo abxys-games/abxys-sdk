@@ -1,7 +1,5 @@
 # Additional permissions for games
 
-[简体中文](ADDITIONAL-PERMISSIONS.zh-CN.md)
-
 Required Notice: Copyright ABXYS (https://abxys.com)
 
 The software in this repository is licensed under the [PolyForm Shield License 1.0.0](LICENSE.md). The licensor grants the following permissions in addition to it. Where they differ, these permissions apply. Third-party components are under their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

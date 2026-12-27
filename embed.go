@@ -1,30 +1,36 @@
-// Package gwgo 把 SDK 和 Host Runtime 的源码嵌进 gw，所以 gw 是一个独立的可执行文件，
-// 在任何目录都能编译和运行游戏，不需要 gwgo 仓库。
+// Package gwgo embeds the source of the SDK and the Host Runtime in gw, so gw is a single executable that
+// compiles and runs games in any directory, without the gwgo repository.
 package gwgo
 
 import "embed"
 
-// Sources 是编译游戏所需的全部 C 源码：sdk/include、sdk/src、simulator，以及 Host Runtime 与固件共用的
-// 可移植运行时（firmware 下的平台接口、gw_api 的实现、系统服务）。公开库里这些目录只有编译游戏用到的文件。
+// Sources is all the C source needed to compile a game: sdk/include, sdk/src, simulator, and the portable
+// runtime that the Host Runtime shares with the firmware (the platform interface, the implementation of gw_api
+// and the system services under firmware). In the public repository these directories hold only the files that
+// compiling a game uses.
 //
 //go:embed sdk/include sdk/src simulator firmware/hal firmware/runtime firmware/services
 var Sources embed.FS
 
-// ExtraSources 是只有 gwgo 仓库里才有的源码（embed_launcher.go），gw 把它们和 Sources 解到同一个目录。
+// ExtraSources is source that exists only in the gwgo repository (embed_launcher.go). gw unpacks it into the
+// same directory as Sources.
 var ExtraSources []embed.FS
 
-// Templates 是 gw new 用的项目模板：common 里的文件复制到每个新项目，其他目录各是一个模板。
+// Templates holds the project templates for gw new: the files in common are copied into every new project, and
+// each other directory is one template.
 //
 //go:embed all:templates
 var Templates embed.FS
 
-// Platforms 是各平台的设备描述文件（platforms/<平台>/profile.json）：屏幕、按键、游戏可用的内存。
+// Platforms holds the device profile of each platform (platforms/<platform>/profile.json): the screen, the
+// buttons and the memory available to a game.
 //
 //go:embed platforms/*/profile.json
 var Platforms embed.FS
 
-// SDKFonts 是随 SDK 提供的字体（third_party/ 下，带许可证原文）。游戏在 assets/ 里放 NAME.sdkfont 引用它们，
-// gw 只把用到的字形打进游戏包（tools/assets/font.go）；noto-sans-sc 是系统界面的平滑字（tools/assets/uifont.go）。
+// SDKFonts holds the fonts that come with the SDK (under third_party/, with the text of their licenses). A game
+// refers to them with NAME.sdkfont files in assets/, and gw puts only the glyphs in use into the game package
+// (tools/assets/font.go). noto-sans-sc is the smooth text of the system UI (tools/assets/uifont.go).
 //
 //go:embed third_party/fusion-pixel-font third_party/noto-sans-sc
 var SDKFonts embed.FS

@@ -17,14 +17,14 @@ import (
 	"github.com/abxys-games/abxys-sdk/tools/packager"
 )
 
-// deviceTarget 是一个架构档案的交叉编译方法（见 docs/sdk-and-abi.md）。
+// deviceTarget describes how to cross-compile for one architecture profile (see docs/sdk-and-abi.md).
 type deviceTarget struct {
-	name    string // 架构档案的名字，也是 build/ 下的目录名
-	profile uint32 // 游戏包里的 GW_PROFILE_*
-	triple  string // 工具链的目标名
+	name    string // name of the architecture profile, also the directory name under build/
+	profile uint32 // GW_PROFILE_* in the game package
+	triple  string // target name of the toolchain
 	cflags  []string
-	ld      string   // sdk/src/game/arm/ 下的链接脚本
-	ldflags []string // 链接 C 库的选项
+	ld      string   // linker script under sdk/src/game/arm/
+	ldflags []string // options for linking the C library
 }
 
 var commonCFlags = []string{"-std=c11", "-O2", "-g", "-Wall", "-Wextra", "-fno-common", "-funsigned-char",
@@ -34,13 +34,14 @@ var deviceTargets = map[string]*deviceTarget{
 	"armv7em-dp": {name: "armv7em-dp", profile: packager.ProfileARMv7EMDP, triple: "arm-none-eabi",
 		cflags: []string{"-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=hard", "-mfpu=fpv5-d16", "-mword-relocations"},
 		ld:     "game.ld", ldflags: []string{"--specs=nano.specs"}},
-	// 代码用 ADRP 按页寻址（默认的 small 代码模型），不生成 GOT；这套工具链没有 newlib-nano，用完整的 newlib。
+	// The code addresses pages with ADRP (the default small code model) and has no GOT. This toolchain has no
+	// newlib-nano, so the full newlib is used.
 	"aarch64": {name: "aarch64", profile: packager.ProfileAArch64, triple: "aarch64-none-elf",
 		cflags: []string{"-mcpu=cortex-a53", "-mcmodel=small", "-fno-pic", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables"},
 		ld:     "game-aarch64.ld"},
 }
 
-// platform 是 platforms/<id>/profile.json。
+// platform is platforms/<id>/profile.json.
 type platform struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
@@ -51,44 +52,51 @@ type platform struct {
 		Rate     int `json:"rate"`
 		Channels int `json:"channels"`
 	} `json:"audio"`
-	Effects    int    `json:"effects"`     // 效果等级（GW_INFO_EFFECTS），不写就是 1
-	DrawBudget uint32 `json:"draw_budget"` // 60 帧每秒时每帧的绘制预算，不写就是 gnw-zelda 的值
-	DrawCosts  string `json:"draw_costs"`  // 记绘制量的权重（"std"、"gnw"，见 sdk/src/core/gw_render.h），不写是 "std"
+	Effects    int    `json:"effects"`     // effect level (GW_INFO_EFFECTS), 1 if omitted
+	DrawBudget uint32 `json:"draw_budget"` // draw budget per frame at 60 frames per second; the value of gnw-zelda if omitted
+	DrawCosts  string `json:"draw_costs"`  // weights for counting draw work ("std" or "gnw", see sdk/src/core/gw_render.h); "std" if omitted
 	GameRAM    uint32 `json:"game_ram"`
 	MaxStack   uint32 `json:"max_stack"`
-	// 有震动马达（gw_rumble）：Host Runtime 的设置里因此有 Vibration，和设备上一样。
+	// Has a rumble motor (gw_rumble): the settings of the Host Runtime then have Vibration, as on the device.
 	Rumble bool `json:"rumble"`
-	// 能接电视（HDMI）：Host Runtime 的设置里因此有 TV output，和设备上一样。
+	// Can connect to a TV (HDMI): the settings of the Host Runtime then have TV output, as on the device.
 	TVOutput bool `json:"tv_output"`
-	// 同一台机器上还有原厂系统（G&W 双系统）：Host Runtime 的设置里因此有 Original system，和设备上一样。
+	// The original system is still on the same machine (G&W dual boot): the settings of the Host Runtime then
+	// have Original system, as on the device.
 	StockSystem bool `json:"stock_system"`
-	// 平台要的可选功能模块（knownFeatures 里的名字），见 docs/architecture.md 的“按平台构建和可选功能”。
+	// Optional feature modules that the platform needs (names in knownFeatures), see docs/architecture.md.
 	Features []string `json:"features"`
-	// 能运行哪些档位（"classic"、"modern"），见 docs/sdk-and-abi.md 的“档位”。
+	// The profiles it can run ("classic", "modern"), see docs/sdk-and-abi.md.
 	Tiers []string `json:"tiers"`
-	// 现代档的画面宽度：按屏幕的宽高比从 240 到 427 里取（loadPlatform 算好），0 表示不能运行现代档。
-	// gw run、gw test 可以用 --width 改成别的宽度，看游戏在其他比例的屏幕上的样子。
+	// Width of the picture in the modern profile: 240 to 427 according to the aspect ratio of the screen
+	// (computed by loadPlatform). 0 means that it cannot run the modern profile. gw run and gw test can set
+	// another width with --width, to see the game at the aspect ratio of other screens.
 	ModernWidth int `json:"-"`
-	// 这次运行的画面模式（"pixel"、"hd"、"native"）：空的时候取游戏做了的、设备支持的最高一层（screenMode）。
+	// Screen mode of this run ("pixel", "hd" or "native"). If empty, the highest mode that the game has and the
+	// device supports (screenMode).
 	ScreenMode string `json:"-"`
-	// 系统的语言（GW_LANG_*，languageCodes 的下标），游戏用 gw_language() 读到；gw run 的 --language。
+	// System language (GW_LANG_*, an index into languageCodes), read by the game with gw_language(); --language
+	// of gw run.
 	Language int `json:"-"`
 }
 
-// languageCodes 是系统语言的 BCP 47 短码，下标是 GW_LANG_*（docs/sdk-and-abi.md 的“设备差异”）。
+// languageCodes are the BCP 47 codes of the system languages, indexed by GW_LANG_* (docs/sdk-and-abi.md).
 var languageCodes = []string{"en", "zh-Hans"}
 
-// screenModes 是画面模式的名字，下标是 GW_SCREEN_*。
+// screenModes are the names of the screen modes, indexed by GW_SCREEN_*.
 var screenModes = []string{"pixel", "hd", "native"}
 
-// density 是高清模式的倍数：现代档的画面整数放大的倍数，不能高清时是 1（和 firmware/services/screen.c 一样算）。
+// density is the scale of hd mode rounded up to a whole number, or 1 if hd is not possible (computed as in
+// firmware/services/screen.c).
 func (p *platform) density() int {
 	n, d := p.hdScale()
 	return (n + d - 1) / d
 }
 
-// hdScale 是高清模式的倍数 n / d，和 firmware/services/screen.c 的算法相同：屏幕高 ÷ 240 和屏幕宽 ÷ 画面宽里小的那个，
-// 约成最简分数，可以是小数（1920×1080 是 9/2）；放不下（一行超过 2048 个物理像素、整屏超过 1920×1200）或不大于 1 时是 1/1。
+// hdScale is the scale n / d of hd mode, computed as in firmware/services/screen.c: the smaller of screen
+// height ÷ 240 and screen width ÷ picture width, reduced to lowest terms. It can be fractional (9/2 for
+// 1920×1080). It is 1/1 if the result does not fit (more than 2048 physical pixels in a row or more than
+// 1920×1200 in total), is above 6 or is not above 1.
 func (p *platform) hdScale() (int, int) {
 	if p.ModernWidth == 0 {
 		return 1, 1
@@ -100,8 +108,10 @@ func (p *platform) hdScale() (int, int) {
 	return n, d
 }
 
-// fit 是把 cw × ch 的画面等比放进屏幕的倍数 n / d（屏幕宽 ÷ cw 和屏幕高 ÷ ch 里小的那个），约成最简分数；
-// 和 firmware/services/screen.c 的 fit 相同：小于 1、大于 6 或者放大后放不下时 ok 为 false。
+// fit is the scale n / d that fits a cw × ch picture into the screen with its aspect ratio kept (the smaller of
+// screen width ÷ cw and screen height ÷ ch), reduced to lowest terms. It is the same as fit in
+// firmware/services/screen.c: ok is false if the scale is below 1 or above 6, or if the scaled picture does not
+// fit.
 func (p *platform) fit(cw, ch int) (n, d int, ok bool) {
 	n, d = p.Screen[1], ch
 	if p.Screen[1]*cw > p.Screen[0]*ch {
@@ -116,7 +126,7 @@ func (p *platform) fit(cw, ch int) (n, d int, ok bool) {
 	return n, d, n >= d && n <= 6*d && pw <= 2048 && pw <= p.Screen[0] && ph <= p.Screen[1] && pw*ph <= 1920*1200
 }
 
-// ratioByName 是名字（"4:3"、"3:2"、"16:9"）对应的原生档，不认识时是 nil。
+// ratioByName returns the native ratio for a name ("4:3", "3:2", "16:9"), or nil if it is unknown.
 func ratioByName(name string) *packager.Ratio {
 	for i := range packager.Ratios {
 		if packager.Ratios[i].Name == name {
@@ -126,8 +136,8 @@ func ratioByName(name string) *packager.Ratio {
 	return nil
 }
 
-// useRatio 把屏幕换成原生的一档画布那么大、用原生模式运行（gw run --ratio、测试脚本的 screen native 4:3）：
-// 看游戏在那一档比例的屏上的排版。
+// useRatio changes the screen to the size of one native canvas and runs in native mode (gw run --ratio, "screen
+// native 4:3" in test scripts), to see the layout of the game on a screen of that ratio.
 func (p *platform) useRatio(m *manifest, name string) *problem {
 	r := ratioByName(name)
 	if r == nil {
@@ -143,8 +153,9 @@ func (p *platform) useRatio(m *manifest, name string) *problem {
 	return nil
 }
 
-// nativeRatio 是游戏做了的原生档（packager.Screens4x3 等的位）里这台屏用哪一档和放大的倍数，和 screen.c 的选法相同：
-// 放大后占屏幕最多的一档，画布放不进屏幕的不用；一档都用不了时 ok 为 false。
+// nativeRatio chooses, among the native ratios that the game has (bits such as packager.Screens4x3), the one
+// this screen uses and its scale, by the same rules as screen.c: the one that covers most of the screen after
+// scaling, leaving out canvases that do not fit. ok is false if none can be used.
 func (p *platform) nativeRatio(ratios uint32) (r packager.Ratio, n, d int, ok bool) {
 	if p.ModernWidth == 0 {
 		return r, 1, 1, false
@@ -162,16 +173,21 @@ func (p *platform) nativeRatio(ratios uint32) (r packager.Ratio, n, d int, ok bo
 	return r, n, d, ok
 }
 
-// deviceID 是设备的 id：ID 的第一个词（gw test 在别的宽度、模式下再跑一遍时，ID 后面加了说明）。
+// deviceID is the id of the device: the first word of ID (when gw test runs again at another width or in
+// another mode, a description is added after it).
 func (p *platform) deviceID() string {
 	id, _, _ := strings.Cut(p.ID, " ")
 	return id
 }
 
-// supportedModes 是游戏 m 在这台设备上能用的几层（GW_SCREEN_*，从低到高），规则见 gw_api.h 的“画面模式”。
+// supportedModes returns the modes that game m can use on this device (GW_SCREEN_*, lowest first). See gw_api.h
+// for the rules on screen modes.
 func (p *platform) supportedModes(m *manifest) []int {
 	modes := []int{0}
 	if p.runTier(m) != "modern" {
+		if m.HDOnly {
+			return nil
+		}
 		return modes
 	}
 	hd, ratios := m.screenLayers()
@@ -181,13 +197,21 @@ func (p *platform) supportedModes(m *manifest) []int {
 	if _, _, _, ok := p.nativeRatio(ratios); ok {
 		modes = append(modes, 2)
 	}
+	if m.HDOnly {
+		return modes[1:] // no pixel layer
+	}
 	return modes
 }
 
-// screenMode 是这次运行的画面模式（GW_SCREEN_*）：ScreenMode 指定了就用它（游戏要做了这一层、设备也要支持），
-// 否则取能用的最高一层。
+// screenMode is the screen mode of this run (GW_SCREEN_*): ScreenMode if it is set (the game must have that
+// mode and the device must support it), otherwise the highest mode available.
 func (p *platform) screenMode(m *manifest) (int, *problem) {
 	modes := p.supportedModes(m)
+	if len(modes) == 0 {
+		return 0, &problem{Code: "usage.bad_platform",
+			Message: fmt.Sprintf("the screen of %s is too small for this game: game.json says \"hd_only\"", p.ID),
+			Fix:     "use a device whose screen is larger, such as --platform rg34xx"}
+	}
 	if p.ScreenMode == "" {
 		return modes[len(modes)-1], nil
 	}
@@ -195,6 +219,10 @@ func (p *platform) screenMode(m *manifest) (int, *problem) {
 	if want < 0 {
 		return 0, &problem{Code: "usage.bad_arguments", Message: fmt.Sprintf("unknown screen mode %q", p.ScreenMode),
 			Fix: "use pixel, hd or native"}
+	}
+	if m.HDOnly && want == 0 {
+		return 0, &problem{Code: "usage.bad_arguments", Message: "the game has no pixel screen: game.json says \"hd_only\"",
+			Fix: "use hd or native"}
 	}
 	if !slices.Contains(modes, want) {
 		return 0, &problem{Code: "usage.bad_arguments",
@@ -204,14 +232,16 @@ func (p *platform) screenMode(m *manifest) (int, *problem) {
 	return want, nil
 }
 
-// gameArgs 是运行游戏 m 时交给 Host Runtime 的设备参数：hostArgs 加上画面模式和语言。
+// gameArgs returns the device arguments given to the Host Runtime to run game m: hostArgs plus the screen mode
+// and the language.
 func (p *platform) gameArgs(m *manifest) ([]string, *problem) {
 	mode, prob := p.screenMode(m)
 	if prob != nil {
 		return nil, prob
 	}
 	args := append(p.hostArgs(), "--screen-mode", strconv.Itoa(mode))
-	// 原生的档由 Host Runtime 和设备上一样自己选；指定用高清时不给，高于像素的一层就是高清。
+	// The Host Runtime chooses the native ratio itself, as on the device. When hd is requested the ratios are
+	// not passed, so that the mode above pixel is hd.
 	if _, ratios := m.screenLayers(); ratios != 0 && mode != 1 {
 		args = append(args, "--ratios", strconv.Itoa(int(ratios)))
 	}
@@ -221,8 +251,14 @@ func (p *platform) gameArgs(m *manifest) ([]string, *problem) {
 	return args, nil
 }
 
-// checkTier 检查这台设备能运行这个游戏；width 不为 0 时把现代档的画面宽度改成它。
+// checkTier checks that this device can run the game. If width is not 0, the picture width of the modern
+// profile is changed to it.
 func (p *platform) checkTier(m *manifest, width int) *problem {
+	if m.HDOnly && !p.runs(m) {
+		return &problem{Code: "usage.bad_platform",
+			Message: fmt.Sprintf("the screen of %s is too small for this game: game.json says \"hd_only\"", p.ID),
+			Fix:     "use a device whose screen is larger than 240 rows, such as --platform rg34xx"}
+	}
 	if !p.runs(m) {
 		return &problem{Code: "usage.bad_platform", Message: fmt.Sprintf("%s cannot run modern-tier games", p.ID),
 			Fix: "use --platform rg34xx (or another device whose profile.json lists \"modern\" in tiers), " +
@@ -237,12 +273,17 @@ func (p *platform) checkTier(m *manifest, width int) *problem {
 	return nil
 }
 
-// runs 是这台设备能不能运行这个游戏：经典档的哪里都能；现代档的要设备有现代档，或者游戏兼容 G&W。
+// runs reports whether this device can run the game: classic games run everywhere; modern games need a device
+// with the modern profile, or must be compatible with G&W.
 func (p *platform) runs(m *manifest) bool {
+	if m.HDOnly && len(p.supportedModes(m)) == 0 {
+		return false
+	}
 	return m.Tier == "classic" || p.ModernWidth != 0 || m.gnwCompatible()
 }
 
-// runTier 是游戏在这台设备上按哪个档位运行：兼容 G&W 的现代档游戏在没有现代档的设备上按经典档，其余按游戏自己的。
+// runTier is the profile in which the game runs on this device: a modern game compatible with G&W runs in the
+// classic profile on a device without the modern one; any other game runs in its own profile.
 func (p *platform) runTier(m *manifest) string {
 	if m.Tier == "modern" && p.ModernWidth == 0 {
 		return "classic"
@@ -250,12 +291,13 @@ func (p *platform) runTier(m *manifest) string {
 	return m.Tier
 }
 
-// modernWidth 是现代档在 w×h 的屏幕上的画面宽度：高 240 时按宽高比取整，限制在 240 到 427 之间。
+// modernWidth is the picture width of the modern profile on a w×h screen: the whole width for a height of 240
+// at that aspect ratio, limited to 240 to 427.
 func modernWidth(w, h int) int {
-	return min(427, max(240, 240*w/h)) // 向下取整：高清按屏幕高 ÷ 240 放大时宽度放得下（1920×1080 是 426）
+	return min(427, max(240, 240*w/h)) // rounded down, so that the width fits when hd scales by screen height ÷ 240 (426 for 1920×1080)
 }
 
-// platformIDs 列出嵌在 gw 里的平台，按名字排序。
+// platformIDs lists the platforms embedded in gw, sorted by name.
 func platformIDs() []string {
 	entries, _ := gwgo.Platforms.ReadDir("platforms")
 	var ids []string
@@ -268,13 +310,15 @@ func platformIDs() []string {
 	return ids
 }
 
-// defaultPlatform 是没有指定设备时用的设备描述：经典档的游戏在 G&W 上运行，现代档的在 RG34XX 上。
+// defaultPlatform is the device description used when no device is given: classic games run on the G&W, modern
+// games on the RG34XX (see platformFor).
 const defaultPlatform = "gnw-zelda"
 
-// knownFeatures 是设备描述的 features 能写的可选功能模块；实现它们的源码只在 gwgo 仓库里（launcher_host.go 的 featureModules）。
+// knownFeatures are the optional feature modules that a device description can list in features. Their source
+// is only in the gwgo repository (featureModules in launcher_host.go).
 var knownFeatures = []string{"store"}
 
-// platformFor 是游戏默认的设备：id 为空时按档位挑。
+// platformFor is the default device of a game: if id is empty, it is chosen by profile.
 func platformFor(m *manifest, id string) string {
 	if id != "" {
 		return id
@@ -285,7 +329,8 @@ func platformFor(m *manifest, id string) string {
 	return defaultPlatform
 }
 
-// loadPlatform 读设备描述文件：id 是嵌在 gw 里的平台名，或者一个 .json 文件的路径。
+// loadPlatform reads a device description. id is the name of a platform embedded in gw or the path of a .json
+// file.
 func loadPlatform(id string) (*platform, error) {
 	var data []byte
 	var err error
@@ -343,7 +388,7 @@ func loadPlatform(id string) (*platform, error) {
 	return &p, nil
 }
 
-// buttonMask 是这台设备有的逻辑按键（按位，按键名和位的对应在 testscript.go）。
+// buttonMask is the logical buttons of this device as a bit mask (testscript.go maps button names to bits).
 func (p *platform) buttonMask() uint32 {
 	var mask uint32
 	for _, b := range p.Buttons {
@@ -352,7 +397,7 @@ func (p *platform) buttonMask() uint32 {
 	return mask
 }
 
-// hostArgs 把设备参数交给 Host Runtime（simulator/port.c 的 port_option）。
+// hostArgs passes the device parameters to the Host Runtime (port_option in simulator/port.c).
 func (p *platform) hostArgs() []string {
 	device := p.deviceID()
 	args := []string{"--screen", fmt.Sprintf("%dx%d", p.Screen[0], p.Screen[1]), "--buttons", fmt.Sprintf("%x", p.buttonMask()),
@@ -373,7 +418,7 @@ func (p *platform) hostArgs() []string {
 	return args
 }
 
-// platformProblem 把读设备描述文件的错误转成给用户看的问题。
+// platformProblem turns an error from reading a device description into a problem to show to the user.
 func platformProblem(id string, err error) problem {
 	return problem{Code: "usage.bad_platform", Message: "cannot read the device description " + id + ": " + err.Error(),
 		Fix: "use a platform name (" + defaultPlatform + ") or the path of a profile.json"}
@@ -389,12 +434,14 @@ type buildResult struct {
 	Relocations int    `json:"relocations"`
 }
 
-// buildArm 交叉编译游戏的 armv7em-dp 版本，返回 ELF 的路径和转换结果。
+// buildArm cross-compiles the armv7em-dp version of the game and returns the path of the ELF file and the
+// converted code.
 func buildArm(dir string) (string, *packager.Code, *problem) {
 	return buildDevice(dir, deviceTargets["armv7em-dp"])
 }
 
-// buildDevice 按架构档案交叉编译游戏，返回 ELF 的路径和转换结果。armv7em-dp 的输出目录是 build/arm，其余是 build/<档案名>。
+// buildDevice cross-compiles the game for an architecture profile and returns the path of the ELF file and the
+// converted code. The output directory is build/arm for armv7em-dp and build/<profile name> for the others.
 func buildDevice(dir string, t *deviceTarget) (string, *packager.Code, *problem) {
 	gcc := t.triple + "-gcc"
 	bin := toolchain.GnuBin(t.triple)
@@ -478,7 +525,7 @@ func cmdBuild(args []string, stdout, stderr io.Writer) int {
 		return finish()
 	}
 	elfPath, c, p := buildDevice(dir, t)
-	// armv7em-dp 的重定位由 gw validate 逐条解释；其他档案在这里直接报错。
+	// For armv7em-dp, gw validate explains each relocation; for other profiles report the error here.
 	if p == nil && t.name != "armv7em-dp" && len(c.BadRelocs) > 0 {
 		b := c.BadRelocs[0]
 		p = &problem{Code: "build.bad_relocation", Message: fmt.Sprintf("%d relocations cannot be loaded at another address, the first is %s at 0x%x in %s",

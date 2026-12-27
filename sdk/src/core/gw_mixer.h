@@ -1,6 +1,8 @@
-/* 混音器：8 路音效加 1 路音乐，单声道 16 位 22050Hz，只用整数运算，结果可逐位复现。
- * Host Runtime 和固件共用；固件在音频 DMA 中断里调用 gwm_render。
- * 声音数据通过 read 回调按块读取：音效在内存里，音乐从游戏包流式读取。 */
+/* Mixer: 8 sound effect voices plus 1 music voice, mono, 16-bit, 22050 Hz. It only uses integer arithmetic, so
+ * results are reproducible bit for bit.
+ * Shared by the Host Runtime and the firmware; the firmware calls gwm_render in the audio DMA interrupt.
+ * Sound data is read block by block through the read callback: sound effects are in memory, music is streamed
+ * from the game package. */
 #ifndef GW_MIXER_H
 #define GW_MIXER_H
 
@@ -10,70 +12,78 @@
 #define GWM_MUSIC_VOICE 8
 #define GWM_VOICES      9
 
-/* 从声音数据的 offset 处读 len 字节，返回实际读到的字节数，出错返回负数。 */
+/* Reads len bytes at offset of the sound data; returns the number of bytes actually read, negative on error. */
 typedef int32_t (*gwm_read_fn)(void *ctx, uint32_t offset, void *buf, uint32_t len);
 
-/* 一个声音资源。offset 是 gwa_sound 文件头在数据源里的位置。 */
+/* A sound asset. offset is the position of the gwa_sound header in the data source. */
 typedef struct gwm_sound {
     gwm_read_fn read;
     void *ctx;
     uint32_t offset;
     uint32_t sample_count;
-    uint32_t loop_start;   /* 循环播放时播完后回到的采样序号（整块的边界）；0 是从头循环 */
+    uint32_t loop_start;   /* the sample to return to at the end when looping (at a block boundary);
+                            * 0 loops from the start */
     uint16_t block_size;
     uint16_t kind;
 } gwm_sound;
 
 typedef struct gwm_voice {
     gwm_sound sound;
-    uint32_t pos;          /* 下一个要解码的采样序号 */
+    uint32_t pos;          /* the next sample to decode */
     int32_t predictor;
     int32_t index;
-    uint32_t rate;         /* 播放速度，16.16：GWM_RATE_ONE 是原速，两倍是高八度 */
-    uint32_t phase;        /* 变速播放时两个采样之间的位置，低 16 位 */
-    int16_t s0, s1;        /* 变速播放时正在插值的两个采样 */
+    uint32_t rate;         /* playback speed, 16.16: GWM_RATE_ONE is the original speed, twice
+                            * that is an octave higher */
+    uint32_t phase;        /* position between two samples at a changed speed, low 16 bits */
+    int16_t s0, s1;        /* the two samples being interpolated at a changed speed */
     uint8_t volume;        /* 0..255 */
     uint8_t active;
     uint8_t loop;
     uint8_t paused;
-    uint8_t primed;        /* s0、s1 已经取好 */
+    uint8_t primed;        /* s0 and s1 have been fetched */
     uint8_t block[GWA_SOUND_BLOCK];
 } gwm_voice;
 
 #define GWM_RATE_ONE 65536u
-#define GWM_RATE_MIN (GWM_RATE_ONE / 4u) /* 低两个八度 */
-#define GWM_RATE_MAX (GWM_RATE_ONE * 4u) /* 高两个八度 */
+#define GWM_RATE_MIN (GWM_RATE_ONE / 4u) /* two octaves lower */
+#define GWM_RATE_MAX (GWM_RATE_ONE * 4u) /* two octaves higher */
 
 typedef struct gw_mixer {
     gwm_voice voice[GWM_VOICES];
-    uint8_t master;        /* 0..255，默认 255 */
-    uint16_t sfx_gain;     /* 音效 8 路之和的增益，0..256，256 是不变（系统设置的 SFX） */
-    uint16_t music_gain;   /* 音乐那一路的增益，0..256（系统设置的 Music） */
+    uint8_t master;        /* 0..255, default 255 */
+    uint16_t sfx_gain;     /* gain of the sum of the 8 sound effect voices, 0..256; 256 leaves it unchanged (SFX
+                            * in the system settings) */
+    uint16_t music_gain;   /* gain of the music voice, 0..256 (Music in the system settings) */
 } gw_mixer;
 
-/* 读取并校验文件头，填好 sound。数据不合法时返回 -1。 */
+/* Reads and checks the header and fills in sound. Returns -1 when the data is invalid. */
 int gwm_sound_open(gwm_sound *sound, gwm_read_fn read, void *ctx, uint32_t offset);
 
 void gwm_init(gw_mixer *m);
-/* 在 voice 上从头播放 sound，原来的声音被替换。voice 越界时忽略。 */
+/* Plays sound on voice from the start, replacing the sound that was there. Ignored when voice is out of range. */
 void gwm_play(gw_mixer *m, uint32_t voice, const gwm_sound *sound, uint8_t volume, int loop);
 void gwm_stop(gw_mixer *m, uint32_t voice);
 void gwm_set_master(gw_mixer *m, uint8_t volume);
-/* 音效和音乐分别的增益（0..256，256 是不变，超出的按 256 算），在主音量之前乘。 */
+/* Separate gains for sound effects and music (0..256; 256 leaves the sound unchanged, larger values count as 256),
+ * multiplied in before the master volume. */
 void gwm_set_gains(gw_mixer *m, uint32_t sfx, uint32_t music);
-/* 从第 start 个采样所在的块开始播放（块是独立解码的最小单位，每块 GWA_SOUND_BLOCK_SAMPLES 个采样），
- * 速度是 rate（超出 GWM_RATE_MIN..GWM_RATE_MAX 的按两端算）。原速时输出的就是解码出的采样；
- * 变速时在相邻两个采样之间线性插值：输出 = s0 + ((s1 − s0) × 小数位置 >> 16)。 */
+/* Starts playing from the block that holds sample start (a block is the smallest unit that can be decoded on its own,
+ * GWA_SOUND_BLOCK_SAMPLES samples each) at speed rate (clamped to GWM_RATE_MIN..GWM_RATE_MAX). At original speed the
+ * output is the decoded samples. At a changed speed it interpolates linearly between two neighboring samples: output
+ * = s0 + ((s1 - s0) * fraction >> 16). */
 void gwm_play_at(gw_mixer *m, uint32_t voice, const gwm_sound *sound, uint8_t volume, int loop, uint32_t rate, uint32_t start);
-/* 改一路的播放速度，正在播放的声音立即生效。 */
+/* Changes the playback speed of a voice; a sound that is playing changes immediately. */
 void gwm_set_rate(gw_mixer *m, uint32_t voice, uint32_t rate);
-/* 暂停或继续一路：暂停时不输出也不前进，继续时从原处接着播。 */
+/* Pauses or resumes a voice: while paused it outputs nothing and does not advance, and it resumes where it was. */
 void gwm_pause(gw_mixer *m, uint32_t voice, int paused);
-/* 改一路的音量，正在播放的声音立即生效；之后的 gwm_play 用它自己的 volume 参数。 */
+/* Changes the volume of a voice; a sound that is playing changes immediately. Later gwm_play calls
+ * use their own volume. */
 void gwm_set_volume(gw_mixer *m, uint32_t voice, uint8_t volume);
 int gwm_playing(const gw_mixer *m, uint32_t voice);
-/* 生成 n 个输出采样：各路采样乘以各自音量；音效各路相加后乘音效增益，音乐乘音乐增益，两者相加再乘主音量，
- * 超出 16 位的部分软限幅。增益都是 256 时就是各路相加再乘主音量。 */
+/* Generates n output samples: the samples of each voice are multiplied by its volume; the sum of the sound effect
+ * voices is multiplied by the effects gain and the music by the music gain; the two are added and multiplied by the
+ * master volume, and what goes past 16 bits is soft-limited. With both gains at 256 this is the sum of all voices
+ * times the master volume. */
 void gwm_render(gw_mixer *m, int16_t *out, uint32_t n);
 
 #endif

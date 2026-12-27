@@ -1,4 +1,4 @@
-# 每帧走 2 像素；起点右边第 2 格的金币顺路吃到；左边是墙，走不出画面
+# 2 pixels per frame; the coin 2 cells to the right of the start is collected on the way; the left side is a wall
 press start
 hold right 40
 expect x == 98

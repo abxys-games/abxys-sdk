@@ -8,9 +8,9 @@ import (
 	"unicode/utf8"
 )
 
-// 文本像素图（assets/*.txt）。示例：
+// Text pixel art (assets/*.txt). Example:
 //
-//	// 注释以 // 开头
+//	// comments start with //
 //	palette sea
 //	~ #1040A0
 //	* #FFFFFF
@@ -26,47 +26,53 @@ import (
 //	.###.
 //	...
 //
-// sprite 行上还可以写元数据，gw 把它们写进生成的资源头文件（build/gen/assets.h，见 header.go）：
+// A sprite line can also have metadata. gw writes it to the generated asset header (build/gen/assets.h, see
+// header.go):
 //
 //	sprite hero 16x16 frames=4 origin=8,15 box=3,2,10,14 anim=idle:0 anim=walk:1-3@8
-//	meta boss origin=32,60 anim=roar:0-5@6        // 给别处定义的图像（例如 boss@64x64.png）加元数据
+//	meta boss origin=32,60 anim=roar:0-5@6        // adds metadata to an image defined elsewhere (e.g. boss@64x64.png)
 //
-// origin=X,Y 是原点（脚底、中心）在一帧里的位置；box=X,Y,W,H 是碰撞框；anim=NAME:FIRST-LAST@TICKS 是一段动画，
-// 帧号从 0 起，@TICKS 是每帧显示几个游戏帧（不写是 1）。
+// origin=X,Y is the position of the origin (feet, center) in a frame. box=X,Y,W,H is the collision box.
+// anim=NAME:FIRST-LAST@TICKS is an animation: frames count from 0, and @TICKS is how many game frames each
+// frame is shown (1 if omitted).
 //
-// map 是瓦片地图（编成 GWMP，游戏用 SDK 工具库的 gw_map_load 读）。先用 tile 和 object 行说明每个字符，再一行一行地画：
+// map is a tile map (encoded as GWMP, read by the game with gw_map_load from the SDK kit). First describe each
+// character with tile and object lines, then draw the map row by row:
 //
-//	map level 20x14 tiles=tiles     // tiles= 可选：瓦片图的名字，用来检查帧号、画总览图
-//	tile # 1                        // # 是瓦片图的第 1 帧（格子的值 1）
-//	tile < 3 flipx                  // 也可以带 flipx、flipy
-//	object P                        // P 是物体：格子是空的，位置记进物体表（起点、金币、敌人）
+//	map level 20x14 tiles=tiles     // tiles= (optional) names the tile image, to check frames and draw the overview
+//	tile # 1                        // # is frame 1 of the tile image (cell value 1)
+//	tile < 3 flipx                  // flipx and flipy are allowed
+//	object P                        // P is an object: an empty cell, its position is in the object table (start, coins, enemies)
 //	....................
 //	.P..##....<.........
 //
-// '.' 永远是空格子；地图里的字符都要有定义，每行不能有空格。资源头文件里有 ASSET_LEVEL_W、_H 和 _OBJECTS。
+// '.' is always an empty cell. Every character in the map must be defined, and rows cannot contain spaces. The
+// asset header has ASSET_LEVEL_W, _H and _OBJECTS.
 //
-// sprite 的各帧依次往下写（空行会被忽略）。'.' 永远是透明；默认调色板用 k d l w r o y g e c b n p m t
-// 表示 15 种有名字的颜色；自定义调色板的字符按定义顺序对应索引 1、2、3……，并生成同名的调色板资源，
-// 游戏用 gw_use_palette 启用它。
+// The frames of a sprite are written one below another (blank lines are ignored). '.' is always transparent. In
+// the default palette, k d l w r o y g e c b n p m t are the 15 named colors. The characters of a custom
+// palette map to indexes 1, 2, 3, ... in the order they are defined; a palette asset with the same name is
+// generated, and the game enables it with gw_use_palette.
 //
-// font 是等宽字体，游戏用 gw_text_font 写字：chars= 列出字形对应的字符（ASCII 33–126，不能有空格），
-// 字形按这个顺序往下写，每个 WxH；'.' 是空白，其他任何字符都是笔画（画出来的颜色由 gw_text_font 指定）。
-// 编出的图像从 chars 里最小的字符排到最大的，中间没写的字符是空白帧。
+// font is a monospaced font that the game draws with gw_text_font. chars= lists the characters of the glyphs
+// (ASCII 33–126, no spaces). The glyphs are written one below another in this order, each WxH; '.' is blank and
+// any other character is a stroke (its color is set by gw_text_font). The resulting image covers the lowest to
+// the highest character in chars, with blank frames for characters in between that are not listed.
 
 type textBlock struct {
 	file    string
 	line    int
-	kind    string // "palette"、"sprite"、"font"、"meta" 或 "map"
+	kind    string // "palette", "sprite", "font", "meta" or "map"
 	name    string
 	args    map[string]string
-	meta    ImageInfo       // origin=、box=、anim=（sprite 和 meta）
-	legend  map[byte]mapDef // map 块的 tile 和 object 行
+	meta    ImageInfo       // origin=, box=, anim= (sprite and meta)
+	legend  map[byte]mapDef // tile and object lines of a map block
 	w, h    int
 	rows    []textRow
 	palette []paletteEntry
 }
 
-// mapDef 是地图里一个字符的含义：瓦片（格子的值，含翻转位）或物体。
+// mapDef is what a character in a map means: a tile (the cell value including flip bits) or an object.
 type mapDef struct {
 	cell   uint16
 	object bool
@@ -83,7 +89,7 @@ type paletteEntry struct {
 	color uint32 // 0x00RRGGBB
 }
 
-// Error 是带位置的素材错误。
+// Error is an asset error with its position.
 type Error struct {
 	File string
 	Line int
@@ -191,7 +197,8 @@ func parseText(file string, data []byte) ([]*textBlock, error) {
 	return blocks, nil
 }
 
-// compileText 把所有文本素材里的调色板和精灵编译成资源。调色板可以定义在任何一个文本文件里。
+// compileText compiles the palettes and sprites in all text assets. A palette can be defined in any of the text
+// files.
 func compileText(blocks []*textBlock) ([]Asset, error) {
 	palettes := map[string]*textBlock{}
 	var out []Asset
@@ -285,7 +292,7 @@ func compileText(blocks []*textBlock) ([]Asset, error) {
 	return out, nil
 }
 
-// parseMeta 解析 sprite 和 meta 行上的一项元数据。
+// parseMeta parses one metadata item on a sprite or meta line.
 func parseMeta(m *ImageInfo, key, value string) error {
 	ints := func(s string, n int) ([]int, error) {
 		parts := strings.Split(s, ",")
@@ -359,14 +366,16 @@ func parseMeta(m *ImageInfo, key, value string) error {
 
 var identRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
-// applyMeta 把 sprite 行和 meta 行上的元数据记到对应的图像上，并检查动画的帧号。meta 可以指向任何来源的图像（包括 PNG）。
+// applyMeta attaches the metadata on sprite and meta lines to their images and checks the frame numbers of
+// animations. meta can refer to an image from any source (including PNG).
 func applyMeta(list []Asset, blocks []*textBlock) error {
 	byName := map[string]*Asset{}
 	for i := range list {
 		byName[list[i].Name] = &list[i]
 	}
 	for _, b := range blocks {
-		// 地图的 tiles=NAME：瓦片图要存在，用到的帧号不超过它的帧数。
+		// tiles=NAME of a map: the tile image must exist, and the frames in use must not exceed its frame
+		// count.
 		if b.kind == "map" && b.args["tiles"] != "" {
 			t := byName[b.args["tiles"]]
 			if t == nil || t.Image == nil {
@@ -413,10 +422,11 @@ func applyMeta(list []Asset, blocks []*textBlock) error {
 	return nil
 }
 
-// compileFont 把 font 块编成从最小字符排到最大字符的图像，中间缺的字符是空白帧。
+// compileFont encodes a font block as an image from the lowest to the highest character, with blank frames for
+// the missing characters in between.
 func compileFont(b *textBlock) (Asset, error) {
 	chars := b.args["chars"]
-	// 有非 ASCII 的字符或者 proportional：编成 GWFN（变宽、Unicode）
+	// Non-ASCII characters or proportional: encode as GWFN (proportional, Unicode)
 	runes := []rune(chars)
 	_, prop := b.args["proportional"]
 	wide := prop
@@ -480,7 +490,7 @@ func compileFont(b *textBlock) (Asset, error) {
 	return Asset{Name: b.name, Type: TypeImage, Data: data, Image: &ImageInfo{W: b.w, H: b.h, Frames: frames, Font: true}}, nil
 }
 
-// parseMapDef 解析 map 块里的 tile C N [flipx] [flipy] 和 object C。
+// parseMapDef parses tile C N [flipx] [flipy] and object C in a map block.
 func parseMapDef(b *textBlock, f []string, file string, ln int) error {
 	if len(f) < 2 || len(f[1]) != 1 || f[1] == "." {
 		return &Error{file, ln, f[0] + " needs one character other than '.', for example 'tile # 1' or 'object P'"}
@@ -525,7 +535,7 @@ func parseMapDef(b *textBlock, f []string, file string, ln int) error {
 	return nil
 }
 
-// compileMap 把 map 块编成 GWMP 地图。
+// compileMap encodes a map block as a GWMP map.
 func compileMap(b *textBlock) (Asset, error) {
 	if len(b.rows) != b.h {
 		return Asset{}, &Error{b.file, b.line, fmt.Sprintf("map %s: %d rows, want %d", b.name, len(b.rows), b.h)}

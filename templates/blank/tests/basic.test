@@ -1,4 +1,4 @@
-# 第一帧的画面，然后按住右键 10 帧，小人向右走 20 像素
+# The first frame, then hold right for 10 frames: the character walks 20 pixels to the right
 wait 1
 snapshot start
 expect x == 112

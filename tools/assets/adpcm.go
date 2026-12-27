@@ -1,5 +1,5 @@
-// Package assets 把游戏素材编译成 sdk/include/gw/gwa.h 定义的二进制资源。
-// 只用整数运算，同一份输入在任何平台上的输出逐字节相同。
+// Package assets compiles game assets into the binary format defined in sdk/include/gw/gwa.h.
+// It uses only integer arithmetic, so the same input gives byte-identical output on every platform.
 package assets
 
 import (
@@ -7,7 +7,7 @@ import (
 	"errors"
 )
 
-// 与 gwa.h 一致。
+// Same as in gwa.h.
 const (
 	SoundRate  = 22050
 	SoundBlock = 256
@@ -19,7 +19,7 @@ const (
 	blockHeaderSize = 4
 )
 
-// IMA ADPCM 标准的步长表和索引调整表，与 sdk/src/core/gw_adpcm.c 一致。
+// The standard IMA ADPCM step table and index adjustment table, the same as in sdk/src/core/gw_adpcm.c.
 var stepTable = [89]int32{
 	7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
 	73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408,
@@ -76,16 +76,17 @@ func (s *adpcmState) encode(sample int16) byte {
 	if diff >= step>>2 {
 		n |= 1
 	}
-	s.decode(n) // 与解码器保持同一个状态
+	s.decode(n) // keep the same state as the decoder
 	return n
 }
 
-// EncodeSound 把 22050Hz 单声道采样编码成 GWSN 声音资源。
+// EncodeSound encodes 22050 Hz mono samples as a GWSN sound asset.
 func EncodeSound(samples []int16, kind uint16) []byte {
 	return EncodeSoundLoop(samples, kind, 0)
 }
 
-// EncodeSoundLoop 同 EncodeSound，另在文件头里写上循环点：循环播放时播完后回到第 loopBlock 块（0 是从头）。
+// EncodeSoundLoop is like EncodeSound and also writes the loop point to the header: when looping, playback
+// continues from block loopBlock after the end (0 is the beginning).
 func EncodeSoundLoop(samples []int16, kind uint16, loopBlock int) []byte {
 	out := make([]byte, soundHeaderSize, soundHeaderSize+len(samples)/2+len(samples)/500*4+8)
 	binary.LittleEndian.PutUint16(out[14:], uint16(loopBlock))
@@ -98,7 +99,8 @@ func EncodeSoundLoop(samples []int16, kind uint16, loopBlock int) []byte {
 	var st adpcmState
 	for start := 0; start < len(samples); start += per {
 		block := samples[start:min(start+per, len(samples))]
-		// 块头的预测值取本块第一个采样，步长索引沿用上一块。
+		// The predictor in the block header is the first sample of the block. The step index carries over from
+		// the previous block.
 		st.pred = int32(block[0])
 		var hdr [blockHeaderSize]byte
 		binary.LittleEndian.PutUint16(hdr[0:], uint16(block[0]))
@@ -116,7 +118,7 @@ func EncodeSoundLoop(samples []int16, kind uint16, loopBlock int) []byte {
 	return out
 }
 
-// DecodeSound 解码 GWSN 声音资源，作为 C 解码器的参照。
+// DecodeSound decodes a GWSN sound asset. It is the reference for the C decoder.
 func DecodeSound(data []byte) (samples []int16, kind uint16, err error) {
 	if len(data) < soundHeaderSize || binary.LittleEndian.Uint32(data) != soundMagic {
 		return nil, 0, errors.New("not a GWSN sound")
@@ -149,7 +151,7 @@ func DecodeSound(data []byte) (samples []int16, kind uint16, err error) {
 	return samples, kind, nil
 }
 
-// WAV 返回 16 位单声道 22050Hz 的 WAV 文件内容。
+// WAV returns the contents of a 16-bit mono 22050 Hz WAV file.
 func WAV(samples []int16) []byte {
 	out := make([]byte, 44+2*len(samples))
 	copy(out[0:], "RIFF")
@@ -157,7 +159,7 @@ func WAV(samples []int16) []byte {
 	copy(out[8:], "WAVEfmt ")
 	binary.LittleEndian.PutUint32(out[16:], 16)
 	binary.LittleEndian.PutUint16(out[20:], 1) // PCM
-	binary.LittleEndian.PutUint16(out[22:], 1) // 单声道
+	binary.LittleEndian.PutUint16(out[22:], 1) // mono
 	binary.LittleEndian.PutUint32(out[24:], SoundRate)
 	binary.LittleEndian.PutUint32(out[28:], SoundRate*2)
 	binary.LittleEndian.PutUint16(out[32:], 2)

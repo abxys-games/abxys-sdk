@@ -4,20 +4,20 @@
 
 #include <string.h>
 
-#define QUEUE 64u /* 2 的幂 */
+#define QUEUE 64u /* a power of 2 */
 
 typedef struct {
     uint32_t at;
-    uint8_t op; /* 0 播放，1 停止，2 主音量，3 一路的音量，4 一路的速度，5 暂停或继续一路（loop 是暂停与否），
-                   6 音效和音乐的增益（rate、start） */
+    uint8_t op; /* 0 play, 1 stop, 2 master volume, 3 volume of a voice, 4 speed of a voice, 5 pause or resume a voice
+                 * (loop says whether to pause), 6 gains of sound effects and music (rate, start) */
     uint8_t voice, volume, loop;
-    uint32_t rate, start; /* 播放和改速度用 */
+    uint32_t rate, start; /* for play and change of speed */
     gwm_sound sound;
 } audio_cmd;
 
 static gw_mixer mixer;
 static audio_cmd queue[QUEUE];
-static volatile uint32_t q_head, q_tail; /* 主循环写 head，中断读 tail */
+static volatile uint32_t q_head, q_tail; /* the main loop writes head, the interrupt reads tail */
 static volatile uint32_t position;
 static int16_t *capture_buf;
 static uint32_t capture_len;
@@ -63,7 +63,7 @@ static void apply(const audio_cmd *c)
     }
 }
 
-/* DMA 中断里调用：在命令的采样位置上切开，逐段混音。 */
+/* Called in the DMA interrupt: splits at the sample positions of the commands and mixes piece by piece. */
 static void fill(int16_t *dst, uint32_t n)
 {
     uint32_t pos = position;
@@ -116,7 +116,7 @@ int audio_suspend(void)
 
 int audio_resume(void)
 {
-    /* 混音固定在 AUDIO_RATE；输出采样率不同的设备要重采样，现在还没有这样的设备。 */
+    /* Mixing is fixed at AUDIO_RATE; a device with another output rate would need resampling, and there is none yet. */
     int rc = hal_device_info()->audio_rate == AUDIO_RATE ? hal_audio_start(AUDIO_RATE, fill) : -1;
     running = rc == 0;
     return rc;

@@ -23,9 +23,9 @@ import (
 	"github.com/abxys-games/abxys-sdk/internal/fb"
 )
 
-// testFailure 是一条失败：在脚本的哪一行、第几帧、期望什么、实际是什么。
+// testFailure is one failure: the line of the script, the frame, what was expected and what was found.
 type testFailure struct {
-	File     string `json:"file,omitempty"` // 单元测试：检查所在的源文件（可能不是测试文件本身）
+	File     string `json:"file,omitempty"` // unit tests: the source file with the check (may not be the test file itself)
 	Line     int    `json:"line"`
 	Frame    int    `json:"frame"`
 	Restarts int    `json:"restarts"`
@@ -39,7 +39,7 @@ type testFailure struct {
 }
 
 type testCase struct {
-	Kind     string        `json:"kind"` // "unit"（tests/*_test.c 里的一个 GW_TEST）或 "script"（tests/*.test）
+	Kind     string        `json:"kind"` // "unit" (one GW_TEST in tests/*_test.c) or "script" (tests/*.test)
 	Name     string        `json:"name"`
 	File     string        `json:"file"`
 	Passed   bool          `json:"passed"`
@@ -47,37 +47,42 @@ type testCase struct {
 	Restarts int           `json:"restarts"`
 	Updated  []string      `json:"updated"`
 	Failures []testFailure `json:"failures"`
-	Values   []string      `json:"values"` // print 和 watch 的输出
+	Values   []string      `json:"values"` // output of print and watch
 	Log      []string      `json:"log"`
-	// 测试脚本才有：运行中各项资源的最高值（跨过 restart 等重开，取最大的）。
+	// Only for test scripts: the highest use of each resource in the run (the maximum across restart and other
+	// reopening).
 	Peak *testPeak `json:"peak,omitempty"`
-	// 各种屏幕里绘制量占预算最多的一次（Peak 只是脚本自己的平台）。
+	// The run on any screen that used the largest part of the draw budget (Peak is only for the script's own
+	// platform).
 	DrawHighest *drawHighest `json:"draw_highest,omitempty"`
-	// 测试脚本的 sheet 命令写出的拼图。
+	// Sheets written by the sheet command of the test script.
 	Sheets []string      `json:"sheets,omitempty"`
-	took   time.Duration // 各遍占用处理器核的时间加起来
+	took   time.Duration // processor time of all runs added together
 }
 
-// testPeak 是一个测试脚本运行中资源用量的最高值。
+// testPeak is the highest resource use while a test script ran.
 type testPeak struct {
-	Draw         uint32 `json:"draw"`          // 一帧里最多的绘制量（单位见 sdk/src/core/gw_render.h）
-	DrawFrame    uint32 `json:"draw_frame"`    // 它出现在第几帧
-	DrawRestarts int    `json:"draw_restarts"` // 和那时重开过几次
-	DrawBudget   uint32 `json:"draw_budget"`   // 平台每帧的绘制预算（已按游戏的帧率换算）
-	// 那一帧里最贵的几项。
+	Draw         uint32 `json:"draw"`          // highest draw cost of a frame (see sdk/src/core/gw_render.h for the unit)
+	DrawFrame    uint32 `json:"draw_frame"`    // the frame where it occurred
+	DrawRestarts int    `json:"draw_restarts"` // and how many times the game had restarted by then
+	DrawBudget   uint32 `json:"draw_budget"`   // draw budget of the platform per frame (already converted to the frame rate of the game)
+	// The most expensive items of that frame.
 	DrawParts []drawPart `json:"draw_parts,omitempty"`
-	Heap      uint32     `json:"heap"`      // 堆的最高占用（字节，含系统为游戏缓存的图像和音效）
-	HeapSize  uint32     `json:"heap_size"` // game.json 声明的堆（G&W 上是 memory.gnw_heap，写了的话）
+	Heap      uint32     `json:"heap"`              // highest heap use in bytes, including images and sounds the system caches for the game
+	HeapSize  uint32     `json:"heap_size"`         // heap declared in game.json (on the G&W: memory.gnw_heap, if given)
+	HD        uint32     `json:"hd,omitempty"`      // highest HD memory use (HD canvases, HD images, smooth glyphs); omitted when not used
+	HDSize    uint32     `json:"hd_size,omitempty"` // size of HD memory
 }
 
-// drawHighest 是一个脚本在各种屏幕上跑过以后，绘制量占预算最多的一帧。
+// drawHighest is the frame that used the largest part of the draw budget after a script has run on all the
+// screens.
 type drawHighest struct {
 	Percent int    `json:"percent"`
 	Frame   uint32 `json:"frame"`
-	On      string `json:"on"` // 哪种屏幕
+	On      string `json:"on"` // which screen
 }
 
-// maxValues 限制 print 和 watch 写进报告的行数。
+// maxValues limits the number of lines that print and watch write to the report.
 const maxValues = 2000
 
 type testSummary struct {
@@ -86,7 +91,7 @@ type testSummary struct {
 }
 
 type testResult struct {
-	Notes   []string    `json:"notes"` // 不影响结果的提示，例如 AGENTS.md 过期
+	Notes   []string    `json:"notes"` // notes that do not affect the result, for example that AGENTS.md is out of date
 	Project string      `json:"project"`
 	Tests   []*testCase `json:"tests"`
 	Summary testSummary `json:"summary"`
@@ -135,7 +140,7 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stderr, "compiling the game and the tests...")
 	assets := &assetCache{dir: dir, paths: map[string]string{}}
-	unitAssets, p := assets.get(m.Tier) // 单元测试在游戏默认的设备上运行，按游戏自己的档位
+	unitAssets, p := assets.get(m.Tier) // unit tests run on the default device of the game, in the game's own profile
 	if p != nil {
 		out.fail(exitFailed, *p)
 		return finish()
@@ -204,18 +209,19 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 	return finish()
 }
 
-// testJob 是一个测试：单元测试程序里的一个，或者一个测试脚本（script 是它的文件）。
+// testJob is one test: one in the unit test program, or one test script (script is its file).
 type testJob struct {
 	name, script string
 	run          func() *testCase
 }
 
-// selectTests 挑出 --only 写的测试。每个名字都要对得上：写错了就列出有哪些。
+// selectTests picks the tests listed in --only. Every name must match a test; a wrong one gives an error that
+// lists the tests there are.
 func selectTests(jobs []testJob, only string) ([]testJob, *problem) {
 	picked := make([]bool, len(jobs))
 	for _, want := range strings.Split(only, ",") {
 		found := false
-		like := regexp.MustCompile("^" + strings.ReplaceAll(regexp.QuoteMeta(strings.TrimSpace(want)), `\*`, ".*") + "$") // * 也匹配单元测试名字里的 /
+		like := regexp.MustCompile("^" + strings.ReplaceAll(regexp.QuoteMeta(strings.TrimSpace(want)), `\*`, ".*") + "$") // * also matches the / in the names of unit tests
 		for i, j := range jobs {
 			if like.MatchString(j.name) || strings.HasSuffix(j.name, "/"+strings.TrimSpace(want)) {
 				picked[i], found = true, true
@@ -238,10 +244,11 @@ func selectTests(jobs []testJob, only string) ([]testJob, *problem) {
 	return out, nil
 }
 
-// cores 限制同时运行的游戏进程：几个处理器核就几个。一个单元测试、脚本的一遍各是一个进程。
+// cores limits the number of game processes that run at once to the number of processor cores. Each unit test
+// and each run of a script is one process.
 var cores = make(chan struct{}, runtime.NumCPU())
 
-// takeCore 等到有空的核，返回的函数交还它，并把占用的时间记进 tc。
+// takeCore waits for a free core. The function it returns gives the core back and adds the time used to tc.
 func takeCore(tc *testCase) func() {
 	cores <- struct{}{}
 	start := time.Now()
@@ -251,8 +258,9 @@ func takeCore(tc *testCase) func() {
 	}
 }
 
-// runTests 同时运行全部测试（同时有几个进程见 cores），结果按 jobs 的顺序返回。
-// 每完成一个在 say 上写一行（时间是它的各遍加起来的）：测试要几分钟时，看得出跑到哪里了。
+// runTests runs all tests at the same time (see cores for the number of processes) and returns the results in
+// the order of jobs. It writes a line to say whenever a test is finished (with the time of all its runs added
+// together), so that progress is visible when the tests take several minutes.
 func runTests(jobs []testJob, say io.Writer) []*testCase {
 	res, done := make([]*testCase, len(jobs)), make(chan int)
 	for i := range jobs {
@@ -272,7 +280,8 @@ func runTests(jobs []testJob, say io.Writer) []*testCase {
 	return res
 }
 
-// unitTestJobs 列出单元测试程序里的全部测试，每个测试单独起一个进程运行（协议见 simulator/unit.c）。
+// unitTestJobs lists all tests in the unit test program. Each one runs in a process of its own (see
+// simulator/unit.c for the protocol).
 func unitTestJobs(dir, bin string, m *manifest, assets string) ([]testJob, *problem) {
 	list := exec.Command(bin, "--list")
 	list.Env = hostEnv()
@@ -299,7 +308,7 @@ func unitTestJobs(dir, bin string, m *manifest, assets string) ([]testJob, *prob
 	return jobs, nil
 }
 
-// relPath 把编译器给出的源文件路径换成相对项目目录的路径。
+// relPath converts the path of a source file given by the compiler to a path relative to the project directory.
 func relPath(dir, file string) string {
 	if rel, err := filepath.Rel(dir, file); err == nil && !strings.HasPrefix(rel, "..") {
 		return filepath.ToSlash(rel)
@@ -317,7 +326,8 @@ func runUnitTest(dir, bin string, m *manifest, assets, id, file string, line int
 		return tc
 	}
 	defer os.RemoveAll(saveDir)
-	// 单元测试在游戏默认的设备上运行（现代档的游戏要设备给出画面宽度）。
+	// Unit tests run on the default device of the game (a modern game needs a device to give the picture
+	// width).
 	args := append(hostArgs(m, m.Tier, assets, saveDir, 1), "--today", strconv.Itoa(testDay))
 	if plat, err := loadPlatform(platformFor(m, "")); err == nil {
 		args = append(args, plat.hostArgs()...)
@@ -419,8 +429,9 @@ func printTests(w io.Writer, res *testResult) {
 	}
 }
 
-// runTestFile 运行一个测试脚本。expect 和 snapshot 失败后继续运行；游戏出错、崩溃或提前退出时停止。
-// bin 跑完整的那一遍，repeat（hostRepeat）跑其余的核对。
+// runTestFile runs a test script. After a failed expect or snapshot it continues; it stops when the game
+// reports an error, crashes or exits early. bin does the complete run, and repeat (hostRepeat) does the other
+// checks.
 func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache, update bool, record string) *testCase {
 	name := strings.TrimSuffix(filepath.Base(file), ".test")
 	rel, _ := filepath.Rel(dir, file)
@@ -465,9 +476,12 @@ func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache,
 	if !ok {
 		return tc
 	}
-	// 下面各遍只核对，互不影响：列成清单同时运行。原因：一个脚本要跑十来遍，一遍接一遍时，最长的脚本决定要等多久。
+	// The runs below only check and do not affect each other, so list them and run them at the same time.
+	// Reason: a script runs about ten times or more, and one after another the longest script would decide how
+	// long the tests take.
 	var runs []crossRun
-	// 对局：把每个别的真人席位当本机各运行一遍，游戏交出的状态哈希必须相同（逻辑不得读 gw_match.me）。
+	// Match: run once with each other human seat as the local one. The state hashes from the game must be the
+	// same (the logic must not read gw_match.me).
 	if script.usesMatch() && run.checked {
 		for _, seat := range script.humanSeats() {
 			if seat == 0 {
@@ -478,7 +492,8 @@ func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache,
 			runs = append(runs, crossRun{&o, &crossCheck{on: plat.ID, me: seat, chains: run.chains}, ""})
 		}
 	}
-	// 画面分几层：这台设备上游戏能用的其他几层各运行一遍，导出的状态必须相同，绘制量不超过预算（画面不比较）。
+	// Screen modes: run once in each other mode that the game can use on this device. The exported state must
+	// be the same and the draw cost must stay within the budget (pictures are not compared).
 	for _, other := range plat.supportedModes(m) {
 		if other == mode {
 			continue
@@ -489,8 +504,9 @@ func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache,
 			why: "the screen mode (pixel, HD or native) may change what is drawn, never the game state"}
 		runs = append(runs, crossRun{&o, check, o.ID})
 	}
-	// 原生按比例分档：游戏做了的每一档（这台设备上没用到的）在正好是那块画布的屏上各运行一遍原生，导出的状态必须相同，
-	// 绘制量不超过预算（画面不比较）。
+	// Native ratios: run native once for each ratio that the game has and this device did not use, on a screen
+	// exactly as large as that canvas. The exported state must be the same and the draw cost must stay within
+	// the budget (pictures are not compared).
 	if _, ratios := m.screenLayers(); ratios != 0 && plat.runTier(m) == "modern" {
 		used, _, _, _ := plat.nativeRatio(ratios)
 		for _, r := range packager.Ratios {
@@ -506,7 +522,8 @@ func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache,
 			runs = append(runs, crossRun{&o, check, o.ID})
 		}
 	}
-	// 现代档：画面宽度只能影响画什么。另外三种宽度下各运行一遍，导出的状态必须相同（画面不比较）。
+	// Modern profile: the picture width may only affect what is drawn. Run once at each of the other widths;
+	// the exported state must be the same (pictures are not compared).
 	if plat.runTier(m) == "modern" {
 		for _, w := range modernWidths {
 			if w == plat.ModernWidth {
@@ -514,14 +531,20 @@ func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache,
 			}
 			other := *plat
 			other.ID, other.ModernWidth, other.ScreenMode = fmt.Sprintf("%s at width %d", plat.ID, w), w, ""
+			if !other.runs(m) {
+				continue // an HD-only game does not run where HD does not fit
+			}
 			check := &crossCheck{on: fmt.Sprintf("width %d", plat.ModernWidth), states: states,
 				why: "the picture width (gw_width()) may change what is drawn, never the game state: keep the playfield and the rules the same on every width"}
 			runs = append(runs, crossRun{&other, check, ""})
 		}
 	}
-	// 兼容 G&W 的现代档游戏：在 G&W 上按经典档（宽 320、效果等级 1）再运行一遍，绘制量不超过 G&W 的预算。
-	// G&W 版是另一个包、不联网，状态可以不同（例如场地按屏幕收窄），不比导出的状态（docs/sdk-and-abi.md 的“设备差异”）。
-	// 脚本按了 G&W 没有的键（X、Y、L1、R1 这些附加的快捷键）时不跑：同样的输入在 G&W 上不会出现。
+	// A modern game compatible with G&W: run again on the G&W in the classic profile (320 wide, effect level
+	// 1). The draw cost must stay within the budget of the G&W. The G&W version is a separate package without
+	// online play, and its state may differ (for example, a playfield narrowed to fit the screen), so the
+	// exported state is not compared (docs/sdk-and-abi.md). This run is skipped if the script presses buttons
+	// that the G&W does not have (extra shortcuts such as X, Y, L1 and R1): the same input cannot occur on the
+	// G&W.
 	gnwChecked := false
 	gnw, err := loadPlatform(defaultPlatform)
 	if err != nil {
@@ -534,8 +557,9 @@ func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache,
 		runs = append(runs, crossRun{gnw, check, gnw.ID + " (the game is G&W compatible)"})
 		gnwChecked = true
 	}
-	// 游戏问过系统语言：语言只能决定画什么字。在 game.json 声明的各语言下（整个脚本都用这一种，
-	// 脚本的 language 命令不起作用）再运行一遍，导出的状态必须相同。
+	// The game asked for the system language, which may only decide what text is drawn. Run again in each
+	// language declared in game.json (one language for the whole script; the language command has no effect).
+	// The exported state must be the same.
 	if run.langQueried {
 		on := plat.ID + " in en"
 		if script.usesLanguage() {
@@ -543,7 +567,7 @@ func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache,
 		}
 		for _, l := range m.languages() {
 			if l == 0 && !script.usesLanguage() {
-				continue // 完整的那次就是英文
+				continue // the complete run was already in English
 			}
 			check := &crossCheck{on: on, states: states, fixLang: true, lang: l,
 				why: "the system language (gw_language()) may change which strings are drawn, never the game state: keep the rules and the layout of the playfield the same in every language"}
@@ -552,14 +576,15 @@ func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache,
 			runs = append(runs, crossRun{&o, check, ""})
 		}
 	}
-	// 游戏查询过设备的能力。查询结果只能影响表现：在其他平台上再运行一遍，导出的状态必须相同。
+	// The game asked what the device can do. The answers may only affect presentation: run again on the other
+	// platforms, where the exported state must be the same.
 	for _, id := range platformIDs() {
 		if !queried || id == plat.ID || (gnwChecked && id == defaultPlatform) {
 			continue
 		}
 		other, err := loadPlatform(id)
 		if err != nil || !other.runs(m) || script.pressed()&^other.buttonMask() != 0 {
-			continue // 那台设备运行不了这个游戏，或者没有脚本按的键
+			continue // that device cannot run this game or does not have the buttons that the script presses
 		}
 		check := &crossCheck{on: plat.ID, states: states, ownPackage: other.Profile != plat.Profile,
 			why: "what gw_effects() and gw_info() return may change what is drawn or played, never the game state"}
@@ -569,14 +594,16 @@ func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache,
 	return tc
 }
 
-// crossRun 是脚本完整运行之后的一遍核对。budget 不为空时还检查绘制量不超过那台设备的预算，它是报告里写的设备。
+// crossRun is one check after the complete run of a script. If budget is not empty, the draw cost must also
+// stay within the budget of that device; budget is the name of the device in the report.
 type crossRun struct {
 	plat   *platform
 	check  *crossCheck
 	budget string
 }
 
-// cross 同时运行几遍核对，再按清单的顺序看结果，报告里只写第一遍没过的。
+// cross does several checks at the same time and then looks at the results in the order of the list. The report
+// has only the first one that failed.
 func (r *scriptRun) cross(runs []crossRun) bool {
 	parts, passed := make([]*testCase, len(runs)), make([]bool, len(runs))
 	var wg sync.WaitGroup
@@ -609,10 +636,12 @@ func (r *scriptRun) cross(runs []crossRun) bool {
 	return true
 }
 
-// assetMemoryLine 是运行时缓存素材失败的日志（firmware/runtime/api.c；Host Runtime 把 "game: " 换成 "[frame N] "）。
+// assetMemoryLine matches the log lines of the runtime when it cannot cache an asset (firmware/runtime/api.c;
+// the Host Runtime changes "game: " to "[frame N] ").
 var assetMemoryLine = regexp.MustCompile(`^(?:game: |\[frame \d+\] )((?:no heap left to cache asset|no memory left to cache density \d+ of smooth font|no memory left to cache the HD glyphs of smooth font|cannot load the HD image) .*)$`)
 
-// checkDrawBudget 检查一次运行里绘制量最高的一帧没有超过预算，超了就记一条失败（on 是设备）。
+// checkDrawBudget checks that the frame with the highest draw cost in a run did not exceed the budget, and
+// records a failure if it did (on is the device).
 func checkDrawBudget(tc *testCase, p *testPeak, on string) bool {
 	if p.DrawBudget == 0 {
 		return true
@@ -638,10 +667,11 @@ func checkDrawBudget(tc *testCase, p *testPeak, on string) bool {
 	return false
 }
 
-// assetCache 按档位编译素材，每个档位只编译一次：兼容 G&W 的游戏在 G&W 上用经典档的素材。
+// assetCache compiles the assets once for each profile: a game compatible with G&W uses the classic assets on
+// the G&W.
 type assetCache struct {
 	dir   string
-	mu    sync.Mutex // 几个测试同时运行
+	mu    sync.Mutex // several tests run at once
 	paths map[string]string
 }
 
@@ -659,42 +689,49 @@ func (c *assetCache) get(tier string) (string, *problem) {
 	return path, nil
 }
 
-// scriptRun 是一个测试脚本的一次或几次运行：先在脚本自己的平台上完整运行，再在其他平台上核对导出的状态。
+// scriptRun is one or more runs of a test script: first a complete run on the script's own platform, then runs
+// that check the exported state on other platforms.
 type scriptRun struct {
 	dir, bin, repeat string
 	assets           *assetCache
 	m                *manifest
 	update           bool
-	record           string // 不为空时把脚本的输入录成 record/<脚本>.gwr
+	record           string // if not empty, record the input of the script to record/<script>.gwr
 	tc               *testCase
 	script           *testScript
-	// 完整的那次运行里游戏问过系统语言：要在 game.json 声明的其他语言下核对。
+	// The game asked for the system language in the complete run, so check the other languages declared in
+	// game.json too.
 	langQueried bool
-	// 完整的那次运行里，每条 expect 和脚本结束时对局的状态哈希链（gw_match_check），以及游戏交过状态没有。
+	// From the complete run: the chain of state hashes of the match (gw_match_check) at every expect and at the
+	// end of the script, and whether the game passed in any state.
 	chains  []string
 	checked bool
 }
 
-// crossCheck 是脚本在自己的平台（on）上运行时，每条 expect 和脚本结束时导出的全部状态。
+// crossCheck is all state exported at every expect and at the end when the script ran on its own platform (on).
 type crossCheck struct {
 	on     string
 	states []map[string][]byte
-	why    string    // 状态不同时，说明规则
-	peak   *testPeak // 不为 nil 时记下这次运行的资源最高值（要检查这台设备的预算）
-	// fixLang 时整个脚本都用系统语言 lang（GW_LANG_*），脚本的 language 命令不起作用。
+	why    string    // explains the rule if the state differs
+	peak   *testPeak // if not nil, records the highest resource use of this run (to check the budget of this device)
+	// With fixLang the whole script runs in the system language lang (GW_LANG_*), and the language command of
+	// the script has no effect.
 	fixLang bool
 	lang    int
-	// me 不为 0 时这次运行把这个席位当本机（对局），只比对状态哈希链 chains，不比导出的状态。
+	// If me is not 0, this run takes that seat as the local one (in a match) and compares only the hash chain
+	// chains, not the exported state.
 	me     int
 	chains []string
-	// ownPackage：这台设备和脚本的平台用不同的包（CPU 档案不同：G&W 和 Linux 掌机），状态可以不同，只要能跑完。
+	// ownPackage: this device and the script's platform use different packages (their CPU profiles differ: G&W
+	// and Linux handhelds), so the state may differ and the script only has to run to its end.
 	ownPackage bool
 }
 
-// modernWidths 是 gw test 运行现代档的游戏用的四种画面宽度：1:1、4:3、3:2、16:9 的屏幕。
+// modernWidths are the four picture widths at which gw test runs modern games: for screens of 1:1, 4:3, 3:2 and
+// 16:9.
 var modernWidths = []int{240, 320, 360, 427}
 
-// stateText 把导出的一项写成给人看的文本。
+// stateText formats one exported value for people to read.
 func stateText(raw []byte, found bool) string {
 	if !found {
 		return "(not exported)"
@@ -705,7 +742,7 @@ func stateText(raw []byte, found bool) string {
 	return fmt.Sprintf("(%d bytes) %x", len(raw), raw)
 }
 
-// stateDiff 找出两份导出状态里第一项不同的（按名字排序）。
+// stateDiff finds the first item that differs between two sets of exported state (sorted by name).
 func stateDiff(a, b map[string][]byte) (key, av, bv string, differ bool) {
 	keys := map[string]bool{}
 	for k := range a {
@@ -729,9 +766,12 @@ func stateDiff(a, b map[string][]byte) (key, av, bv string, differ bool) {
 	return "", "", "", false
 }
 
-// play 在 plat 上运行脚本。check 为 nil 时是完整的运行：检查 expect 和 snapshot，返回每条 expect 和结束时的状态；
-// 否则只核对这些时刻导出的状态与 check 里的相同（不比较画面，也不写 print 和 watch）。
-// queried 表示游戏查询过因设备而异的事（Host Runtime 在导出状态时报告，所以只在 expect、restart 和脚本结束时看得到）。
+// play runs the script on plat. If check is nil, this is a complete run: it checks expect and snapshot and
+// returns the state at every expect and at the end. Otherwise it only checks that the state exported at these
+// moments is the same as in check (it does not compare pictures and does not write print and watch output).
+// queried means that the game asked for something that depends on the device. The Host Runtime reports this
+// when it exports the state, so it is known only where the script reads the state (expect, print, watch, match,
+// restart) and at the end of the script.
 func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string][]byte, passed, queried bool) {
 	tc, cmds := r.tc, r.script.cmds
 	shadow := check != nil
@@ -762,7 +802,7 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 	}
 	args := append(append(hostArgs(r.m, tier, assets, saveDir, r.script.seed), "--today", strconv.Itoa(testDay)), pargs...)
 	var h *hostProc
-	language := 0 // 测试脚本的 language 命令换的系统语言，重新开机后还在
+	language := 0 // system language set by the language command of the test script, kept across restarts
 	if shadow && check.fixLang {
 		language = check.lang
 	}
@@ -771,7 +811,7 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 			r.langQueried = true
 		}
 	}
-	var matchArgs []string // 对局中：Host Runtime 的 --match
+	var matchArgs []string // during a match: --match of the Host Runtime
 	start := func() error {
 		a := args
 		if language != 0 {
@@ -796,14 +836,16 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 	}
 	frames, restarts, exited := 0, 0, false
 	powercutLine := 0
-	// 录制（--record）：每帧的按键和系统事件。重启、重开、断电的脚本录不成一份；开头就是 match 的脚本录成对局
-	// （recMatch 是 gw_match 的字节，recFrames 每帧按席位录），中途才开始对局的录不成。
+	// Recording (--record): the buttons of each frame and the system events. A script with a restart, reopen or
+	// powercut cannot be recorded as one file. A script that begins with match is recorded as a match (recMatch
+	// holds the bytes of gw_match, and recFrames has the seats of every frame); one that starts a match later
+	// cannot be recorded.
 	var recFrames []uint16
 	var recMatch []byte
 	var recEvents []replayEvent
 	recOK := true
 	var watching []string
-	// show 把导出值写进报告：keys 为空时写全部。
+	// show writes exported values to the report, all of them if keys is empty.
 	show := func(keys []string) error {
 		st, err := h.state()
 		if err != nil {
@@ -836,7 +878,8 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 		fail0(testFailure{Line: c.line, Frame: frames, Restarts: restarts, Command: c.text,
 			Message: msg, Expected: expected, Actual: actual})
 	}
-	// collect 记下这个 Host Runtime 进程里各项资源的最高值（重开之前和结束时调用）。
+	// collect records the highest use of each resource in this Host Runtime process (called before it is
+	// restarted and at the end).
 	peak := tc.Peak
 	if shadow {
 		peak = check.peak
@@ -855,6 +898,7 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 		}
 		p.DrawBudget, p.HeapSize = st.DrawBudget, st.HeapSize
 		p.Heap = max(p.Heap, st.Heap)
+		p.HD, p.HDSize = max(p.HD, st.HD), max(p.HDSize, st.HDSize)
 	}
 	restart := func() error {
 		queried = queried || h.queried
@@ -864,7 +908,8 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 		restarts++
 		return err
 	}
-	// sheet：拼图的名字、每隔几帧截一张、从哪一帧起，以及已经截的。
+	// sheet: the name of the sheet, how many frames apart the pictures are, the frame it starts from, and the
+	// pictures captured so far.
 	var sheetName string
 	var sheetEvery, sheetStart int
 	var sheetTiles []*fb.Frame
@@ -882,10 +927,11 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 		}
 		sheetName, sheetTiles, sheetLabels = "", nil, nil
 	}
-	// step 运行若干帧；存档时断电则自动重新开机。返回 false 表示出错，已记录失败。
-	// 有 watch 时逐帧运行，每帧之后记下导出值。
+	// step runs a number of frames. If the power is cut during a save, it restarts automatically. It returns
+	// false on an error, after recording the failure. With watch it runs frame by frame and records the
+	// exported values after each one.
 	var step func(c testCmd, n int, buttons uint32) bool
-	// 对局：几个席位、哪些离开了（之后每帧带 0x8000）。
+	// Match: the number of seats, and which of them have left (they get 0x8000 in every frame after that).
 	matchSeats := 0
 	var left [maxSeats]bool
 	var matchCmd testCmd
@@ -971,8 +1017,9 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 		}
 		return true
 	}
-	ok, checksOK := true, true // ok：脚本还能继续运行；checksOK：expect 和 snapshot 都通过
-	// same 核对这一时刻导出的状态与脚本自己的平台上相同（完整运行时只记下来）。
+	ok, checksOK := true, true // ok: the script can go on; checksOK: every expect and snapshot passed
+	// same checks that the state exported at this moment is the same as on the script's own platform (a
+	// complete run only records it).
 	same := func(c testCmd, st map[string][]byte) {
 		if !shadow {
 			states = append(states, st)
@@ -988,7 +1035,8 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 			checksOK = false
 		}
 	}
-	// chain 在每条 expect 和脚本结束时记下对局的状态哈希链；把别的席位当本机的那几遍逐个比对。
+	// chain records the chain of state hashes of the match at every expect and at the end of the script. The
+	// runs with another seat as the local one compare each of them.
 	chainAt := 0
 	chain := func(c testCmd) bool {
 		if matchSeats == 0 {
@@ -1012,7 +1060,8 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 		chainAt++
 		return true
 	}
-	// 脚本里检查声音时，每条 press、hold、wait 开始前清掉之前的记录：expect sound 看的是上一条这样的命令期间播过什么。
+	// If the script checks sounds, clear the earlier list before every press, hold and wait: expect sound looks
+	// at what was played during the last of these commands.
 	checksSounds := false
 	for _, c := range cmds {
 		checksSounds = checksSounds || c.op == "sound" || c.op == "nosound"
@@ -1166,7 +1215,7 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 			}
 		case "restart":
 			recOK = false
-			_, _ = h.state() // 只为了知道这个进程里游戏有没有查询过设备的能力
+			_, _ = h.state() // only to find out whether the game asked what the device can do in this process
 			collect()
 			h.kill()
 			if err := restart(); err != nil {
@@ -1182,7 +1231,7 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 			}
 			collect()
 			if err := h.close(); errors.Is(err, errPowerCut) {
-				powercutLine = 0 // 退出时存档，写到一半断了电：照样重开
+				powercutLine = 0 // the game saved on exit and the power was cut halfway: open it again all the same
 			} else if err != nil {
 				fail(c, err.Error(), "", "")
 				ok = false
@@ -1266,7 +1315,8 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 	} else {
 		h.kill()
 	}
-	// 素材缓存不进内存（堆或高清内存满了）：那张图、那个字、那个音效在设备上就画不出、放不出，算失败。
+	// An asset did not fit in the cache (the heap or HD memory is full): on the device that image, text or
+	// sound effect would be missing, so this is a failure.
 	for _, l := range log.lines(1 << 30) {
 		if m := assetMemoryLine.FindStringSubmatch(l); m != nil {
 			fail(testCmd{text: "asset cache"}, "on "+plat.ID+": "+m[1]+": raise memory.heap in game.json, or load fewer assets at a time "+
@@ -1283,7 +1333,7 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 	return states, passed, queried || h.queried
 }
 
-// intValue 把导出的 1、2、4、8 字节小端整数转成 int64。
+// intValue converts an exported little-endian integer of 1, 2, 4 or 8 bytes to int64.
 func intValue(raw []byte) (int64, error) {
 	switch len(raw) {
 	case 1:
@@ -1298,7 +1348,8 @@ func intValue(raw []byte) (int64, error) {
 	return 0, errors.New("not an integer")
 }
 
-// snapshot 把当前画面与基准图比较；update 时改为写基准图。
+// snapshot compares the current picture with the reference image. With update it writes the reference image
+// instead.
 func snapshot(dir string, tc *testCase, c testCmd, h *hostProc, frames int, update bool,
 	fail func(testCmd, string, string, string)) bool {
 	if frames == 0 {
@@ -1352,11 +1403,16 @@ func snapshot(dir string, tc *testCase, c testCmd, h *hostProc, frames int, upda
 	return false
 }
 
-// peakText 是测试报告里资源用量的一句话：各种屏幕里每帧绘制量占预算最多的一次，和堆的最高占用。
+// peakText is the phrase about resource use in the test report: the frame that used the largest part of the
+// draw budget on any screen, and the highest use of the heap (and of HD memory, if the game used any).
 func peakText(tc *testCase) string {
 	p, d := tc.Peak, tc.DrawHighest
 	if p == nil || d == nil {
 		return ""
 	}
-	return fmt.Sprintf(", draw peak %d%% of budget at frame %d on %s, heap peak %d of %d bytes", d.Percent, d.Frame, d.On, p.Heap, p.HeapSize)
+	s := fmt.Sprintf(", draw peak %d%% of budget at frame %d on %s, heap peak %d of %d bytes", d.Percent, d.Frame, d.On, p.Heap, p.HeapSize)
+	if p.HD > 0 {
+		s += fmt.Sprintf(", HD memory peak %.1f of %d MB", float64(p.HD)/(1<<20), p.HDSize>>20)
+	}
+	return s
 }

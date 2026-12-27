@@ -1,4 +1,4 @@
-# 一直向上撞墙：第 72 帧出界，游戏结束；再按 START 开始新一局
+# Up into the wall: out of the field in frame 72, game over; START begins a new game
 press start
 hold up 1
 wait 80

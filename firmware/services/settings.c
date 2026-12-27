@@ -10,24 +10,26 @@
 #define SETTINGS_FILES "/system/settings"
 #define GAME_DIR       "/system/games"
 
-static settings current; /* 系统级 */
+static settings current; /* system level */
 
-/* 游戏级（docs/launcher.md 的“两层设置”）：运行一款游戏时这款游戏自己的音量、音乐、音效、亮度和放大滤镜，
- * 存在 /system/games/<游戏 id>.a、.b；set 记着调过哪几项，没调过的项跟着系统级。 */
+/* Game level (docs/launcher.md): while a game runs, its own volume, music, sound effects, brightness and upscaling
+ * filter, stored in /system/games/<game id>.a and .b. set records which items were changed; items never changed
+ * follow the system level. */
 #define GAME_SETTINGS_VERSION 1u
 enum { SET_VOLUME = 1u, SET_MUSIC = 2u, SET_SFX = 4u, SET_BRIGHTNESS = 8u, SET_FILTER = 16u, SET_GRAPHICS = 32u };
 typedef struct game_settings {
     uint32_t version;
     uint8_t set;
-    uint8_t volume;     /* 0–255，和系统级一样 */
-    uint8_t music, sfx; /* 0–10 档 */
-    uint8_t brightness; /* 背光档位，从 0 数 */
+    uint8_t volume;     /* 0-255, same as the system level */
+    uint8_t music, sfx; /* levels 0-10 */
+    uint8_t brightness; /* backlight level, counted from 0 */
     uint8_t filter;     /* SETTINGS_FILTER_* */
-    uint8_t graphics;   /* SETTINGS_GRAPHICS_*：只有游戏级 */
+    uint8_t graphics;   /* SETTINGS_GRAPHICS_*: game level only */
     uint8_t reserved[5];
 } game_settings;
 static game_settings game;
-static char game_files[sizeof(GAME_DIR) + 2 + GWP_ID_LEN]; /* 斜杠、可能有的 '~' 和 id；空串表示在启动器里：只有系统级 */
+static char game_files[sizeof(GAME_DIR) + 2 + GWP_ID_LEN]; /* slash, possibly '~', and the id; an empty string means
+                                                            * in the launcher: system level only */
 
 static int own(uint32_t item)
 {
@@ -58,7 +60,7 @@ static void defaults(void)
 {
     memset(&current, 0, sizeof(current));
     current.version = SETTINGS_VERSION;
-    current.volume = 127; /* 中等音量（10 档的第 5 档）：掌机的喇叭开到最大时声音发炸 */
+    current.volume = 127; /* medium volume (level 5 of 10): the handheld's speaker sounds harsh at full volume */
     current.brightness = hal_device_info()->backlight_default;
 }
 
@@ -88,7 +90,7 @@ int settings_save(void)
     if (r != 0 && r != HAL_ERR_EXIST) {
         return -1;
     }
-    if (game_files[0] != 0) { /* 游戏里调的是游戏级，只写这款游戏的那份 */
+    if (game_files[0] != 0) { /* what is changed in a game is the game level: only write this game's copy */
         r = hal_mkdir(GAME_DIR);
         if (r != 0 && r != HAL_ERR_EXIST) {
             return -1;
@@ -98,8 +100,10 @@ int settings_save(void)
     return save_store_files(SETTINGS_FILES, settings_get(), sizeof(current)) == (int32_t)sizeof(current) ? 0 : -1;
 }
 
-/* 电量低时少亮一点：背光比设置暗 2 档，但不暗过第 3 档；已经在第 3 档或更暗时不变。低电量期间自己调过亮度就照调的。
- * 只影响实际的背光，设置里存的档位不变。 */
+/* Dimmer when the battery is low: the backlight is 2 levels darker than the setting, but not below level 3; at level
+ * 3 or darker it does not change. If the player changes the brightness while the battery is low, that value is used
+ * as it is.
+ * Only the actual backlight is affected; the level stored in the settings does not change. */
 static int low_battery, user_choice;
 
 int settings_set_low_battery(int low)
@@ -114,7 +118,7 @@ int settings_set_low_battery(int low)
 
 uint32_t settings_backlight_level(void)
 {
-    uint32_t b = settings_brightness_level() - 1u; /* 从 0 数，2 是第 3 档 */
+    uint32_t b = settings_brightness_level() - 1u; /* counted from 0: 2 is level 3 */
     if (low_battery && !user_choice) {
         b = b > 4u ? b - 2u : b > 2u ? 2u : b;
     }
@@ -194,7 +198,8 @@ void settings_step_language(int32_t dir)
     settings_get()->language = (uint8_t)(l < 0 ? 0 : l >= (int32_t)SETTINGS_LANGUAGES ? (int32_t)SETTINGS_LANGUAGES - 1 : l);
 }
 
-/* 自动休眠的几档（分钟，0 是不自动休眠）；默认第 4 档（5 分钟）。原因：掌机放下不管时省电，5 分钟是掌机的常见默认。 */
+/* Choices for auto sleep (minutes; 0 is never); the default is the 4th (5 minutes). Reason: it saves power when the
+ * handheld is left alone, and 5 minutes is a common default for handhelds. */
 static const uint8_t auto_sleep_min[SETTINGS_AUTO_SLEEP_CHOICES] = {0, 1, 3, 5, 10, 30};
 static const char *const auto_sleep_names[SETTINGS_AUTO_SLEEP_CHOICES] = {"Off", "1 min", "3 min", "5 min", "10 min", "30 min"};
 #define AUTO_SLEEP_DEFAULT 3u

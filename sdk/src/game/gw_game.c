@@ -1,4 +1,4 @@
-/* SDK 提供的 ABI 入口：把系统事件转成 game_* 回调。编译进每个游戏。 */
+/* The ABI entry point provided by the SDK: turns system events into game_* callbacks. Compiled into every game. */
 #include "gw/gw.h"
 
 #include <stdarg.h>
@@ -24,7 +24,7 @@ int32_t gw_main(const gw_api *api, gw_event ev, uint32_t arg)
         break;
     case GW_EVENT_UPDATE:
         if (gw->input != NULL) {
-            gw_input_feed(gw->input->held()); /* 工具库的按键状态（gw/kit/input.h）每帧推进一次 */
+            gw_input_feed(gw->input->held()); /* the toolkit's key state (gw/kit/input.h) advances once per frame */
         }
         game_update();
         break;
@@ -78,10 +78,12 @@ void gw_textf_font(gw_handle font, int32_t x, int32_t y, gw_color c, const char 
 int32_t gw_text_width(gw_handle font, const char *text)
 {
     if (GW_HAS(gw->gfx, text_width)) {
-        return gw->gfx->text_width(font, text); /* ABI 1.1：系统按字体的种类量（变宽字体、UTF-8） */
+        return gw->gfx->text_width(font, text); /* ABI 1.1: the system measures by the kind of font
+                                                 * (proportional fonts, UTF-8) */
     }
     int32_t advance = GW_FONT_WIDTH;
-    /* ABI 1.0 的系统：只有等宽字体。只读文件头，不把图像读进内存：宽度在第 4、5 字节。 */
+    /* On an ABI 1.0 system there are only fixed-width fonts. Reads only the header, not the image, into memory: the
+     * width is in bytes 4 and 5. */
     uint8_t h[12];
     if (font != 0 && gw->assets->read(font, 0, h, sizeof(h)) == (int32_t)sizeof(h) && h[0] == 'G' && h[1] == 'W' &&
         h[2] == 'I' && (h[3] == 'M' || h[3] == 'P')) {

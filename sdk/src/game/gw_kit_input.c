@@ -1,11 +1,12 @@
-/* 工具库·输入（见 gw/kit/input.h）。 */
+/* Kit: input (see gw/kit/input.h). */
 #include "gw/gw.h"
 
-#define BUTTONS 8
+#define BUTTONS 14 /* bits 0 to 13 of GW_BUTTON_*, up to GW_BUTTON_R2 */
 #define NEVER   0xFFFFu
 
-static uint16_t held_frames[BUTTONS]; /* 连续按住的帧数，封顶 0xFFFE */
-static uint16_t since_press[BUTTONS]; /* 上一次没被取走的按下距今几帧；NEVER 表示没有 */
+static uint16_t held_frames[BUTTONS]; /* how many frames in a row the button has been held, at most 0xFFFE */
+static uint16_t since_press[BUTTONS]; /* frames since the last press that has not been taken;
+                                       * NEVER means there is none */
 static uint32_t held_now;
 static uint8_t started;
 

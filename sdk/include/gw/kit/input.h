@@ -1,6 +1,7 @@
-/* 工具库·输入：在 gw_held / gw_pressed 之上的连发、按住时长、按键缓冲和方向。
- * 状态由 SDK 每帧在 game_update 之前更新一次，游戏直接调用即可；逻辑只按帧计数，回放时结果相同。
- * 单元测试里没有帧循环：先用 gw_input_feed 喂按键。 */
+/* Kit, input: auto-repeat, how long a button is held, button buffering and directions, built on gw_held / gw_pressed.
+ * The SDK updates the state once per frame before game_update, so the game just calls these functions. The logic only
+ * counts frames, so a replay gives the same results.
+ * A unit test has no frame loop: feed the buttons with gw_input_feed first. */
 #ifndef GW_KIT_INPUT_H
 #define GW_KIT_INPUT_H
 
@@ -8,22 +9,27 @@
 
 GW_EXTERN_C_BEGIN
 
-/* button（单个 GW_BUTTON_*）已经连续按住的帧数：刚按下的那一帧是 1，没按是 0。 */
+/* How many frames in a row button (a single GW_BUTTON_*) has been held: 1 in the frame where it goes down, 0 if it is
+ * not held. */
 uint32_t gw_held_frames(uint32_t button);
-/* 连发：刚按下的那一帧算一次，按住满 delay 帧后每 every 帧再算一次（every 为 0 时不再连发）。
- * 返回这一帧“算一次”的按键掩码。菜单光标：gw_repeat(20, 6) & GW_BUTTON_DOWN。 */
+/* Auto-repeat: counts once in the frame where a button goes down, then, after it has been held for delay frames, once
+ * more every "every" frames (no repeat if every is 0).
+ * Returns the mask of the buttons that count in this frame. Menu cursor: gw_repeat(20, 6) & GW_BUTTON_DOWN. */
 uint32_t gw_repeat(uint32_t delay, uint32_t every);
-/* 按键缓冲：button 在最近 window 帧内按下过（含这一帧）而且还没被取走，就返回 1 并取走，否则返回 0。
- * 落地前几帧按的跳跃：if (on_ground && gw_buffered(GW_BUTTON_A, 6)) jump(); */
+/* Button buffering: if button went down in this frame or at most window frames ago and has not been taken yet, takes it
+ * and returns 1; otherwise returns 0.
+ * A jump pressed a few frames before landing: if (on_ground && gw_buffered(GW_BUTTON_A, 6)) jump(); */
 int gw_buffered(uint32_t button, uint32_t window);
-/* 方向键的方向：-1、0、1（右和下是 1）；相反的两个键同时按算 0。 */
+/* Direction of the D-pad: -1, 0 or 1 (right and down are 1); two opposite directions held together give 0. */
 int32_t gw_axis_x(void);
 int32_t gw_axis_y(void);
 
-/* 用 held 当作这一帧按住的键，把上面的状态推进一帧。SDK 每帧自动调用（held 取 gw_held()）；
- * 游戏只在单元测试里、或者要把别的来源（录像、AI 的虚拟按键）当输入时自己调用。 */
+/* Advance the state above by one frame, with held as the buttons held in this frame. The SDK calls it every frame (with
+ * gw_held()); a game only calls it itself in unit tests, or to use another source of input (a recording, virtual
+ * buttons of an AI). */
 void gw_input_feed(uint32_t held);
-/* 清掉全部状态（换界面时用，免得上一个界面按住的键在新界面里连发）。 */
+/* Clear all state (use it when changing screens, so that a button held on the previous screen does not repeat on the
+ * new one). */
 void gw_input_reset(void);
 
 GW_EXTERN_C_END

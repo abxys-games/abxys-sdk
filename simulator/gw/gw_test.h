@@ -1,7 +1,8 @@
-/* 游戏的 C 单元测试：tests/<名字>_test.c 包含这个头文件，直接调用游戏里的函数检查规则。
+/* C unit tests for games: tests/<name>_test.c includes this header and calls functions of the game directly to check
+ * its rules.
  *
  *     #include <gw/gw_test.h>
- *     #include "game.h"              // src/ 下的头文件，声明要测试的函数
+ *     #include "game.h"              // a header in src/ that declares the functions under test
  *
  *     GW_TEST(line_clear_scores_100)
  *     {
@@ -10,12 +11,14 @@
  *         GW_EXPECT_EQ(score, 100);
  *     }
  *
- * gw test 在桌面上把 src/ 和 tests/<名字>_test.c 编译成一个程序（带 ASan / UBSan），每个测试单独起一个进程运行，
- * 所以全局变量从初始值开始，一个测试崩溃也不影响其他测试。运行前系统函数表 gw 已经准备好：
- * 资源可以打开，存档目录是空的，随机数种子是 1；game_init 不会被调用，需要时测试自己调。
- * 检查失败后测试继续运行；检查宏的值是检查是否通过，想在失败时停下就写 if (!GW_EXPECT(...)) return;
+ * On the desktop, gw test compiles src/ and tests/<name>_test.c into one program (with ASan / UBSan) and runs each
+ * test in its own process, so global variables start from their initial values and a crash in one test does not
+ * affect the others. The system function table gw is ready before a test runs: assets can be opened, the save
+ * directory is empty and the random seed is 1. game_init is not called; a test that needs it calls it itself.
+ * A test goes on after a failed check. The value of a check macro is whether the check passed; to stop at a failure,
+ * write if (!GW_EXPECT(...)) return;
  *
- * 只在桌面上编译，不属于 ABI。 */
+ * Only compiled on the desktop; not part of the ABI. */
 #ifndef GW_TEST_H
 #define GW_TEST_H
 
@@ -27,7 +30,7 @@
 extern "C" {
 #endif
 
-/* 定义一个测试。名字在同一个文件里不能重复，报告里显示为“文件名去掉 _test.c/名字”。 */
+/* Defines a test. Names must be unique within a file; reports show the test as "file name without _test.c/name". */
 #define GW_TEST(name)                                                              \
     static void gw_test_fn_##name(void);                                           \
     __attribute__((constructor)) static void gw_test_reg_##name(void)              \
@@ -36,10 +39,10 @@ extern "C" {
     }                                                                              \
     static void gw_test_fn_##name(void)
 
-/* 条件为真。 */
+/* The condition is true. */
 #define GW_EXPECT(cond) gw_test_check((cond) != 0, __FILE__, __LINE__, "GW_EXPECT(" #cond ")", #cond)
 
-/* 整数比较（按 int64_t 比较）：a 是实际值，b 是期望值。 */
+/* Integer comparison (as int64_t): a is the actual value, b the expected one. */
 #define GW_EXPECT_EQ(a, b) GW_TEST_CMP_(a, b, 0, "GW_EXPECT_EQ(" #a ", " #b ")", #a)
 #define GW_EXPECT_NE(a, b) GW_TEST_CMP_(a, b, 1, "GW_EXPECT_NE(" #a ", " #b ")", #a)
 #define GW_EXPECT_LT(a, b) GW_TEST_CMP_(a, b, 2, "GW_EXPECT_LT(" #a ", " #b ")", #a)
@@ -47,20 +50,20 @@ extern "C" {
 #define GW_EXPECT_GT(a, b) GW_TEST_CMP_(a, b, 4, "GW_EXPECT_GT(" #a ", " #b ")", #a)
 #define GW_EXPECT_GE(a, b) GW_TEST_CMP_(a, b, 5, "GW_EXPECT_GE(" #a ", " #b ")", #a)
 
-/* 字符串相等（NULL 只等于 NULL）。 */
+/* Strings are equal (NULL only equals NULL). */
 #define GW_EXPECT_STR_EQ(a, b) \
     gw_test_str((a), (b), __FILE__, __LINE__, "GW_EXPECT_STR_EQ(" #a ", " #b ")", #a)
 
-/* 两块内存的前 n 个字节相等，报告第一个不同的字节。 */
+/* The first n bytes of two memory blocks are equal; reports the first byte that differs. */
 #define GW_EXPECT_MEM_EQ(a, b, n) \
     gw_test_mem((a), (b), (uint32_t)(n), __FILE__, __LINE__, "GW_EXPECT_MEM_EQ(" #a ", " #b ", " #n ")", #a)
 
-/* 无条件失败，message 写进报告。 */
+/* Fails unconditionally; message goes into the report. */
 #define GW_FAIL(message) gw_test_check(0, __FILE__, __LINE__, "GW_FAIL", (message))
 
-/* ---- 以下由宏使用 ---- */
+/* ---- Used by the macros ---- */
 
-/* 宏的文字在外层取，参数里的宏（如 GW_BUTTON_LEFT）不会被展开。 */
+/* The text is taken in the outer macro, so macros in the arguments (such as GW_BUTTON_LEFT) are not expanded. */
 #define GW_TEST_CMP_(a, b, op, command, a_text) \
     gw_test_cmp((int64_t)(a), (int64_t)(b), (op), __FILE__, __LINE__, command, a_text)
 

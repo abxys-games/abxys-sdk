@@ -11,35 +11,36 @@ import (
 	"unicode/utf8"
 )
 
-// records 是 game.json 的 "records"：上榜的模式和成就（规则见 docs/records.md，字段见 docs/game-package.md）。
-// gw pack 把它写成游戏包的纪录段（gwp.h 的 gwp_records），Host Runtime 用 --records 读同样的字节。
+// records is "records" in game.json: ranked modes and achievements (see docs/records.md for the rules and
+// docs/game-package.md for the fields). gw pack writes it as the record section of the game package
+// (gwp_records in gwp.h), and the Host Runtime reads the same bytes with --records.
 type records struct {
 	Modes          []recordMode        `json:"modes"`
 	Achievements   []achievement       `json:"achievements"`
-	ChallengeLines []map[string]string `json:"challenge_lines"` // 游戏自己加的挑战的话，排在平台的 8 句后面
+	ChallengeLines []map[string]string `json:"challenge_lines"` // challenge lines added by the game, listed after the 8 of the platform
 }
 
 type recordMode struct {
 	ID      string            `json:"id"`
-	Name    map[string]string `json:"name"`    // "en"、"zh"
-	Measure map[string]string `json:"measure"` // 一句“比什么”
-	Better  string            `json:"better"`  // "higher" 或 "lower"
-	Display string            `json:"display"` // "number"、"time"、"grade"
-	Unit    map[string]string `json:"unit"`    // 数字的单位，可以没有
-	Grades  []string          `json:"grades"`  // display 是 "grade" 时：段位的名字，从低到高
-	Max     int64             `json:"max"`     // 成绩的上限；段位加数字时是数字的上限
-	Balance int               `json:"balance"` // 平衡版本，不写是 1
-	Daily   bool              `json:"daily"`   // 每日一局：只有今日榜，种子是 gw_record_today()
+	Name    map[string]string `json:"name"`    // "en" and "zh"
+	Measure map[string]string `json:"measure"` // a short text: what is compared
+	Better  string            `json:"better"`  // "higher" or "lower"
+	Display string            `json:"display"` // "number", "time" or "grade"
+	Unit    map[string]string `json:"unit"`    // unit of the number, optional
+	Grades  []string          `json:"grades"`  // names of the grades from low to high, if display is "grade"
+	Max     int64             `json:"max"`     // highest possible score; for a grade with a number, the highest number
+	Balance int               `json:"balance"` // balance version, 1 if omitted
+	Daily   bool              `json:"daily"`   // daily run: only a leaderboard for today, and the seed is gw_record_today()
 }
 
 type achievement struct {
 	ID          string            `json:"id"`
 	Name        map[string]string `json:"name"`
-	Description map[string]string `json:"description"` // 怎样解锁
-	Hidden      bool              `json:"hidden"`      // 解锁前不显示名字和说明
+	Description map[string]string `json:"description"` // how to unlock it
+	Hidden      bool              `json:"hidden"`      // the name and description are not shown until it is unlocked
 }
 
-// 与 sdk/include/gw/gwp.h 一致。
+// Same as in sdk/include/gw/gwp.h.
 const (
 	recordModesMax        = 8
 	recordAchievementsMax = 64
@@ -49,20 +50,21 @@ const (
 	gwpModeSize           = 244
 	gwpAchievementSize    = 36
 	challengeLinesMax     = 4
-	gwpLinesSize          = 40         // gwp_lines：魔数、句数、4 句的两种语言
+	gwpLinesSize          = 40         // gwp_lines: magic, number of lines, 4 lines in two languages
 	gwpLinesMagic         = 0x4C435747 // "GWCL"
-	gwpModeDaily          = 1          // gwp_mode.flags 的 GWP_MODE_DAILY
+	gwpModeDaily          = 1          // GWP_MODE_DAILY in gwp_mode.flags
 )
 
 var (
 	recordID     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,14}$`)
-	gradeName    = regexp.MustCompile(`^[!-~]{1,7}$`) // 可见的 ASCII，最多 7 个字符
+	gradeName    = regexp.MustCompile(`^[!-~]{1,7}$`) // visible ASCII, at most 7 characters
 	betterCodes  = map[string]byte{"higher": 0, "lower": 1}
 	displayCodes = map[string]byte{"number": 0, "time": 1, "grade": 2}
-	textLangs    = []string{"en", "zh"} // 下标是 GW_LANG_*
+	textLangs    = []string{"en", "zh"} // indexed by GW_LANG_*
 )
 
-// checkText 检查一组中英文：要有 en 和 zh，不能有别的语言，每种不超过 limit 个字。
+// checkText checks a text in two languages: en and zh are required, no other language is allowed, and each has
+// at most limit characters.
 func checkText(field string, t map[string]string, limit int, required bool) string {
 	if len(t) == 0 && !required {
 		return ""
@@ -83,7 +85,8 @@ func checkText(field string, t map[string]string, limit int, required bool) stri
 	return ""
 }
 
-// check 检查声明，返回第一处错误（空字符串表示没问题）。顺带把没写的平衡版本补成 1。
+// check checks the declaration and returns the first error (an empty string if there is none). It also sets a
+// missing balance version to 1.
 func (r *records) check() string {
 	if len(r.Modes) == 0 && len(r.Achievements) == 0 {
 		return "records: declare at least one mode or achievement, or leave records out"
@@ -178,7 +181,8 @@ func (r *records) check() string {
 	return ""
 }
 
-// bytes 是纪录段的内容：文件头、定长的模式和成就、挑战的话，最后是字符串区（偏移相对本段开头）。
+// bytes is the content of the record section: the header, the fixed-size modes and achievements, the challenge
+// lines, and finally the strings (offsets are relative to the start of the section).
 func (r *records) bytes() []byte {
 	le := binary.LittleEndian
 	lines := 8 + len(r.Modes)*gwpModeSize + len(r.Achievements)*gwpAchievementSize
@@ -237,9 +241,10 @@ func (r *records) bytes() []byte {
 	return append(out, strs.Bytes()...)
 }
 
-var recordsMu sync.Mutex // gw test 同时运行几个测试
+var recordsMu sync.Mutex // gw test runs several tests at once
 
-// recordsFile 把纪录段写到 build/records.bin，给 Host Runtime 的 --records；游戏没有声明时返回空字符串。
+// recordsFile writes the record section to build/records.bin, for --records of the Host Runtime. It returns an
+// empty string if the game declares none.
 func recordsFile(m *manifest) (string, error) {
 	if m.Records == nil {
 		return "", nil

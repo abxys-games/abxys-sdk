@@ -1,4 +1,4 @@
-/* CRC-32（IEEE 802.3，与 zlib 的 crc32 相同）。表是按多项式 0xEDB88320 离线算好的。 */
+/* CRC-32 (IEEE 802.3, the same as zlib's crc32). The table was computed offline from the polynomial 0xEDB88320. */
 #include "gw_crc32.h"
 
 static const uint32_t table[256] = {

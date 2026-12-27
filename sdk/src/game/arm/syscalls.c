@@ -1,5 +1,6 @@
-/* 游戏在设备上链接 newlib-nano 时需要的底层函数（只编进设备版本）：
- * malloc / free 走系统堆（gw->mem，受 game.json 的 heap 预算限制），printf 写到系统日志。 */
+/* The low-level functions a game needs to link with newlib-nano on the device (only compiled into device
+ * builds): malloc / free use the system heap (gw->mem, limited by the heap budget in game.json), and printf
+ * writes to the system log. */
 #include "gw/gw.h"
 
 #include <errno.h>
@@ -9,7 +10,7 @@
 
 struct _reent;
 
-/* 每块前面记下用户请求的大小，realloc 需要它。8 字节保证对齐。 */
+/* The size the user asked for is kept in front of each block, because realloc needs it. 8 bytes keep the alignment. */
 typedef struct {
     uint32_t size;
     uint32_t pad;
@@ -61,13 +62,13 @@ void *realloc(void *p, size_t n)
     return q;
 }
 
-/* newlib 内部调用的可重入版本。 */
+/* The reentrant versions that newlib calls internally. */
 void *_malloc_r(struct _reent *r, size_t n) { (void)r; return malloc(n); }
 void _free_r(struct _reent *r, void *p) { (void)r; free(p); }
 void *_calloc_r(struct _reent *r, size_t c, size_t n) { (void)r; return calloc(c, n); }
 void *_realloc_r(struct _reent *r, void *p, size_t n) { (void)r; return realloc(p, n); }
 
-/* 堆不靠 sbrk 增长。 */
+/* The heap does not grow through sbrk. */
 void *_sbrk(ptrdiff_t incr)
 {
     (void)incr;
@@ -75,7 +76,7 @@ void *_sbrk(ptrdiff_t incr)
     return (void *)-1;
 }
 
-/* printf 的输出按行写进系统日志。 */
+/* Output of printf goes to the system log line by line. */
 static char line[128];
 static uint32_t line_len;
 

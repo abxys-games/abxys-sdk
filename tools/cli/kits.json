@@ -1,4 +1,32 @@
 {
+  "darwin/amd64 aarch64-none-elf": {
+    "name": "arm-gnu-toolchain-14.2.rel1-darwin-x86_64-min-aarch64-none-elf",
+    "file": "arm-gnu-toolchain-14.2.rel1-darwin-x86_64-min-aarch64-none-elf-ccc1f5c3.tar.bz2",
+    "sha256": "ccc1f5c3a326f5ea17798433415cf959ea9c70f96030c77e3e92ef26a751450f",
+    "size": 25759648,
+    "unpacked": 89442256
+  },
+  "darwin/amd64 arm-none-eabi": {
+    "name": "arm-gnu-toolchain-14.2.rel1-darwin-x86_64-min-arm-none-eabi",
+    "file": "arm-gnu-toolchain-14.2.rel1-darwin-x86_64-min-arm-none-eabi-e404fbe2.tar.bz2",
+    "sha256": "e404fbe2834574640792e2f6686057dc12d6e0d5e25f7c51b7db2b0b6d18fe92",
+    "size": 18025581,
+    "unpacked": 56251068
+  },
+  "darwin/amd64 desktop": {
+    "name": "desktop-1-darwin-x86_64",
+    "file": "desktop-1-darwin-x86_64-b9b9f0cb.tar.bz2",
+    "sha256": "b9b9f0cbb6c7d0c21bf0b6bc40678af8d525f7822caffb8768e062a3b1259fbb",
+    "size": 1811417,
+    "unpacked": 7072910
+  },
+  "darwin/amd64 video": {
+    "name": "video-1-darwin-x86_64",
+    "file": "video-1-darwin-x86_64-bec44b42.tar.bz2",
+    "sha256": "bec44b421ffcf6e7872e72a7bb07e854185b8ed6bf6e91a3fff5633d4c039b2d",
+    "size": 1902240,
+    "unpacked": 4897878
+  },
   "darwin/arm64 aarch64-none-elf": {
     "name": "arm-gnu-toolchain-14.3.rel1-darwin-arm64-min-aarch64-none-elf",
     "file": "arm-gnu-toolchain-14.3.rel1-darwin-arm64-min-aarch64-none-elf-c9f9a25f.tar.bz2",

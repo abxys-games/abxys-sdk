@@ -1,6 +1,7 @@
 package main
 
-// gw preview --card：把游戏拷进 gw cards 认出、玩家确认过的那张卡（docs/creators.md 的“拷进卡”）。
+// gw preview --card copies the game to the card that gw cards recognized and the player confirmed
+// (docs/creators.md).
 
 import (
 	"fmt"
@@ -10,23 +11,26 @@ import (
 	"github.com/abxys-games/abxys-sdk/tools/packager"
 )
 
-// cardCopy 是拷卡的结果。
+// cardCopy is the result of copying to a card.
 type cardCopy struct {
 	ID       string `json:"id"`
 	Handheld string `json:"handheld"`
 	System   string `json:"system"`
-	File     string `json:"file"`    // 卡上的文件
-	Copied   bool   `json:"copied"`  // 写好并核对过了
-	Ejected  bool   `json:"ejected"` // 已经弹出，可以拔卡
+	File     string `json:"file"`    // the file on the card
+	Copied   bool   `json:"copied"`  // written and verified
+	Ejected  bool   `json:"ejected"` // ejected, the card can be taken out
 }
 
-// cardPackageName 是游戏包在卡上 games/ 里的文件名：<游戏 id>.gwp，和商店下载的同名。
-// 同一个游戏在卡上只留一份，否则设备按 id 找游戏（重放）时可能找到另一份旧的。
+// cardPackageName is the file name of the game package in games/ on the card: <game id>.gwp, the same as for a
+// download from the store.
+// A card keeps only one copy of a game. Otherwise the device, which looks up games by id (for replays), might
+// find an older copy.
 func cardPackageName(id string) string {
 	return id + ".gwp"
 }
 
-// findCard 重新认一遍插着的卡，找出编号是 id 的那张；换了卡、认出来的不一样了，编号就对不上。
+// findCard recognizes the plugged-in cards again and returns the one with this id. If the card was swapped or
+// is recognized as something else, the id no longer matches.
 func findCard(id string, m *manifest) (*card, *problem) {
 	cards, err := findCards(m)
 	if err != nil {
@@ -43,7 +47,8 @@ func findCard(id string, m *manifest) (*card, *problem) {
 	return &cards[i], cards[i].Problem
 }
 
-// published 说明卡上已经有从 ABXYS 下载的这款游戏：玩家同意了才换掉。
+// published reports that the card already has this game downloaded from ABXYS. It is replaced only if the
+// player agrees.
 func (c *card) published(id string) *problem {
 	old := c.vol.files.read(c.Games + "/" + cardPackageName(id))
 	if old == nil {
@@ -57,7 +62,7 @@ func (c *card) published(id string) *problem {
 		Fix: "ask the player whether to replace it with this version; if so, add --replace"}
 }
 
-// version 是卡上这款游戏的版本，没有时是空的。
+// version is the version of this game on the card, or empty if it is not there.
 func (c *card) version(id string) string {
 	h, _, err := packager.Read(c.vol.files.read(c.Games + "/" + cardPackageName(id)))
 	if err != nil {
@@ -66,7 +71,7 @@ func (c *card) version(id string) string {
 	return fmt.Sprintf("%d.%d.%d", h.Version[0], h.Version[1], h.Version[2])
 }
 
-// copyToCard 把 pack 打好的包拷进编号是 id 的卡。
+// copyToCard copies the package built in pack to the card with this id.
 func copyToCard(id string, m *manifest, pack *packResult) (*cardCopy, *problem) {
 	c, p := findCard(id, m)
 	if p != nil {
@@ -74,7 +79,8 @@ func copyToCard(id string, m *manifest, pack *packResult) (*cardCopy, *problem) 
 	}
 	file := pack.Output
 	if c.Package == gnwModel {
-		// 兼容 G&W 的现代档游戏另有 G&W 版；经典档的游戏只有一个包，两种掌机都能运行。
+		// A modern game compatible with G&W also has a G&W version. A classic game has a single package that
+		// runs on both kinds of handheld.
 		for _, v := range pack.Devices {
 			if v.Device == gnwModel {
 				file = v.Output
@@ -86,7 +92,8 @@ func copyToCard(id string, m *manifest, pack *packResult) (*cardCopy, *problem) 
 		return nil, &problem{Code: "internal.io", Message: err.Error()}
 	}
 	res := &cardCopy{ID: c.ID, Handheld: c.Handheld, System: c.System, File: c.Games + "/" + cardPackageName(m.ID)}
-	// 新的写完才换掉旧的，所以要放得下整个新包，再留 1 MB 给存档。
+	// The old file is replaced only after the new one is written, so there must be room for the whole new
+	// package, plus 1 MB for save data.
 	if need := uint64(len(data)) + 1<<20; c.vol.Free < need {
 		return res, &problem{Code: "cards.full", Message: fmt.Sprintf("the card has %.1f MB free, the game needs %.1f MB", float64(c.vol.Free)/1e6, float64(need)/1e6),
 			Fix: "ask the player to delete something from the card"}

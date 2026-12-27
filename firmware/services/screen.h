@@ -1,10 +1,14 @@
-/* 屏幕：两块帧缓冲轮流显示。系统界面和游戏都画在画布上，screen_present 在垂直消隐时显示它；
- * 画布的内容逐帧延续，是单缓冲的语义。
- * 画布是游戏的逻辑分辨率和像素格式：经典档和系统是 320×240、RGB565；现代档高 240、宽度由设备给出、32 位
- * （见 docs/sdk-and-abi.md 的“档位”）。屏幕和画布一样大、格式相同时，画布就是后缓冲（显示后把内容复制到新的后缓冲）；
- * 否则画布单独一块，显示时整数放大后居中、换成屏幕的格式，四周留黑边。
- * 系统界面（启动器、设置、系统菜单）用界面的画布：屏幕的宽和高都不小于逻辑分辨率的 2 倍时密度是 2，
- * 界面的画布是屏幕的原生分辨率；否则密度是 1，界面的画布就是上面那块画布。界面层（apps/ui.h）按密度换算坐标。 */
+/* Screen: two framebuffers shown in turn. The system UI and games all draw on a canvas, and screen_present shows
+ * it at vertical blank. What is on the canvas carries over from frame to frame, as with a single buffer.
+ * The canvas has the game's logical resolution and pixel format: 320x240 RGB565 for the classic profile and the
+ * system; for the modern profile, 240 high, a width given by the device, 32-bit (see docs/sdk-and-abi.md). When
+ * the screen has the same size and format as the canvas, the canvas is the back buffer (after showing it, its
+ * content is copied to the new back buffer). Otherwise the canvas is a separate block, scaled up by an integer,
+ * centered and converted to the screen's format when shown, with black borders around it.
+ * The system UI (launcher, settings, system menu) uses the UI canvas. When both the width and height of the screen
+ * are at least twice the logical resolution, the density is 2 and the UI canvas has the screen's native
+ * resolution; otherwise the density is 1 and the UI canvas is the canvas above. The UI layer (apps/ui.h) converts
+ * coordinates by the density. */
 #ifndef GWGO_SCREEN_H
 #define GWGO_SCREEN_H
 
@@ -12,65 +16,79 @@
 
 #include "gw_render.h"
 
-/* 经典档和系统的画布的逻辑分辨率；现代档的高度相同，宽度在下面的范围里。 */
+/* Logical resolution of the canvas of the classic profile and the system. The modern profile has the same height and
+ * a width in the range below. */
 #define SCREEN_W 320
 #define SCREEN_H 240
 #define SCREEN_MODERN_MIN_W 240
 #define SCREEN_MODERN_MAX_W 427
 
-/* 点亮屏幕（只在第一次调用时初始化 LCD，背光按系统设置），返回经典档和系统的画布。屏幕比画面小的设备不支持。 */
+/* Lights up the screen (the LCD is initialized only on the first call; the backlight follows the system
+ * settings) and returns the canvas of the classic profile and the system. Devices whose screen is smaller than
+ * the picture are not supported. */
 gwr_canvas *screen_init(void);
-/* 游戏的画布：按档位（GW_TIER_*）换成对应的画布，之后显示的就是它。设备不能运行这个档位时返回 0。
- * ratios 是现代档游戏做了哪几档原生（gwp.h 的 GWP_SCREENS_4_3 等）：在里面选这块屏用哪一档（docs/sdk-and-abi.md 的
- * “原生按屏幕比例排版”），选不上时这个游戏没有原生模式。 */
+/* The game's canvas: switches to the canvas of the profile (GW_TIER_*), which is what is shown from then on. Returns
+ * 0 when the device cannot run this profile.
+ * ratios says which native ratios a modern-profile game has (GWP_SCREENS_4_3 etc. in gwp.h). The one for this screen
+ * is chosen from them (docs/sdk-and-abi.md); when none fits, the game has no native mode. */
 gwr_canvas *screen_game(uint32_t tier, uint32_t ratios);
-/* 界面的密度（1 或 2，只由设备的屏幕大小决定）和画布（screen_init 之后可用）。 */
+/* The UI density (1 or 2, decided only by the device's screen size) and the UI canvas (available after screen_init). */
 uint32_t screen_density(void);
-/* 这台设备上经典档游戏能不能加放大滤镜（docs/launcher.md 的“放大滤镜”）：屏幕是 32 位，至少放大 2 倍。
- * 能加时 screen_present 按 settings_filter 给经典档的画面加上，现代档的画面和界面不加。 */
+/* Whether this device can apply an upscaling filter to classic-profile games (docs/launcher.md): the screen is 32-bit
+ * and the scale is at least 2. If so, screen_present applies settings_filter to pictures of the classic profile and
+ * of the pixel mode of the modern profile; the hd and native modes and the UI are not filtered. */
 int screen_filters(void);
 gwr_canvas *screen_ui(void);
-/* 显示界面的画布（内容逐帧延续）。 */
+/* Shows the UI canvas (its content carries over from frame to frame). */
 void screen_present_ui(void);
-/* 当前的画布。 */
+/* The current canvas. */
 gwr_canvas *screen_canvas(void);
-/* 现代档游戏的画面模式（gw_api.h 的“画面模式”，screen_game 换成现代档之后用）：
- * 密度是高清模式的倍数向上取整（倍数可以是小数，见 screen_game_scale），不能高清时是 1；
- * 这台设备能用的最高一层（游戏能用原生时是原生，否则高清或像素）；换模式（不支持时退回能用的最高一层），
- * 屏幕的画布就地换成新的大小和倍数，原来的画面缩放后保留，裁剪区复位，返回实际的模式；现在的模式；
- * 倍数大于 1 的画布共用的暂存区（逻辑像素不超过 853×480）。 */
+/* Screen modes of modern-profile games (see gw_api.h; for use after screen_game has switched to the modern profile).
+ * screen_game_density: the scale from screen_game_scale rounded up (the scale may be fractional); 1 when there is
+ * only the pixel layer.
+ * screen_best_mode: the highest layer this device can use (native when the game can use it, otherwise hd or pixel).
+ * screen_set_mode: changes the mode (an unsupported one falls back to the highest usable layer). The screen canvas
+ * changes to the new size and scale in place, the old picture is scaled and kept, and the clip rectangle is reset.
+ * Returns the actual mode.
+ * screen_mode_now: the current mode.
+ * screen_stage: the scratch area shared by canvases with a scale above 1 (at most 853x480 logical pixels). */
 uint32_t screen_game_density(void);
-/* 高于像素的那一层画面的精确倍数 num / den（可以是小数，例如 9/2）：游戏能用原生时是原生画布放大到屏幕的倍数，
- * 否则是高清的；不是现代档的画面时是 1/1。整局不变（素材按它预先做好）。 */
+/* The exact scale num / den of the layer above pixel (may be fractional, e.g. 9/2): when the game can use native, the
+ * scale from the native canvas to the screen; otherwise that of hd. 1/1 when the picture is not modern profile. It
+ * does not change during a game (assets are prepared for it in advance). */
 void screen_game_scale(uint32_t *num, uint32_t *den);
 uint32_t screen_best_mode(void);
 uint32_t screen_set_mode(uint32_t mode);
 uint32_t screen_mode_now(void);
 uint32_t *screen_stage(void);
-/* 显示画布：等垂直消隐时切换，然后两块缓冲互换。 */
+/* Shows the canvas: switches at vertical blank, then the two buffers change places. */
 void screen_present(void);
-/* 正在显示的帧缓冲（休眠唤醒后重新显示它）。 */
+/* The framebuffer being shown (shown again after waking from sleep). */
 const void *screen_shown(void);
-/* 等一次垂直消隐（画面不变）。 */
+/* Waits for one vertical blank (the picture does not change). */
 void screen_wait_frame(void);
-/* 叠加层（系统菜单）：先调用 screen_overlay_begin，让界面的画布上是游戏的最后一帧；在它上面画完后
- * screen_show_overlay 显示出来，但不交换，前缓冲仍是游戏的最后一帧。 */
+/* Overlay (the system menu): first call screen_overlay_begin, which puts the last frame of the game on the UI
+ * canvas. After drawing on top of it, screen_show_overlay shows it without swapping, so the front buffer is still
+ * the last frame of the game. */
 void screen_overlay_begin(void);
 void screen_show_overlay(void);
-/* 关闭叠加层：画布恢复成前缓冲的内容（游戏的最后一帧），并重新显示前缓冲。 */
+/* Closes the overlay: the canvas goes back to the content of the front buffer (the last frame of the game), and the
+ * front buffer is shown again. */
 void screen_close_overlay(void);
-/* 叠在最上面的提示（音量提示）：之后每次显示前在后缓冲上调用 draw 画它（坐标是屏幕的原生像素，画布不留痕迹），
- * 0 表示不画。只在密度 2、后缓冲每次整块重写的设备上画（RG34XX）。 */
+/* A notice on top of everything (the volume notice): from now on, before each frame is shown, draw is called to draw
+ * it on the back buffer (coordinates are the screen's native pixels; nothing is left on the canvas). 0 means none.
+ * Only drawn on devices with density 2 where the whole back buffer is rewritten every time (RG34XX). */
 void screen_set_osd(void (*draw)(gwr_canvas *c));
-/* 盖在游戏画面上的一层（纪录的结算条和成就牌子，apps/records_ui.c）：之后每次显示游戏的一帧之前调用 draw（坐标是
- * 屏幕的原生像素，裁剪区是游戏的画面，放大时不碰黑边），0 表示不画。各种密度都画。draw 在读、改哪些行之前先调用
- * screen_layer_rows（物理像素的 [y0, y1)，几次的行不能重叠）：只有报过的行里是游戏的画面，也只有它们会显示出来，
- * 游戏的画布上不留痕迹；返回 -1 时这一帧不要画。 */
+/* A layer over the game's picture (the records results bar and achievement badges, apps/records_ui.c): from now on,
+ * draw is called before each game frame is shown (coordinates are the screen's native pixels; the clip rectangle is
+ * the game's picture, so when scaled the black borders are not touched). 0 means none. Drawn at every density. Before
+ * draw reads or changes any rows it must call screen_layer_rows (rows [y0, y1) in physical pixels; the rows of
+ * separate calls must not overlap). Only the reported rows hold the game's picture, and only they are shown; nothing
+ * is left on the game's canvas. When it returns -1, do not draw in this frame. */
 void screen_set_layer(void (*draw)(gwr_canvas *c));
 int screen_layer_rows(int32_t y0, int32_t y1);
-/* 用最近一次显示的内容（界面、游戏或叠加层）再显示一次：提示出现、变化或收起，而界面没有重画时用。 */
+/* Shows again what was last shown (UI, game or overlay): used when a notice appears, changes or goes away and the UI
+ * has not been redrawn. */
 void screen_redisplay(void);
-/* 整屏提示：标题（白色）加一段说明（黄色，太长时自动换行），然后显示。 */
-void screen_message(const char *title, const char *text);
 
 #endif

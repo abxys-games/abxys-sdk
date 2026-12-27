@@ -1,7 +1,10 @@
-/* gw_api 唯一的实现，设备和 Host Runtime（simulator/host.c 是它的移植层）共用，所以两边行为相同。
- * 图形用 sdk/src/core 的渲染器画在屏幕的后缓冲上；资源按偏移从游戏包读取，图像和音效第一次用到时
- * 缓存在游戏的堆里（按 HEAP_COST 记账）；音乐从游戏包流式读取；存档在 /saves/<游戏 id>/。
- * 第 f 帧发出的音频命令排到第 f × 22050 / fps 个采样（从游戏开始算），不掉帧时设备与桌面逐采样相同。 */
+/* The only implementation of gw_api, shared by the device and the Host Runtime (whose port layer is
+ * simulator/port.c), so both behave the same.
+ * Graphics are drawn into the back buffer of the screen with the renderer in sdk/src/core; assets are read from the
+ * game package by offset, and images and sound effects are cached in the game's heap when they are first used
+ * (counted as HEAP_COST); music is streamed from the game package; save data is in /saves/<game id>/.
+ * Audio commands sent in frame f are scheduled at sample f * 22050 / fps (counted from the start of the game), so as
+ * long as no frame is dropped, the device and the desktop sound the same sample by sample. */
 #ifndef GWGO_API_H
 #define GWGO_API_H
 
@@ -11,103 +14,132 @@
 #include "gw_render.h"
 #include "runtime/loader.h"
 
-#define API_MAX_ASSETS 1024u /* 资源目录放在系统内存里，条目数的上限 */
+#define API_MAX_ASSETS 1024u /* The asset directory is in system memory; this is the maximum number of entries */
 
-/* 为已加载的游戏 g（来自 path）准备函数表：打开游戏包、读资源目录、建堆、选存档目录、开始音频。
- * 游戏没有资源段（g->assets_size 为 0）时不打开 path。canvas 是要画上去的画布（screen_init 返回的），会被重置为默认调色板和整屏裁剪区。返回 NULL 表示失败，
- * 原因写在 g->reason。 */
+/* Prepare the function table for the loaded game g (from path): open the game package, read the asset directory, set
+ * up the heap, choose the save directory, start audio.
+ * If the game has no asset section (g->assets_size is 0), path is not opened. canvas is the canvas to draw on (as
+ * returned by screen_init); it is reset to the default palette and a clip rectangle of the whole screen. Returns NULL
+ * on failure, with the reason in g->reason. */
 const gw_api *api_start(loaded_game *g, const char *path, gwr_canvas *canvas, uint32_t seed);
-/* 物理按键映射成逻辑按键（GW_BUTTON_*）。 */
+/* Map physical buttons to logical buttons (GW_BUTTON_*). */
 uint32_t api_buttons(void);
-/* 运行一帧：按 buttons（逻辑按键）更新输入，UPDATE，RENDER，帧数加一，补读音乐。返回游戏是否请求了退出。 */
+/* Run one frame: update the input from buttons (logical buttons), UPDATE, RENDER, add one to the frame count, refill
+ * the music. Returns whether the game requested to exit. */
 int api_frame(uint32_t buttons);
-/* 对局（docs/netplay.md）：api_start 之后、发 INIT 之前调用，这一局按对局运行：对局中的存档读到空、写入不落盘，
- * 纪录不收，START 不交给游戏。返回之后要用的函数表（和 api_start 返回的不同）。 */
+/* Match (docs/netplay.md): call it after api_start and before INIT is sent, and this run is a match: during it save
+ * data reads as empty and writes are not stored, no records are accepted, and START is not passed to the game.
+ * Returns the function table to use from then on (not the same as the one api_start returned). */
 const gw_api *api_match_start(const gw_match *m);
-/* 运行一帧，按席位给按键（m.seats 个，单机时只看 in[0]）：某个真人席位的值带 API_SEAT_LEFT 时，它从这一帧起离开，
- * 系统先发 GW_EVENT_SEAT_LEFT 再运行这一帧。返回值同 api_frame。 */
+/* Run one frame with the buttons of each seat (m.seats entries; in single player only in[0] is used). If the value of
+ * a human player's seat has API_SEAT_LEFT, that seat leaves starting with this frame: the system first sends
+ * GW_EVENT_SEAT_LEFT and then runs the frame. The return value is the same as for api_frame. */
 #define API_SEAT_LEFT 0x8000u
 int api_frame_seats(const uint16_t *in);
-/* 同 api_frame_seats，flags 是下面几项的组合（联网对局用，docs/netplay.md 的“本地先算”和“追帧”）：
- * API_FRAME_NO_RENDER 只 UPDATE、不 RENDER（一个显示帧里跑几帧、只画最后的状态，之后调 api_render）；
- * API_FRAME_QUIET 是回退重算的帧，已经播过一遍：声音和震动的命令不发，声音的账照记。 */
+/* Like api_frame_seats; flags is a combination of the values below (for online matches, which compute ahead locally
+ * and catch up, docs/netplay.md):
+ * API_FRAME_NO_RENDER does only UPDATE and no RENDER (to run several frames within one displayed frame and draw only
+ * the last state; call api_render afterwards);
+ * API_FRAME_QUIET marks a frame that is recomputed after a rollback and has already been played once: sound and
+ * rumble commands are not sent, but the bookkeeping for sound goes on as usual. */
 #define API_FRAME_NO_RENDER 1u
 #define API_FRAME_QUIET     2u
 int api_frame_seats_ex(const uint16_t *in, uint32_t flags);
-/* 给最近算完的那一帧 RENDER（帧号和 run_frame 里的相同）。 */
+/* RENDER the frame that was computed last (with the same frame number as in run_frame). */
 void api_render(void);
-/* 回退重算的快照：两帧之间游戏的全部状态（游戏区的整块内存加系统里参与逻辑的部分）。大小在 api_start 之后定下，
- * 0 表示这个平台不支持（游戏和系统静态链接的桌面）。load 回到存下时的状态，之后的帧不发声音的命令也能接着算。 */
+/* Snapshot for recomputing after a rollback: the whole state of the game between two frames (all memory of the
+ * game region plus the parts of the system that take part in game logic). The size is fixed once api_start has
+ * run; 0 means that this platform does not support it (the desktop, where game and system are linked statically).
+ * load goes back to the state at the time of saving, and the frames after it can be computed from there without
+ * sending sound commands. */
 uint32_t api_snapshot_size(void);
 void api_snapshot_save(void *buf);
 void api_snapshot_load(const void *buf);
-/* 快照里的状态哈希链（count、chain）和游戏报的结果：报过时写进 res 并返回 1。 */
+/* The state hash chain in the snapshot (count, chain) and the result reported by the game: if there is one, it is
+ * written to res and 1 is returned. */
 int api_snapshot_match(const void *buf, uint32_t *count, uint32_t *chain, gw_match_result *res);
-/* 系统里参与逻辑的部分（随机数、声音位置的推算等）的版本：改了这些就加一，联网对局只把版本相同的掌机凑到一起
- * （docs/netplay.md 的“结果要一致”；桌面 gw 的 tools/cli/online.go 的 onlineLogic 相同）。 */
+/* Version of the parts of the system that take part in game logic (random numbers, the calculation of sound positions
+ * and so on): increase it whenever they change. Online play only brings together handhelds with the same version
+ * (docs/netplay.md; the same as onlineLogic in tools/cli/online.go of gw on the desktop). */
 #define API_LOGIC_VERSION 1u
-/* 开始菜单的“在线对战”（ABI 2.15）：游戏请求了就返回联网段里的模式下标，否则 -1。 */
+/* "Online play" in the start menu (ABI 2.15): if the game requested it, returns the index of the mode in the online
+ * section, otherwise -1. */
 int32_t api_online_request(void);
-/* 现在能不能在线（GW_ONLINE_*）：弱定义，返回 GW_ONLINE_NONE；商店模块编进来时链接它的版本。 */
+/* Whether online play is available now (GW_ONLINE_*): a weak definition that returns GW_ONLINE_NONE; when the store
+ * module is compiled in, its version is linked. */
 uint32_t api_online_status(void);
-/* 游戏报过结果（gw_match_api 的 end）时写进 out 并返回 1。 */
+/* If the game has reported a result (end of gw_match_api), writes it to out and returns 1. */
 int api_match_result(gw_match_result *out);
-/* 游戏交出的状态的哈希链（每 30 帧一次，见 gw_match_api 的 check）和算了几次。各端相同才算一致。 */
+/* Hash chain of the states handed over by the game (once every 30 frames, see check of gw_match_api) and how many
+ * were computed. The devices agree only if it is the same on all of them. */
 uint32_t api_match_check(uint32_t *count);
-/* 向游戏发送一个事件（INIT、EXIT_REQUESTED 等），返回游戏的返回值。 */
+/* Send an event (INIT, EXIT_REQUESTED and so on) to the game and return the game's return value. */
 int32_t api_event(gw_event ev, uint32_t arg);
-/* 换画面模式（gw_api.h 的“画面模式”）：在两帧之间调用（开局时、系统菜单关闭后），返回实际的模式；
- * 屏幕的逻辑大小（gw_width、gw_height）跟着变。 */
+/* Switch the screen mode (gw_api.h, "Screen modes"): call it between two frames (at the start of the game,
+ * after the system menu closes). Returns the actual mode; the logical size of the screen (gw_width,
+ * gw_height) changes with it. */
 uint32_t api_screen_mode(uint32_t mode);
-/* 系统音量改了之后调用：主音量 = 游戏音量 × 系统音量 / 255。 */
+/* Call it after the system volume has changed: master volume = game volume * system volume / 255. */
 void api_system_volume_changed(void);
-/* 停止游戏的声音和震动、关闭游戏包。 */
+/* Stop the sound and rumble of the game and close the game package. */
 void api_stop(void);
-/* 马上停掉游戏的震动（打开系统菜单、休眠前）。游戏之后再调 gw_rumble 照常震。 */
+/* Stop the rumble of the game at once (before the system menu opens or the device goes to sleep). When the game calls
+ * gw_rumble again later, it rumbles as usual. */
 void api_rumble_stop(void);
 uint32_t api_frames(void);
-/* 刚过去这一帧的绘制量（和 GW_INFO_DRAW_LAST 一样），记慢帧时用。 */
+/* Draw cost of the frame that has just finished (the same as GW_INFO_DRAW_LAST), used for logging slow frames. */
 uint32_t api_draw_last(void);
-/* 刚过去这一帧各部分的微秒数：游戏的更新、绘制，补读音乐流（读卡）。 */
+/* Microseconds spent in each part of the frame that has just finished: update and render of the game, and refilling
+ * the music stream (reading the card). */
 typedef struct api_frame_times {
     uint32_t update, render, music;
 } api_frame_times;
 void api_last_frame_times(api_frame_times *out);
-/* 游戏导出状态的哈希：按 key 的字节序排列，依次把 key、一个 0 字节、4 字节小端长度和数据算进 CRC-32。
- * gw replay 在桌面上用同样的算法。 */
+/* Hash of the state exported by the game: in the byte order of the keys, each key, a 0 byte, the 4-byte little-endian
+ * length and the data are added to a CRC-32.
+ * gw replay uses the same algorithm on the desktop. */
 uint32_t api_state_hash(void);
-/* 游戏导出的第 i 项状态（按导出的先后）；i 超出范围时返回 0。 */
+/* The i-th item of the state exported by the game (in the order of export); returns 0 if i is out of range. */
 int api_state(uint32_t i, const char **key, const uint8_t **data, uint32_t *len);
-/* 放不下而被丢掉的导出有几次，*first 是第一个被丢掉的键（上限：256 个键、合计 16KB）。 */
+/* How many exports were dropped because they did not fit; *first is the first key that was dropped (limits: 256
+ * keys, 16 KB in total). */
 int api_state_dropped(const char **first);
-/* 游戏运行以来各项资源用到的最高值：每帧的绘制量（和它出现在第几帧）、堆、栈（栈只有设备上有，桌面上是 0）。 */
+/* Highest use of each resource since the game started: draw cost per frame (and the frame it happened in), heap, HD memory (0 on
+ * devices without it) and stack (devices only, 0 on the desktop). */
 typedef struct api_peak_info {
     uint32_t draw, draw_frame, draw_budget;
     uint32_t heap, heap_size;
+    uint32_t hd, hd_size;
     uint32_t stack, stack_limit;
 } api_peak_info;
 void api_peaks(api_peak_info *out);
 #if HAL_DRAW_PARTS
-/* 绘制量最高的那一帧里，每种画法、每个素材各花了多少（没排序，calls 为 0 的是空的）。只有桌面有。 */
+/* How much each way of drawing and each asset cost in the frame with the highest draw cost (not sorted; entries with
+ * calls 0 are empty). Only on the desktop. */
 #define API_DRAW_PARTS 48u
 typedef struct api_draw_part {
-    const char *what, *asset; /* 画法；素材名，没有时是空串 */
+    const char *what, *asset; /* way of drawing; asset name, an empty string if there is none */
     uint32_t calls, cost;
-    int blended; /* 混合着画的（半透明、加亮、相乘） */
+    int blended; /* drawn with blending (translucent, brighten, multiply) */
 } api_draw_part;
 const api_draw_part *api_draw_parts(void);
 #endif
-/* 游戏最近播放过的第 i 个声音：资源名和声道（8 是音乐）；i 超出范围时返回 0。api_sounds_clear 清空这份记录。
- * 测试用它检查某一段时间里有没有播某个声音。 */
+/* The i-th sound that the game played recently: asset name and channel (8 is music); returns 0 if i is out of range.
+ * api_sounds_clear clears this log.
+ * Tests use it to check whether a certain sound was played within a period of time. */
 int api_sound(uint32_t i, const char **name, uint32_t *voice);
 void api_sounds_clear(void);
-/* 游戏从启动到现在有没有查询过因设备而异的事（sys 子表的 buttons_available 和 info）。 */
+/* Whether the game has queried anything that differs between devices since it started (buttons_available and info
+ * in the sys sub-table). */
 int api_device_queried(void);
-/* 游戏问过系统语言（GW_INFO_LANGUAGE）：gw test 要在其他语言下核对导出的状态。 */
+/* The game asked for the system language (GW_INFO_LANGUAGE): gw test has to compare the exported state in
+ * the other languages too. */
 int api_language_queried(void);
-/* 开始、停止录宣传视频（GW_INFO_RECORDING）。只有 Host Runtime 的无头录制调用。 */
+/* Start and stop recording a promotional video (GW_INFO_RECORDING). Only called by headless
+ * recording in the Host Runtime. */
 void api_set_recording(int on);
-/* 把游戏导出的状态写进日志：每项一行 "state <key> <十六进制数据>"（数据可以是 0 字节），最后一行 "end of state"。 */
+/* Write the state exported by the game to the log: one line "state <key> <data in hexadecimal>" for each item (the
+ * data can be 0 bytes long), then a last line "end of state". */
 void api_dump_state(void);
 
 #endif

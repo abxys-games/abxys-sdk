@@ -6,7 +6,8 @@
 
 #include <string.h>
 
-/* 只在加载素材时调用的函数：编译器按冷代码优化体积，G&W 的链接脚本把它们留在 Flash，ITCM 只放每帧都跑的绘制代码。 */
+/* Functions that are only called while assets are loaded: the compiler optimizes them for size as cold code, and the
+ * G&W linker script leaves them in flash, so that ITCM holds only the drawing code that runs every frame. */
 #if defined(__GNUC__)
 #define GWR_COLD __attribute__((cold))
 #else
@@ -18,7 +19,8 @@ static gw_color rgb(uint32_t r, uint32_t g, uint32_t b)
     return (gw_color)(r << 16 | g << 8 | b);
 }
 
-/* 现代档的画布（每像素 4 字节）。G&W 的固件只有经典档，编译成常量 0，那边的代码整个去掉。 */
+/* Canvas of the modern profile (4 bytes per pixel). The G&W firmware has only the classic profile; there this
+ * compiles to the constant 0 and the code for the modern profile is removed completely. */
 #ifdef GWR_RGB565_ONLY
 #define WIDE(c) ((void)(c), 0)
 #else
@@ -44,7 +46,7 @@ gw_color gwr_color(const gwr_canvas *c, uint32_t v)
     return rgb(r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2);
 }
 
-/* 画布上第 i 个像素（按行数）的原生值。 */
+/* Native value of pixel i of the canvas (counted row by row). */
 static inline uint32_t px_get(const gwr_canvas *c, int64_t i)
 {
     return WIDE(c) ? ((const uint32_t *)c->pixels)[i] : ((const uint16_t *)c->pixels)[i];
@@ -59,7 +61,8 @@ static inline void px_set(gwr_canvas *c, int64_t i, uint32_t v)
     }
 }
 
-/* 调色板（画布的或图像自带的）里第 i 个颜色的原生值：元素的大小和画布的像素一样。 */
+/* Native value of color i of a palette (that of the canvas or an image's own): the entries have the same size as the
+ * pixels of the canvas. */
 static inline uint32_t pal_get(const gwr_canvas *c, const void *pal, uint32_t i)
 {
     return WIDE(c) ? ((const uint32_t *)pal)[i] : ((const uint16_t *)pal)[i];
@@ -67,7 +70,7 @@ static inline uint32_t pal_get(const gwr_canvas *c, const void *pal, uint32_t i)
 
 GWR_COLD void gwr_default_palette(gw_color out[256])
 {
-    /* 与 gw.h 的颜色常量和 gw pack 的调色板一致。 */
+    /* The same as the color constants in gw.h and the palette of gw pack. */
     static const uint8_t named[15][3] = {
         {0x00, 0x00, 0x00}, {0x55, 0x55, 0x60}, {0xAA, 0xAA, 0xB4}, {0xFF, 0xFF, 0xFF},
         {0xE8, 0x38, 0x38}, {0xF8, 0x90, 0x30}, {0xF8, 0xE0, 0x48}, {0x48, 0xC8, 0x48},
@@ -87,13 +90,13 @@ GWR_COLD void gwr_default_palette(gw_color out[256])
     }
 }
 
-/* 各套权重：字段的意思见 gw_render.h 的“绘制量”。 */
+/* The sets of weights: for the meaning of the fields see "Draw cost" in gw_render.h. */
 const gwr_costs gwr_costs_table[2] = {
-    /* GWR_COSTS_STD：按 RG34XX 实测定 */
+    /* GWR_COSTS_STD: from measurements on the RG34XX */
     {.call = 32, .clear_div = 4, .fill = {1, 1, 1, 1}, .px = {1, 3, 3, 3}, .blit_k = 1, .xform_k = 2, .dot_k = 1, .font_k = 1, .grad_k = 2,
      .tile_k = 1, .tile_row = 8, .shape_px = 4, .shape_grad = 2, .shape_feather = 2, .shape_stroke = 2, .hd_k = 2,
-     .hd_smooth = {7, 12}, .blur = 12, .tfont_k = 2, .tfont_outline = 1},
-    /* GWR_COSTS_GNW：按 G&W 上 gnwcal 的实测定，1 单位约 2.3 个周期 */
+     .hd_smooth = {7, 12}, .hd_copy_div = 4, .hd_copy = 1, .hd_copy_rgba = 2, .blur = 12, .tfont_k = 2, .tfont_outline = 1},
+    /* GWR_COSTS_GNW: from measurements with gnwcal on the G&W; 1 unit is about 2.3 cycles */
     {.call = 100, .span = 40, .clear_div = 1, .fill = {1, 6, 7, 10}, .px = {1, 6, 7, 10}, .line_px = 12, .circle_row = 100, .tri_row = 75,
      .blit_k = 1, .blit_a = 3, .blit_row = 36, .xform_k = 1, .xform_a = 5, .xform_drawn = 16, .dot_k = 1, .dot_a = 22,
      .font_k = 1, .font_a = 5, .grad_k = 1, .grad_a = 4, .tile_k = 1, .tile_a = 3, .tile_run = 34, .tile_empty = 17,
@@ -151,7 +154,8 @@ GWR_COLD int gwr_image_parse(gwr_image *img, const void *data, uint32_t len)
     uint64_t head = sizeof(h);
     uint32_t colors = 0;
     if (h.magic == GWA_IMAGE_PAL_MAGIC) {
-        /* 颜色数（1 字节）和 3 个保留字节，然后是 colors 个颜色，每个的大小由 body[1] 给出（2 或 4，见 gwa.h）。 */
+        /* The number of colors (1 byte), the size of each color (1 byte, body[1]: 2 or 4, see gwa.h) and 2 reserved
+         * bytes, followed by the colors. */
         if (len < sizeof(h) + 4u || body[0] == 0 || (body[1] != 2u && body[1] != 4u)) {
             return -1;
         }
@@ -173,12 +177,15 @@ GWR_COLD int gwr_image_parse(gwr_image *img, const void *data, uint32_t len)
     return 0;
 }
 
-/* 图像用的调色板：pal_get(c, pal, v) 是索引 v 的原生值。自带调色板的图像只有 1..colors 这些索引，更大的不画（limit）。
- * 自带的调色板从资源数据的偏移 16 开始，4 字节对齐；元素的大小写在偏移 13（见 gwa.h），要和画布的一样，
- * 不一样时（游戏包和设备的档位不配）什么都不画。 */
+/* The palette for drawing an image: pal_get(c, pal, v) is the native value of index v. An image with its own palette
+ * has only the indices 1..colors; greater ones are not drawn (limit).
+ * The image's own palette starts at offset 16 of the asset data, aligned to 4 bytes. The size of its entries is
+ * stored at offset 13 (see gwa.h) and has to be the same as for the canvas; if it is not (the profile of the game
+ * package does not match that of the device), nothing is drawn. */
 static const void *image_palette(const gwr_canvas *c, const gwr_image *img, uint32_t *limit)
 {
-    if (img->colors == 0 || img->first_char == 0) { /* 真彩色图的 colors 是每像素的字节数，没有调色板 */
+    if (img->colors == 0 || img->first_char == 0) { /* for true-color images colors is the number of bytes per pixel,
+                                                     * and there is no palette */
         *limit = 255;
         return WIDE(c) ? (const void *)c->palette.p32 : (const void *)c->palette.p16;
     }
@@ -188,7 +195,7 @@ static const void *image_palette(const gwr_canvas *c, const gwr_image *img, uint
         return pal;
     }
     *limit = img->colors;
-    /* 索引从 1 开始：往前挪一个元素，pal_get(c, p, v) 直接用索引 v。 */
+    /* Indices start at 1: move back by one entry, so that pal_get(c, p, v) can use index v directly. */
     return pal - c->bpp;
 }
 
@@ -196,16 +203,19 @@ static const void *image_palette(const gwr_canvas *c, const gwr_image *img, uint
 static int64_t max64(int64_t a, int64_t b) { return a > b ? a : b; }
 static int64_t min64(int64_t a, int64_t b) { return a < b ? a : b; }
 
-/* 坐标加上绘制原点，并限制在 ±2^29 以内：这么远的东西本来就在屏幕外，限制后后面的加减不会溢出。 */
+/* Add the drawing origin to a coordinate and limit the result to +-2^29: anything that far away is off the screen
+ * anyway, and with the limit later additions and subtractions cannot overflow. */
 #define COORD_MAX (1 << 29)
 static int32_t shift(int32_t v, int32_t origin)
 {
     return (int32_t)max64(-COORD_MAX, min64(COORD_MAX, (int64_t)v + origin));
 }
 
-/* ---- 混合（公式见 gw_api.h 的 set_blend） ----
- * 经典档：颜色展开成 0x07E0F81F 的形式（G 在高 16 位），三个分量各留出 5 位，一次乘法算完。
- * 现代档：红和蓝放在 0x00FF00FF、绿放在 0x0000FF00 里各乘一次，权重最大 256，不会溢出。 */
+/* ---- Blending (formulas at set_blend in gw_api.h) ----
+ * Classic profile: a color is spread out to the form 0x07E0F81F (G in the high 16 bits), which leaves 5 bits of room
+ * for each of the three components, so one multiplication does them all.
+ * Modern profile: red and blue in 0x00FF00FF and green in 0x0000FF00 are multiplied once each; the weight is at most
+ * 256, so nothing overflows. */
 #define SPREAD 0x07E0F81Fu
 static inline uint32_t spread(uint32_t c) { return (c | (c << 16)) & SPREAD; }
 
@@ -215,7 +225,8 @@ static inline uint32_t spread(uint32_t c) { return (c | (c << 16)) & SPREAD; }
 #define ALWAYS_INLINE inline
 #endif
 
-/* 一个像素按混合方式 mode、权重 a 混合：wide 表示现代档。下面专门化的循环里 wide 和 mode 是常量，只留下一种算法。 */
+/* Blend one pixel with blend mode mode and weight a; wide means the modern profile. In the specialized loops below
+ * wide and mode are constants, so only one of the algorithms is left. */
 static ALWAYS_INLINE uint32_t blend_px(int wide, uint32_t mode, uint32_t a, uint32_t dst, uint32_t src)
 {
     if (mode == GW_BLEND_NONE) {
@@ -228,9 +239,10 @@ static ALWAYS_INLINE uint32_t blend_px(int wide, uint32_t mode, uint32_t a, uint
             uint32_t g = (((src & 0xFF00u) * a + (dst & 0xFF00u) * na) >> 8) & 0xFF00u;
             return rb | g;
         }
-        /* 红蓝放在 0x00FF00FF、绿放在 0x0000FF00 里一起算（SWAR）：每个通道的中间结果不超过 255 × 256，
-         * 不会进到相邻的通道，结果和逐通道计算相同。 */
-        if (mode == GW_BLEND_MULTIPLY) { /* 每个通道 (((d·(s + 1)) >> 8)·a + d·(256 − a)) >> 8 */
+        /* Red and blue in 0x00FF00FF and green in 0x0000FF00 are computed together (SWAR): the intermediate result of
+         * each channel is at most 255 * 256 and does not run into the next channel, so the result is the same as
+         * computing channel by channel. */
+        if (mode == GW_BLEND_MULTIPLY) { /* per channel (((d*(s + 1)) >> 8)*a + d*(256 - a)) >> 8 */
             uint32_t mr = (((dst >> 16) & 255u) * (((src >> 16) & 255u) + 1u)) >> 8;
             uint32_t mg = (((dst >> 8) & 255u) * (((src >> 8) & 255u) + 1u)) >> 8;
             uint32_t mb = ((dst & 255u) * ((src & 255u) + 1u)) >> 8;
@@ -238,7 +250,8 @@ static ALWAYS_INLINE uint32_t blend_px(int wide, uint32_t mode, uint32_t a, uint
             uint32_t g = (((mg << 8) * a + (dst & 0xFF00u) * na) >> 8) & 0xFF00u;
             return rb | g;
         }
-        /* 加亮：每个通道 d + ((s·a) >> 8)，超过 255 的取 255（进位位扩成整个通道的掩码） */
+        /* Brighten: per channel d + ((s*a) >> 8), limited to 255 (the carry bit is extended to a mask
+         * of the whole channel) */
         uint32_t rb = (dst & 0xFF00FFu) + ((((src & 0xFF00FFu) * a) >> 8) & 0xFF00FFu);
         uint32_t g = (dst & 0xFF00u) + ((((src & 0xFF00u) * a) >> 8) & 0xFF00u);
         uint32_t over_rb = rb & 0x01000100u, over_g = g & 0x10000u;
@@ -268,10 +281,12 @@ static inline uint32_t mix(const gwr_canvas *c, uint32_t dst, uint32_t src)
     return WIDE(c) ? blend_px(1, c->blend, c->blend_weight, dst, src) : blend_px(0, c->blend, c->blend_weight, dst, src);
 }
 
-/* ---- 一行像素的写入（绘制的内层循环） ----
- * 一次绘制里画布的像素格式和混合方式不变：按它们展开成 8 种循环（G&W 只有经典档的 4 种），循环里两者都是常量，
- * 不再逐像素判断，也不用每写一个像素就重读画布的字段。结果和逐像素调用 mix 完全相同。
- * BODY(T, W, M)：T 是像素类型，W 是否现代档，M 是混合方式。 */
+/* ---- Writing a row of pixels (the inner loops of drawing) ----
+ * Within one drawing operation the pixel format of the canvas and the blend mode do not change, so the loop is
+ * expanded into 8 versions (on the G&W only the 4 of the classic profile), in which both are constants. This avoids
+ * testing them for every pixel and reading the fields of the canvas again after every pixel written. The result is
+ * exactly the same as calling mix pixel by pixel.
+ * BODY(T, W, M): T is the pixel type, W whether it is the modern profile, M the blend mode. */
 #define BODY_MODES(BODY, T, W)                                                                                         \
     switch (c->blend) {                                                                                                \
     case GW_BLEND_ALPHA: BODY(T, W, GW_BLEND_ALPHA); break;                                                            \
@@ -290,7 +305,7 @@ static inline uint32_t mix(const gwr_canvas *c, uint32_t dst, uint32_t src)
     }
 #endif
 
-/* 从第 i 个像素起的 n 个像素写成同一个原生值 v。 */
+/* Write the n pixels starting at pixel i with the same native value v. */
 static void row_fill(gwr_canvas *c, int64_t i, int64_t n, uint32_t v)
 {
     uint32_t a = c->blend_weight;
@@ -312,11 +327,14 @@ static void row_fill(gwr_canvas *c, int64_t i, int64_t n, uint32_t v)
 #undef FILL
 }
 
-/* 一段索引像素：从 d 起写 n 个，源从 src 起每次走 step 个字节；索引 v 满足 v − 1 < limit 的才画（0 透明），
- * 颜色是调色板 pal 的第 v 个，tinted 时都画成 tint；a 是混合的权重。limit 不能是 0（调用者先排除）。
- * 四个一组：先把四个源像素和它们的颜色都读出来，再按透明与否写。原因：顺序执行的核（Cortex-A53、M7）上，
- * “读源像素 → 查调色板 → 写”一个接一个地等，四个互不依赖的读可以叠在一起；透明的像素查的是第 1 个颜色（一定在
- * 调色板里），不写。结果和逐个处理相同。 */
+/* A run of indexed pixels: writes n pixels starting at d, reading from src and advancing by step bytes each time.
+ * Only indices v with v - 1 < limit are drawn (0 is transparent), in color v of the palette pal, or all in tint if
+ * tinted; a is the blend weight. limit must not be 0 (the caller excludes that first).
+ * In groups of four: first the four source pixels and their colors are all read, then they are written depending on
+ * whether they are transparent. Reason: on in-order cores (Cortex-A53, M7), "read source pixel -> look up palette ->
+ * write" waits for each step one after the other, while four reads that do not depend on each other can overlap. A
+ * transparent pixel looks up color 1 (which is always in the palette) and is not written. The result is the same as
+ * handling them one by one. */
 #define INDEX_RUN(T, W, M)                                                                                             \
     {                                                                                                                  \
         const T *colors = (const T *)pal;                                                                              \
@@ -347,7 +365,7 @@ static void row_fill(gwr_canvas *c, int64_t i, int64_t n, uint32_t v)
         }                                                                                                              \
     }
 
-/* 从第 i 个像素起画 n 个索引像素（INDEX_RUN）。 */
+/* Draw n indexed pixels starting at pixel i (INDEX_RUN). */
 static void row_index(gwr_canvas *c, int64_t i, const uint8_t *src, int32_t step, int64_t n, const void *pal,
                       uint32_t limit, int tinted, uint32_t tint)
 {
@@ -380,26 +398,27 @@ void gwr_set_origin(gwr_canvas *c, int32_t x, int32_t y)
     c->origin_y = (int32_t)max64(-COORD_MAX, min64(COORD_MAX, y));
 }
 
-/* 记绘制量（见 gw_render.h）：pixels 个像素，乘上权重 weight，到 UINT32_MAX 封顶。 */
+/* Count draw cost (see gw_render.h): pixels times weight, limited to UINT32_MAX. */
 static void charge(gwr_canvas *c, uint64_t pixels, uint32_t weight)
 {
     uint64_t v = (uint64_t)c->cost + pixels * weight;
     c->cost = v > UINT32_MAX ? UINT32_MAX : (uint32_t)v;
 }
 
-/* 当前混合方式下每个像素的权重。 */
+/* Weight of each pixel with the current blend mode. */
 static uint32_t pixel_weight(const gwr_canvas *c)
 {
     return c->costs->px[c->blend & 3u];
 }
 
-/* 一个绘制调用的固定开销。 */
+/* Fixed cost of one drawing call. */
 static void call_cost(gwr_canvas *c)
 {
     charge(c, c->costs->call, 1);
 }
 
-/* 记下一次绘制画过的范围 [x0, x1) × [y0, y1)（已经按裁剪区截好）：暂存区据此只放大画过的部分。 */
+/* Record the range [x0, x1) x [y0, y1) that one drawing operation has drawn (already clipped): from it the scratch
+ * area enlarges only what was drawn. */
 static inline void touch(gwr_canvas *c, int64_t x0, int64_t y0, int64_t x1, int64_t y1)
 {
     c->dirty_x0 = (int32_t)min64(c->dirty_x0, x0);
@@ -408,7 +427,8 @@ static inline void touch(gwr_canvas *c, int64_t x0, int64_t y0, int64_t x1, int6
     c->dirty_y1 = (int32_t)max64(c->dirty_y1, y1);
 }
 
-/* 第 y 行的 [x0, x1) 画成原生值 v：按裁剪区截断，按当前的混合方式写入。坐标已经加过原点。 */
+/* Draw [x0, x1) of row y in the native value v: clipped to the clip rectangle and written with the current blend
+ * mode. The drawing origin has already been added to the coordinates. */
 static void span(gwr_canvas *c, int64_t y, int64_t x0, int64_t x1, uint32_t v)
 {
     if (y < c->clip_y0 || y >= c->clip_y1) {
@@ -424,9 +444,11 @@ static void span(gwr_canvas *c, int64_t y, int64_t x0, int64_t x1, uint32_t v)
     row_fill(c, y * c->width + x0, x1 - x0, v);
 }
 
-/* ---- 倍数大于 1 的目标上原来的绘制（gw_render.h 的 gwr_canvas）----
- * stage_begin 做一块逻辑大小、倍数 1 的替身画布：像素是暂存区，直接覆盖（混合留到放大时做），其余状态照抄；
- * 原来的绘制函数画进替身；stage_end 把画过的范围逐块放大，按目标的混合方式写进物理像素，暂存区恢复成空的。 */
+/* ---- The original drawing functions on targets with a scale greater than 1 (gwr_canvas in gw_render.h) ----
+ * stage_begin makes a stand-in canvas of the logical size with scale 1: its pixels are the scratch area, it
+ * overwrites directly (blending is left until enlarging), and the rest of the state is copied. The original drawing
+ * function draws into the stand-in. stage_end enlarges the range that was drawn block by block, writes it to the
+ * physical pixels with the blend mode of the target, and makes the scratch area empty again. */
 #ifdef GWR_RGB565_ONLY
 #define STAGED(call)                                                                                                   \
     do {                                                                                                               \
@@ -463,7 +485,8 @@ static void stage_end(gwr_canvas *c, const gwr_canvas *p)
     }
     int32_t lw = p->width;
     if (c->sden > 1u) {
-        /* 小数倍数：逻辑像素 (x, y) 放大成 [px(x), px(x + 1)) × [px(y), px(y + 1)) 的块，块一宽一窄、相邻的不留缝 */
+        /* Fractional scale: the logical pixel (x, y) is enlarged to the block [px(x), px(x + 1)) x [px(y),
+         * px(y + 1)); some blocks are one pixel wider than others, with no gaps between neighbors */
 #define EXPAND_FRAC(T, W, M)                                                                                           \
         for (int32_t y = p->dirty_y0; y < p->dirty_y1; y++) {                                                          \
             uint32_t *src = c->stage + (int64_t)y * lw;                                                                \
@@ -510,7 +533,9 @@ static void stage_end(gwr_canvas *c, const gwr_canvas *p)
 #undef EXPAND
 }
 
-/* 原来的绘制函数开头用：目标的倍数大于 1 时，把 call（用替身 p_ 作画布再调一次自己）画进暂存区再放大，然后返回。 */
+/* Used at the start of the original drawing functions: if the scale of the target is greater than 1, draws
+ * call (which calls the function itself again with the stand-in p_ as the canvas) into the scratch area,
+ * enlarges it, and returns. */
 #define STAGED(call)                                                                                                   \
     do {                                                                                                               \
         if (c->scale > 1u) {                                                                                           \
@@ -546,8 +571,12 @@ void gwr_clear(gwr_canvas *c, gw_color color)
 void gwr_fill_rect(gwr_canvas *c, gw_rect r, gw_color color_in)
 {
     if (c->scale > 1u) {
-        /* 倍数大于 1 时不经暂存区：裁剪区是倍数的整数倍，逻辑矩形截好后乘倍数直接逐行写物理像素，按混合方式写。
-         * 画出来和暂存再放大逐字节相同；绘制量也照暂存的算法记：调用一次，加逻辑像素数乘倍数的平方（暂存时不混合，权重 1）。 */
+        /* With a scale greater than 1 the scratch area is not needed: the clip rectangle lies on the borders of
+         * logical pixels, so the logical rectangle is clipped first, then converted to physical pixels and written
+         * directly row by row with the blend mode.
+         * The picture is byte-identical to going through the scratch area and enlarging it, and the draw cost is
+         * counted in the same way: one call, plus the number of logical pixels times the square of the scale (no
+         * blending in the scratch area, weight 1). */
         charge(c, c->costs->call, 1);
         uint32_t v = gwr_native(c, color_in);
         int64_t x = shift(r.x, c->origin_x), y = shift(r.y, c->origin_y);
@@ -595,21 +624,23 @@ void gwr_draw_rect(gwr_canvas *c, gw_rect r, gw_color color_in)
     }
 }
 
-/* 向负无穷取整的除法，b > 0。 */
+/* Division rounded towards negative infinity, b > 0. */
 static int64_t floor_div(int64_t a, int64_t b)
 {
     return a >= 0 ? a / b : -((-a + b - 1) / b);
 }
 
-/* a / b，a ≥ 0、b > 0：都放得进 32 位时用 32 位除法（32 位 CPU 上是一条指令，64 位的要调库函数）。 */
+/* a / b for a >= 0 and b > 0: uses a 32-bit division when both fit in 32 bits (one instruction on a 32-bit CPU, while
+ * 64 bits need a library call). */
 static inline int64_t udiv(int64_t a, int64_t b)
 {
     return a <= (int64_t)UINT32_MAX && b <= (int64_t)UINT32_MAX ? (int64_t)((uint32_t)a / (uint32_t)b) : a / b;
 }
 
-/* 线段，两个端点都画。沿变化大的那个方向每走一格画一个像素：走了 i 格时，另一个方向的位置是
- * 起点 + floor((2·i·d + n) / (2·n))（n 是总格数，d 是另一个方向的总变化），即四舍五入。
- * 这个算式可以从任意一格算起，所以只遍历落在裁剪区里的那一段。 */
+/* Line segment; both end points are drawn. One pixel is drawn for each step in the direction that changes more: after
+ * i steps, the position in the other direction is start + floor((2*i*d + n) / (2*n)) (n is the total number of steps,
+ * d the total change in the other direction), which is rounding to the nearest value.
+ * The formula can start at any step, so only the part inside the clip rectangle is visited. */
 void gwr_draw_line(gwr_canvas *c, int32_t ax, int32_t ay, int32_t bx, int32_t by, gw_color color_in)
 {
     STAGED(gwr_draw_line(&p_, ax, ay, bx, by, color_in));
@@ -620,7 +651,7 @@ void gwr_draw_line(gwr_canvas *c, int32_t ax, int32_t ay, int32_t bx, int32_t by
     int64_t dx = x1 - x0, dy = y1 - y0;
     int64_t adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
     int steep = ady > adx;
-    /* 主方向 m（走的方向），副方向 s。 */
+    /* Main direction m (the one that is stepped along), secondary direction s. */
     int64_t m0 = steep ? y0 : x0, s0 = steep ? x0 : y0;
     int64_t n = steep ? ady : adx, d = steep ? dx : dy, dir = (steep ? dy : dx) < 0 ? -1 : 1;
     int64_t lo = steep ? c->clip_y0 : c->clip_x0, hi = steep ? c->clip_y1 : c->clip_x1;
@@ -628,7 +659,7 @@ void gwr_draw_line(gwr_canvas *c, int32_t ax, int32_t ay, int32_t bx, int32_t by
         span(c, y0, x0, x0 + 1, color);
         return;
     }
-    /* 主方向的坐标 m0 + dir·i 落在 [lo, hi) 里的 i 的范围。 */
+    /* The range of i for which the coordinate m0 + dir*i in the main direction lies in [lo, hi). */
     int64_t i0, i1;
     if (dir > 0) {
         i0 = max64(0, lo - m0);
@@ -640,9 +671,11 @@ void gwr_draw_line(gwr_canvas *c, int32_t ax, int32_t ay, int32_t bx, int32_t by
     if (i0 > i1) {
         return;
     }
-    /* 副方向逐格递推：sv 和 acc 是 s0 + floor((2·i·d + n) / 2n) 和那个余数（0 ≤ acc < 2n）；|2d| ≤ 2n，每走一格
-     * 最多进退一。像素的下标跟着递推（无符号的回绕，落在裁剪区里时就是真实的下标）。sv 单调，画了的格子连成一段，
-     * 画过的范围和绘制量最后按第一格和最后一格一起记（和逐像素调用 span 相同）。不混合时直接写。 */
+    /* The secondary direction is updated step by step: sv and acc are s0 + floor((2*i*d + n) / 2n) and its remainder
+     * (0 <= acc < 2n); since |2d| <= 2n, each step moves it by at most one. The index of the pixel is updated along
+     * with it (unsigned wraparound; inside the clip rectangle it is the real index). sv is monotonic, so the drawn
+     * steps form one continuous part, and the drawn range and the draw cost are recorded once at the end from the first
+     * and the last step (the same as calling span pixel by pixel). Without blending, pixels are written directly. */
     int64_t den = 2 * n, acc = 2 * i0 * d + n, q = floor_div(acc, den), step = 2 * d, sv = s0 + q;
     int64_t slo = steep ? c->clip_x0 : c->clip_y0, shi = steep ? c->clip_x1 : c->clip_y1, first = -1, last = -1, fs = 0, ls = 0;
     uintptr_t w = (uintptr_t)c->width, m = (uintptr_t)(m0 + dir * i0);
@@ -690,7 +723,8 @@ void gwr_draw_line(gwr_canvas *c, int32_t ax, int32_t ay, int32_t bx, int32_t by
     }
 }
 
-/* 圆：像素 (dx, dy)（相对圆心）在圆内的条件是 dx² + dy² ≤ r² + r。第 dy 行的半宽是满足条件的最大 dx，行在圆外时是 −1。 */
+/* Circle: the pixel (dx, dy) (relative to the center) is inside the circle if dx^2 + dy^2 <= r^2 + r. The half width
+ * of row dy is the largest dx that satisfies this, or -1 if the row is outside the circle. */
 static int64_t half_width(int64_t r, int64_t dy)
 {
     int64_t v = r * r + r - dy * dy;
@@ -708,7 +742,7 @@ void gwr_draw_circle(gwr_canvas *c, int32_t cx0, int32_t cy0, int32_t r0, gw_col
     int64_t cx = shift(cx0, c->origin_x), cy = shift(cy0, c->origin_y), r = min64(r0, 32767);
     int64_t y1 = min64(cy + r, c->clip_y1 - 1), y0 = max64(cy - r, c->clip_y0);
     if (y0 <= y1) {
-        charge(c, (uint64_t)(y1 - y0 + 1), c->costs->circle_row); /* 每行开方求半宽 */
+        charge(c, (uint64_t)(y1 - y0 + 1), c->costs->circle_row); /* each row takes a square root for its half width */
     }
     for (int64_t y = y0; y <= y1; y++) {
         int64_t dy = y < cy ? cy - y : y - cy;
@@ -717,7 +751,9 @@ void gwr_draw_circle(gwr_canvas *c, int32_t cx0, int32_t cy0, int32_t r0, gw_col
             span(c, y, cx - w, cx + w + 1, color);
             continue;
         }
-        /* 圆周：圆内的像素里，左右或上下有一个邻居在圆外的。这一行里是半宽处往里，直到下一行（离圆心更远的那行）的半宽之外。 */
+        /* Circumference: the pixels inside the circle that have a neighbor outside it on the left, right, top or
+         * bottom. In this row they go from the half width inwards until just beyond the half width of the next row
+         * (the one farther from the center). */
         int64_t inner = min64(half_width(r, dy + 1) + 1, w);
         if (inner <= 0) {
             span(c, y, cx - w, cx + w + 1, color);
@@ -728,8 +764,9 @@ void gwr_draw_circle(gwr_canvas *c, int32_t cx0, int32_t cy0, int32_t r0, gw_col
     }
 }
 
-/* 三角形：像素中心在三角形内就画；正好落在边上的像素按左上规则归属（左边和上边的算在内），
- * 所以共用一条边的两个三角形不会重画也不会漏画。顶点顺序不限。 */
+/* Triangle: a pixel is drawn if its center is inside the triangle. A pixel exactly on an edge is assigned by the
+ * top-left rule (left and top edges count as inside), so two triangles that share an edge draw no pixel twice and
+ * miss none. The vertices can be in any order. */
 void gwr_fill_triangle(gwr_canvas *c, int32_t ax, int32_t ay, int32_t bx, int32_t by, int32_t cx0, int32_t cy0, gw_color color_in)
 {
     STAGED(gwr_fill_triangle(&p_, ax, ay, bx, by, cx0, cy0, color_in));
@@ -741,7 +778,7 @@ void gwr_fill_triangle(gwr_canvas *c, int32_t ax, int32_t ay, int32_t bx, int32_
     if (area == 0) {
         return;
     }
-    if (area < 0) { /* 统一成屏幕上顺时针（y 向下时面积为正） */
+    if (area < 0) { /* make it clockwise on the screen (the area is positive with y pointing down) */
         int64_t t = x[1];
         x[1] = x[2];
         x[2] = t;
@@ -751,21 +788,26 @@ void gwr_fill_triangle(gwr_canvas *c, int32_t ax, int32_t ay, int32_t bx, int32_
     }
     int64_t minx = max64(min64(x[0], min64(x[1], x[2])), c->clip_x0), maxx = min64(max64(x[0], max64(x[1], x[2])), c->clip_x1 - 1);
     int64_t miny = max64(min64(y[0], min64(y[1], y[2])), c->clip_y0), maxy = min64(max64(y[0], max64(y[1], y[2])), c->clip_y1 - 1);
-    /* 三条边的边函数（乘 2，按像素中心取值）：E = (py − y0)·dx − (px − x0)·dy，在内侧为正。
-     * 左上规则：左边（dy < 0，向上走）和上边（dy == 0 且 dx > 0）上的像素算在内，其余的边要严格为正。 */
+    /* Edge functions of the three edges (times 2, evaluated at pixel centers): E = (py - y0)*dx - (px - x0)*dy,
+     * positive on the inner side.
+     * Top-left rule: pixels on left edges (dy < 0, going up) and top edges (dy == 0 and dx > 0) count as inside; for
+     * all other edges E has to be strictly positive. */
     int64_t ex[3], ey[3], bias[3], e0[3];
     for (int i = 0; i < 3; i++) {
         int j = (i + 1) % 3;
         int64_t dx = x[j] - x[i], dy = y[j] - y[i];
-        ex[i] = -2 * dy; /* px 加 1 时 E 的变化 */
-        ey[i] = 2 * dx;  /* py 加 1 时 E 的变化 */
+        ex[i] = -2 * dy; /* change of E when px increases by 1 */
+        ey[i] = 2 * dx;  /* change of E when py increases by 1 */
         bias[i] = (dy < 0 || (dy == 0 && dx > 0)) ? 0 : 1;
         e0[i] = (2 * miny + 1 - 2 * y[i]) * dx - (2 * minx + 1 - 2 * x[i]) * dy;
     }
-    /* 一行里像素 minx + k 在边 i 内侧的条件 e0 + ex·k ≥ bias 是 k 的半边区间，三个求交就是这一行画的那段：
-     * 每行每条边一次除法，不逐像素试（数小时用 32 位除法，32 位 CPU 上是一条指令）。 */
+    /* In one row, the condition e0 + ex*k >= bias for pixel minx + k to be on the inner side of edge i is a range
+     * of k that is open on one side; the intersection of the three is what this row draws. That takes one
+     * division per edge and row instead of testing pixel by pixel (32-bit division for small numbers, one
+     * instruction on a 32-bit CPU). */
     if (miny <= maxy && minx <= maxx) {
-        charge(c, (uint64_t)(maxy - miny + 1), c->costs->tri_row); /* 每行三条边各一次除法 */
+        charge(c, (uint64_t)(maxy - miny + 1), c->costs->tri_row); /* each row takes one division for
+                                                                    * each of the three edges */
     }
     for (int64_t py = miny; py <= maxy; py++) {
         int64_t lo = 0, hi = maxx - minx;
@@ -777,7 +819,7 @@ void gwr_fill_triangle(gwr_canvas *c, int32_t ax, int32_t ay, int32_t bx, int32_
                 }
                 continue;
             }
-            /* b > 0：k ≥ ⌈−a / b⌉；b < 0：k ≤ ⌊a / −b⌋ */
+            /* b > 0: k >= ceil(-a / b); b < 0: k <= floor(a / -b) */
             int64_t num = b > 0 ? -a : a, den = b > 0 ? b : -b, q;
             if (num > -(1 << 30) && num < (1 << 30) && den < (1 << 30)) {
                 int32_t n = (int32_t)num, d = (int32_t)den;
@@ -820,7 +862,8 @@ void gwr_set_palette(gwr_canvas *c, const gw_color *colors, uint32_t first, uint
     if (count > 256 - first) {
         count = 256 - first;
     }
-    /* 存成原生值，元素的大小和画布的像素一样（pal_get 按画布取）。 */
+    /* Stored as native values, with entries of the same size as the pixels of the canvas (pal_get reads them
+     * according to the canvas). */
     for (uint32_t i = 0; i < count; i++) {
         uint32_t v = gwr_native(c, colors[i]);
         if (WIDE(c)) {
@@ -841,8 +884,9 @@ GWR_COLD void gwr_image_pixels(gwr_image *img, const void *pixels, uint32_t widt
     img->pixels = (const uint8_t *)pixels;
 }
 
-/* 真彩色图第 i 个像素的原生值，*key 返回它是不是 GW_COLOR_KEY。4 字节的源是 0x00RRGGBB（现代档的画布或游戏给的
- * gw_color），在经典档的画布上截成 RGB565；2 字节的源是 RGB565，只出现在经典档的画布上。 */
+/* Native value of pixel i of a true-color image; *key returns whether it is GW_COLOR_KEY. A 4-byte source is
+ * 0x00RRGGBB (a canvas of the modern profile or gw_color values from the game) and is truncated to RGB565 on a canvas
+ * of the classic profile; a 2-byte source is RGB565 and occurs only on canvases of the classic profile. */
 static inline uint32_t rgb_get(const gwr_canvas *c, const gwr_image *img, uint32_t i, int *key)
 {
     if (img->colors == 4u) {
@@ -855,8 +899,9 @@ static inline uint32_t rgb_get(const gwr_canvas *c, const gwr_image *img, uint32
     return v;
 }
 
-/* 从第 i 个像素起画真彩色图的 n 个像素：源从第 p 个像素起每次走 step 个；keyed 时 GW_COLOR_KEY 透明，tinted 时
- * 不透明的像素都画成 tint。每个像素的取值和 rgb_get 相同。 */
+/* Draw n pixels of a true-color image starting at pixel i: the source starts at its pixel p and advances by step
+ * pixels each time. When keyed, GW_COLOR_KEY is transparent; when tinted, all opaque pixels are drawn in tint. Each
+ * pixel has the same value as from rgb_get. */
 static void row_rgb(gwr_canvas *c, int64_t i, const gwr_image *img, uint32_t p, int32_t step, int64_t n, int keyed,
                     int tinted, uint32_t tint)
 {
@@ -894,7 +939,8 @@ static void row_rgb(gwr_canvas *c, int64_t i, const gwr_image *img, uint32_t p, 
 #undef RGB_ROW
 }
 
-/* 真彩色图的一块：flags 里的 GW_DRAW_KEYED 让 GW_COLOR_KEY 透明，GW_DRAW_TINT 把不透明的像素都画成 tint（原生值）。 */
+/* A block of a true-color image: GW_DRAW_KEYED in flags makes GW_COLOR_KEY transparent, GW_DRAW_TINT draws all opaque
+ * pixels in tint (a native value). */
 static void blit_rgb(gwr_canvas *c, const gwr_image *img, int32_t sx, int32_t sy, int32_t sw, int32_t sh, int64_t x, int64_t y,
                      int32_t x0, int32_t x1, int32_t y0, int32_t y1, uint32_t flags, uint32_t tint)
 {
@@ -909,7 +955,7 @@ static void blit_rgb(gwr_canvas *c, const gwr_image *img, int32_t sx, int32_t sy
         uint32_t p = (uint32_t)((sy + v) * img->width + sx + ((flags & GW_FLIP_X) ? sw - 1 - u : u));
         int64_t row = (int64_t)py * c->width;
         if (plain && !tinted && !keyed && step == 1 && img->colors == c->bpp) {
-            /* 和画布同一种格式（画布画到画布上）：整行复制。 */
+            /* The same format as the canvas (a canvas drawn onto a canvas): copy whole rows. */
             memcpy((uint8_t *)c->pixels + (row + x0) * c->bpp, img->pixels + (size_t)p * c->bpp, (size_t)(x1 - x0) * c->bpp);
             continue;
         }
@@ -917,14 +963,17 @@ static void blit_rgb(gwr_canvas *c, const gwr_image *img, int32_t sx, int32_t sy
     }
 }
 
-/* 画一帧里的一块 [sx, sx + sw) × [sy, sy + sh)，左上角落在 (x, y)（已经加过原点），不缩放不旋转。
- * flags：GW_FLIP_X / GW_FLIP_Y 在这一块之内翻转；GW_DRAW_TINT 把非 0 的像素都画成 tint（原生值）。 */
+/* Draw the block [sx, sx + sw) x [sy, sy + sh) of a frame with its top left corner at (x, y) (the
+ * drawing origin has already been added), not scaled or rotated.
+ * flags: GW_FLIP_X / GW_FLIP_Y flip within the block; GW_DRAW_TINT draws all nonzero pixels in
+ * tint (a native value). */
 static void blit(gwr_canvas *c, const gwr_image *img, uint32_t frame, int32_t sx, int32_t sy, int32_t sw, int32_t sh,
                  int64_t x, int64_t y, uint32_t flags, uint32_t tint)
 {
     int32_t x0 = (int32_t)max64(x, c->clip_x0), x1 = (int32_t)min64(x + sw, c->clip_x1);
     int32_t y0 = (int32_t)max64(y, c->clip_y0), y1 = (int32_t)min64(y + sh, c->clip_y1);
-    if (x0 >= x1 || y0 >= y1 || (img->first_char == 0 && img->colors == GWR_RGBA)) { /* 带 alpha 的图不当瓦片、字体画 */
+    if (x0 >= x1 || y0 >= y1 || (img->first_char == 0 && img->colors == GWR_RGBA)) { /* images with alpha are not
+                                                                                      * drawn as tiles or fonts */
         return;
     }
     touch(c, x0, y0, x1, y1);
@@ -944,7 +993,7 @@ static void blit(gwr_canvas *c, const gwr_image *img, uint32_t frame, int32_t sx
         return;
     }
     int64_t n = x1 - x0;
-    /* 按像素格式和混合方式分派一次，行循环在里面。 */
+    /* Dispatch once on the pixel format and the blend mode, with the loop over the rows inside. */
 #define BLIT_INDEX(T, W, M)                                                                                            \
     for (int32_t py = y0; py < y1; py++) {                                                                             \
         int32_t v = (int32_t)(py - y);                                                                                 \
@@ -962,7 +1011,8 @@ static void blit(gwr_canvas *c, const gwr_image *img, uint32_t frame, int32_t sx
 
 void gwr_draw_image(gwr_canvas *c, const gwr_image *img, uint32_t frame, int32_t x, int32_t y, uint32_t flags)
 {
-    if (img != NULL && img->first_char == 0 && img->colors == GWR_RGBA) { /* 带 alpha 的图只按物理像素取样画 */
+    if (img != NULL && img->first_char == 0 && img->colors == GWR_RGBA) { /* images with alpha are only drawn by
+                                                                           * sampling at physical pixels */
         gw_image_draw d;
         memset(&d, 0, sizeof(d));
         d.size = sizeof(d);
@@ -981,18 +1031,18 @@ void gwr_draw_image(gwr_canvas *c, const gwr_image *img, uint32_t frame, int32_t
          flags & (GW_FLIP_X | GW_FLIP_Y), 0u);
 }
 
-/* 缩放的上下限：小于 1/256 的不画，大于 256 的按 256 算。 */
+/* Limits of scaling: below 1/256 nothing is drawn, above 256 it counts as 256. */
 #define SCALE_MIN 256
 #define SCALE_MAX (256 * 65536)
 
-/* 原来的 draw_image_ex：每个目标像素取一次样，最近的像素。 */
+/* The original draw_image_ex: samples once for each target pixel, the nearest pixel. */
 static void image_ex(gwr_canvas *c, const gwr_image *img, uint32_t frame, const gw_image_draw *d)
 {
     call_cost(c);
     if (img == NULL || d == NULL || frame >= img->frames || d->size < sizeof(gw_image_draw)) {
         return;
     }
-    /* 要画的那一块：与整帧求交。 */
+    /* The block to draw: intersected with the whole frame. */
     int32_t sx = 0, sy = 0, sw = img->width, sh = img->height;
     if (d->src.w != 0 && d->src.h != 0) {
         int32_t x1 = (int32_t)min64((int32_t)d->src.x + d->src.w, sw), y1 = (int32_t)min64((int32_t)d->src.y + d->src.h, sh);
@@ -1004,7 +1054,8 @@ static void image_ex(gwr_canvas *c, const gwr_image *img, uint32_t frame, const 
             return;
         }
     }
-    /* 原点相对截出来的这一块（src 的左上角被帧边界截掉时跟着移动）。 */
+    /* The origin relative to the block that is left (it moves along when the top left corner of src is cut off by the
+     * border of the frame). */
     int32_t ox = d->origin_x - (sx - (d->src.w != 0 && d->src.h != 0 ? d->src.x : 0));
     int32_t oy = d->origin_y - (sy - (d->src.w != 0 && d->src.h != 0 ? d->src.y : 0));
     int64_t x = shift(d->x, c->origin_x), y = shift(d->y, c->origin_y);
@@ -1027,7 +1078,8 @@ static void image_ex(gwr_canvas *c, const gwr_image *img, uint32_t frame, const 
         scale_y = scale_y < 0 ? -SCALE_MAX : SCALE_MAX;
     }
     int64_t cs = gw_cos(angle), sn = gw_sin(angle);
-    /* 目标像素的范围：把这一块的四个角变换到屏幕上（16.16），取外接矩形再放宽 1 像素；真正画不画由下面的取样决定。 */
+    /* The range of target pixels: transform the four corners of the block to the screen (16.16) and take the bounding
+     * box, widened by 1 pixel; the sampling below decides what is really drawn. */
     int64_t minx = INT64_MAX, maxx = INT64_MIN, miny = INT64_MAX, maxy = INT64_MIN;
     for (int i = 0; i < 4; i++) {
         int64_t u = ((i & 1) ? sw - ox : -ox) * scale_x, v = ((i & 2) ? sh - oy : -oy) * scale_y; /* 16.16 */
@@ -1044,11 +1096,13 @@ static void image_ex(gwr_canvas *c, const gwr_image *img, uint32_t frame, const 
     }
     touch(c, x0, y0, x1, y1);
     charge(c, (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0), c->costs->xform_k * pixel_weight(c) + c->costs->xform_a);
-    uint64_t inside = 0; /* 取样落在这一块里的像素（透明的也算）：最后按 xform_drawn 记 */
-    /* 逆变换（16.16）：屏幕上相对 (x, y) 的偏移 (dx, dy) 对应这一块里的
-     *   u = (dx·cos + dy·sin) / scale_x + ox，v = (−dx·sin + dy·cos) / scale_y + oy。
-     * 偏移按像素中心取（半像素为单位的整数 2·dx + 1），U、V 是“16.16 × 半像素”的 64 位整数，
-     * 每个像素只做加法；取样位置是 floor(u)、floor(v)，落在这一块之外就不画。 */
+    uint64_t inside = 0; /* pixels whose sample falls inside the block (including transparent ones): counted with
+                          * xform_drawn at the end */
+    /* Inverse transform (16.16): the offset (dx, dy) from (x, y) on the screen corresponds in the block to
+     *   u = (dx*cos + dy*sin) / scale_x + ox, v = (-dx*sin + dy*cos) / scale_y + oy.
+     * Offsets are taken at pixel centers (the integer 2*dx + 1 in units of half a pixel). U and V are 64-bit integers
+     * in units of "16.16 times half a pixel", so each pixel needs only additions. The sample position is floor(u),
+     * floor(v); if it is outside the block, nothing is drawn. */
     int64_t inv_x = ((int64_t)1 << 32) / scale_x, inv_y = ((int64_t)1 << 32) / scale_y;
     int64_t m00 = (cs * inv_x) >> 16, m01 = (sn * inv_x) >> 16, m10 = (-sn * inv_y) >> 16, m11 = (cs * inv_y) >> 16;
     const uint8_t *src = img->pixels + (uint32_t)frame * (uint32_t)(img->width * img->height);
@@ -1057,7 +1111,8 @@ static void image_ex(gwr_canvas *c, const gwr_image *img, uint32_t frame, const 
     const void *pal = image_palette(c, img, &limit);
     int rgb = img->first_char == 0;
     uint32_t a = c->blend_weight;
-    /* 每个像素按逆变换取样，按像素格式和混合方式展开（结果和逐像素调用 px_put 相同）。 */
+    /* Each pixel is sampled with the inverse transform; expanded by pixel format and blend mode (the result is the
+     * same as testing them for every pixel). */
 #define EX_ROWS(T, W, M)                                                                                               \
     {                                                                                                                  \
         const T *colors = (const T *)pal;                                                                              \
@@ -1107,7 +1162,8 @@ void gwr_draw_image_ex(gwr_canvas *c, const gwr_image *img, uint32_t frame, cons
     gwr_draw_image_scaled(c, img, 1, 1, frame, d);
 }
 
-/* 源的倍数大于 1，或者要求按物理像素取样（GW_DRAW_SUBPIXEL、GW_DRAW_SMOOTH）时按物理像素画；否则是原来的画法。 */
+/* Draw at physical pixels if the scale of the source is greater than 1 or sampling at physical pixels is requested
+ * (GW_DRAW_SUBPIXEL, GW_DRAW_SMOOTH), or if the image has alpha; otherwise draw in the original way. */
 void gwr_draw_image_scaled(gwr_canvas *c, const gwr_image *img, uint32_t inum, uint32_t iden, uint32_t frame,
                            const gw_image_draw *d)
 {
@@ -1131,7 +1187,7 @@ void gwr_draw_tiles(gwr_canvas *c, const gwr_image *tiles, const uint8_t *map, u
     }
     int64_t x = shift(x0, c->origin_x), y = shift(y0, c->origin_y);
     int64_t tw = tiles->width, th = tiles->height;
-    /* 只遍历和裁剪区相交的瓦片。 */
+    /* Visit only the tiles that intersect the clip rectangle. */
     int64_t tx0 = max64(0, floor_div((int64_t)c->clip_x0 - x, tw));
     int64_t tx1 = min64(map_w, floor_div((int64_t)c->clip_x1 - 1 - x, tw) + 1);
     int64_t ty0 = max64(0, floor_div((int64_t)c->clip_y0 - y, th));
@@ -1146,8 +1202,9 @@ void gwr_draw_tiles(gwr_canvas *c, const gwr_image *tiles, const uint8_t *map, u
     }
 }
 
-/* 一块单色位图（字形）的点画在 (x, y)（已经加过原点）：只画 [gx0, gx1) × [gy0, gy1) 里的点（已经按裁剪区截好），
- * BIT(gx, gy) 给出这一点画不画，color 是原生值，a 是混合的权重。按像素格式和混合方式展开，结果和逐点调用 span 相同。 */
+/* Draw the dots of a one-color bitmap (a glyph) at (x, y) (the drawing origin has already been added): only the dots
+ * in [gx0, gx1) x [gy0, gy1) (already clipped). BIT(gx, gy) tells whether a dot is drawn, color is a native value, a
+ * is the blend weight. Expanded by pixel format and blend mode; the result is the same as calling span dot by dot. */
 #define GLYPH_DOTS(T, W, M)                                                                                            \
     {                                                                                                                  \
         touch(c, x + gx0, y + gy0, x + gx1, y + gy1);                                                                  \
@@ -1161,8 +1218,10 @@ void gwr_draw_tiles(gwr_canvas *c, const gwr_image *tiles, const uint8_t *map, u
         }                                                                                                              \
     }
 
-/* 每行最多 16 个点的字形（行的最高位在左，第 gx 个点是第 width − 1 − gx 位）。裁剪和记账一个字形只做一次：
- * 绘制量是落在裁剪区里的点数，和逐点记账的结果相同（到 UINT32_MAX 封顶，先加起来再封顶也一样）。 */
+/* A glyph with at most 16 dots per row (the highest bit of a row is on the left; dot gx is bit width - 1 - gx).
+ * Clipping and counting are done only once per glyph: the draw cost is the number of dots inside the clip
+ * rectangle, the same as counting dot by dot (with the limit of UINT32_MAX, adding first and limiting
+ * afterwards gives the same too). */
 static void glyph_rows(gwr_canvas *c, const uint16_t *rows, int32_t width, int32_t height, int64_t x, int64_t y, uint32_t color)
 {
     if (x >= c->clip_x1 || y >= c->clip_y1 || x + width <= c->clip_x0 || y + height <= c->clip_y0) {
@@ -1183,7 +1242,7 @@ static void glyph_rows(gwr_canvas *c, const uint16_t *rows, int32_t width, int32
 #undef BIT
 }
 
-/* 系统字体的一个字形，(x, y) 已经加过原点，color 是原生值。 */
+/* One glyph of the system font; the drawing origin has already been added to (x, y), and color is a native value. */
 static void draw_glyph(gwr_canvas *c, const uint8_t rows[7], int64_t x, int64_t y, uint32_t color)
 {
     uint16_t r[7];
@@ -1244,9 +1303,10 @@ void gwr_draw_text_image(gwr_canvas *c, const gwr_image *font, int32_t x0, int32
     }
 }
 
-/* ---- 渐变 ---- */
+/* ---- Gradients ---- */
 
-/* 颜色的 8 位分量。经典档先截成 RGB565 再展开（高位复制到低位），和画出来的颜色一致。 */
+/* The 8-bit components of a color. On the classic profile it is first truncated to RGB565 and then expanded (the high
+ * bits are copied into the low bits), so it matches the color that is drawn. */
 static void expand(const gwr_canvas *c, gw_color color, int32_t out[3])
 {
     gw_color v = gwr_color(c, gwr_native(c, color));
@@ -1255,10 +1315,11 @@ static void expand(const gwr_canvas *c, gw_color color, int32_t out[3])
     out[2] = (int32_t)(v & 255u);
 }
 
-/* 4×4 有序抖动的阈值 0..15。 */
+/* Thresholds 0..15 of the 4x4 ordered dithering. */
 static const uint8_t bayer4[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 
-/* 渐变的一个颜色 v（8 位的 R、G、B）截成 RGB565：抖动时先加上不到一级的阈值 t（5 位一级是 8，6 位一级是 4）。 */
+/* Truncate one color v of a gradient (8-bit R, G, B) to RGB565: when dithering, a threshold t of less than one level
+ * is added first (one level is 8 for 5 bits and 4 for 6 bits). */
 static uint32_t dither565(const int32_t v[3], uint32_t t)
 {
     uint32_t r5 = (uint32_t)(v[0] + (int32_t)(t >> 1)) >> 3, g6 = (uint32_t)(v[1] + (int32_t)(t >> 2)) >> 2;
@@ -1266,8 +1327,9 @@ static uint32_t dither565(const int32_t v[3], uint32_t t)
     return (r5 > 31u ? 31u : r5) << 11 | (g6 > 63u ? 63u : g6) << 5 | (b5 > 31u ? 31u : b5);
 }
 
-/* 渐变的一条线：竖直渐变是第 o 行的 [q0, q1) 列，水平渐变是第 o 列的 [q0, q1) 行；沿着这条线第 q 个像素的颜色是
- * col[q & 3]（经典档抖动时四个一循环，其余四个都一样）。按像素格式和混合方式展开。 */
+/* One line of a gradient: for a vertical gradient the columns [q0, q1) of row o, for a horizontal gradient the rows
+ * [q0, q1) of column o. The color of pixel q along the line is col[q & 3] (a cycle of four when dithering on the
+ * classic profile; otherwise all four are the same). Expanded by pixel format and blend mode. */
 static void gradient_line(gwr_canvas *c, int horizontal, int64_t o, int64_t q0, int64_t q1, const uint32_t col[4])
 {
     uint32_t a = c->blend_weight;
@@ -1299,14 +1361,17 @@ void gwr_fill_gradient(gwr_canvas *c, gw_rect r, gw_color from, gw_color to, uin
     expand(c, from, a);
     expand(c, to, b);
     int horizontal = (flags & GW_GRADIENT_HORIZONTAL) != 0, dither = (flags & GW_GRADIENT_DITHER) != 0 && !WIDE(c);
-    int64_t n = horizontal ? r.w : r.h; /* 渐变的总长：按整个矩形算，不按裁剪后的 */
-    /* 外层沿渐变的方向走，颜色每条线（竖直渐变的一行、水平渐变的一列）只算一次；内层沿另一个方向。 */
+    int64_t n = horizontal ? r.w : r.h; /* total length of the gradient: that of the whole rectangle,
+                                         * not of the clipped one */
+    /* The outer loop goes in the direction of the gradient, and the color is computed only once per line (a row of a
+     * vertical gradient, a column of a horizontal one); the inner loop goes in the other direction. */
     int64_t o0 = horizontal ? x0 : y0, o1 = horizontal ? x1 : y1, q0 = horizontal ? y0 : x0, q1 = horizontal ? y1 : x1;
     for (int64_t o = o0; o < o1; o++) {
         int64_t i = o - (horizontal ? x : y);
         int32_t v[3];
         for (int k = 0; k < 3; k++) {
-            /* a + (b − a)·i / (n − 1)，四舍五入（向负无穷取整的除法，两个方向的结果对称） */
+            /* a + (b - a)*i / (n - 1), rounded to the nearest value (with a division rounded towards negative
+             * infinity, so that both directions give symmetric results) */
             v[k] = n <= 1 ? a[k] : a[k] + (int32_t)floor_div(2 * (int64_t)(b[k] - a[k]) * i + (n - 1), 2 * (n - 1));
         }
         uint32_t col[4];
@@ -1318,7 +1383,8 @@ void gwr_fill_gradient(gwr_canvas *c, gw_rect r, gw_color from, gw_color to, uin
             }
             col[0] = col[1] = col[2] = col[3] = color;
         } else {
-            /* 沿这条线第 q 个像素的阈值：竖直渐变是 bayer4[o & 3][q & 3]，水平渐变是 bayer4[q & 3][o & 3] */
+            /* Threshold of pixel q along this line: bayer4[o & 3][q & 3] for a vertical gradient,
+             * bayer4[q & 3][o & 3] for a horizontal one */
             for (int k = 0; k < 4; k++) {
                 col[k] = dither565(v, !dither ? 0u : horizontal ? bayer4[k][o & 3] : bayer4[o & 3][k]);
             }
@@ -1327,9 +1393,10 @@ void gwr_fill_gradient(gwr_canvas *c, gw_rect r, gw_color from, gw_color to, uin
     }
 }
 
-/* ---- 瓦片层 ---- */
+/* ---- Tile layers ---- */
 
-/* 一行一行地画：目标的第 py 行对着地图的像素行 my，横向从 mx0 起；每一段落在同一块瓦片里的像素一起处理。 */
+/* Drawn row by row: row py of the target shows pixel row my of the map, starting horizontally at mx0; the pixels of
+ * each run that lie in the same tile are handled together. */
 void gwr_draw_tile_layer(gwr_canvas *c, const gwr_image *tiles, const gw_tile_layer *l)
 {
     STAGED(gwr_draw_tile_layer(&p_, tiles, l));
@@ -1351,7 +1418,8 @@ void gwr_draw_tile_layer(gwr_canvas *c, const gwr_image *tiles, const gw_tile_la
         return;
     }
     touch(c, x0, y0, x1, y1);
-    /* 绘制量：落在地图里的每一行 tile_row，非空瓦片的每段 tile_run 加它的像素，空格子的每段 tile_empty（见 gw_render.h） */
+    /* Draw cost: tile_row for each row that lies on the map, tile_run plus its pixels for each run of a tile that is
+     * not empty, tile_empty for each run of an empty cell (see gw_render.h) */
     uint32_t weight = c->costs->tile_k * pixel_weight(c) + c->costs->tile_a;
     int64_t tw = tiles->width, th = tiles->height, mw = (int64_t)l->map_w * tw, mh = (int64_t)l->map_h * th;
     int wrap = (l->flags & GW_TILES_WRAP) != 0;
@@ -1372,15 +1440,18 @@ void gwr_draw_tile_layer(gwr_canvas *c, const gwr_image *tiles, const gw_tile_la
         if (wrap) {
             m -= floor_div(m, mw) * mw;
         }
-        /* m 是这一段起点在地图上的横坐标，tx、rx 是它所在的瓦片和瓦片里的列：每行只除一次，之后按段累加 */
+        /* m is the horizontal position on the map where this run starts, tx and rx are the tile it is in and the
+         * column within the tile: only one division per row, then they are advanced run by run */
         int64_t tx = 0, rx = 0;
         if (m >= 0 && m < mw) {
             tx = udiv(m, tw);
             rx = m - tx * tw;
         }
         if (fast) {
-            /* 经典档、不混合（G&W 上最常见）：整行的段在一个循环里画，坐标用 32 位，不再每段调用 row_index、每段记一次
-             * 绘制量（G&W 上每段原来约 140 个周期的固定开销大半花在这些上）。结果和下面的通用写法相同。 */
+            /* Classic profile without blending (the most common case on the G&W): the runs of a whole row are drawn
+             * in one loop with 32-bit coordinates, instead of calling row_index and counting the draw cost for each
+             * run (on the G&W most of the former fixed cost of about 140 cycles per run went into that). The result
+             * is the same as for the general code below. */
             const uint16_t *mrow = l->map + (uint32_t)ty * l->map_w;
             uint16_t *row_dst = (uint16_t *)c->pixels + dst;
             int32_t p = (int32_t)x0, pe = (int32_t)x1, mm = (int32_t)m, mwi = (int32_t)mw, twi = (int32_t)tw;
@@ -1433,17 +1504,17 @@ void gwr_draw_tile_layer(gwr_canvas *c, const gwr_image *tiles, const gw_tile_la
             continue;
         }
         for (int64_t px = x0; px < x1;) {
-            /* 这一段：到瓦片的右边、目标的右边或地图的边为止 */
+            /* This run: up to the right border of the tile, the right border of the target or the border of the map */
             int64_t run;
             if (m < 0) {
-                run = min64(-m, x1 - px); /* 地图左边之外：空 */
+                run = min64(-m, x1 - px); /* left of the map: empty */
                 px += run;
                 m += run;
                 tx = rx = 0;
                 continue;
             }
             if (m >= mw) {
-                break; /* 地图右边之外：这一行后面都是空的 */
+                break; /* right of the map: the rest of this row is empty */
             }
             run = min64(tw - rx, x1 - px);
             uint32_t cell = l->map[ty * l->map_w + tx];
@@ -1460,7 +1531,8 @@ void gwr_draw_tile_layer(gwr_canvas *c, const gwr_image *tiles, const gw_tile_la
             px += run;
             m += run;
             rx += run;
-            if (rx == tw) { /* 到了瓦片的右边（地图宽是瓦片宽的整数倍，卷回时也正好在瓦片边上） */
+            if (rx == tw) { /* at the right border of the tile (the width of the map is a multiple of the width of a
+                             * tile, so wrapping around also happens exactly at a tile border) */
                 rx = 0;
                 tx++;
             }
@@ -1472,7 +1544,7 @@ void gwr_draw_tile_layer(gwr_canvas *c, const gwr_image *tiles, const gw_tile_la
     }
 }
 
-/* ---- 点阵字体（UTF-8、变宽）和大号系统字体 ---- */
+/* ---- Bitmap fonts (UTF-8, proportional) and the large system font ---- */
 
 uint32_t gwr_utf8_next(const char **s)
 {
@@ -1537,7 +1609,7 @@ GWR_COLD int gwr_font_parse(gwr_font *f, const void *data, uint32_t len)
     return 0;
 }
 
-/* 按码位二分查找；没有时返回 NULL。 */
+/* Binary search by code point; returns NULL if there is none. */
 static const gwa_font_glyph *find_glyph(const gwr_font *f, uint32_t code)
 {
     const gwa_font_glyph *t = font_table(f);
@@ -1553,7 +1625,7 @@ static const gwa_font_glyph *find_glyph(const gwr_font *f, uint32_t code)
     return lo < f->glyphs && t[lo].code == code ? &t[lo] : NULL;
 }
 
-/* 一个字符往右走多少。 */
+/* How far a character moves the pen right. */
 static int32_t glyph_advance(const gwr_font *f, uint32_t code)
 {
     const gwa_font_glyph *g = find_glyph(f, code);
@@ -1580,7 +1652,8 @@ void gwr_draw_text_font(gwr_canvas *c, const gwr_font *f, int32_t x0, int32_t y0
         }
         const gwa_font_glyph *g = find_glyph(f, code);
         if (g == NULL) {
-            /* 没有的字符：空心框，宽 missing − 1，上下各留一像素 */
+            /* A character that is not in the font: a hollow box, missing - 1 wide, with one pixel
+             * left free above and below */
             int64_t w = f->missing - 1;
             if (w >= 2 && h >= 4) {
                 span(c, cy + 1, cx, cx + w, color);
@@ -1660,7 +1733,7 @@ int32_t gwr_text_width_font(const gwr_font *f, const char *text)
     return (int32_t)min64(widest, INT32_MAX);
 }
 
-/* ==== 高清：按物理像素画（gw_api.h 的“画面模式”） ==== */
+/* ==== HD: drawing at physical pixels (gw_api.h, "Screen modes") ==== */
 
 GWR_COLD void gwr_set_scale(gwr_canvas *c, uint32_t num, uint32_t den, int32_t lw, int32_t lh, uint32_t *stage)
 {
@@ -1685,8 +1758,8 @@ GWR_COLD void gwr_set_scale(gwr_canvas *c, uint32_t num, uint32_t den, int32_t l
     c->clip_y1 = c->height;
 }
 
-/* 按覆盖率 cov（0..256）把 src 画到 dst 上：权重是当前不透明度的权重乘覆盖率；直接覆盖时按覆盖率半透明，
- * 完全覆盖才直接写。 */
+/* Draw src onto dst with the coverage cov (0..256): the weight is that of the current opacity times the coverage.
+ * When overwriting, the coverage makes the pixel translucent, and only full coverage is written directly. */
 static ALWAYS_INLINE uint32_t blend_cov(int wide, uint32_t mode, uint32_t a, uint32_t cov, uint32_t dst, uint32_t src)
 {
     if (mode == GW_BLEND_NONE) {
@@ -1695,7 +1768,7 @@ static ALWAYS_INLINE uint32_t blend_cov(int wide, uint32_t mode, uint32_t a, uin
     return blend_px(wide, mode, (a * cov) >> 8, dst, src);
 }
 
-/* 第 i 个物理像素按覆盖率写入原生值 v。 */
+/* Write the native value v to physical pixel i with a coverage. */
 static inline void put_cov(gwr_canvas *c, int64_t i, uint32_t cov, uint32_t v)
 {
     uint32_t a = c->blend_weight;
@@ -1718,13 +1791,14 @@ static inline void put_cov(gwr_canvas *c, int64_t i, uint32_t cov, uint32_t v)
     }
 }
 
-/* floor(√v)，逐位算。 */
+/* floor(sqrt(v)), computed bit by bit. */
 static uint32_t isqrt64_bits(uint64_t v)
 {
     if (v == 0) {
         return 0;
     }
-    /* 从不超过 v 的最高的 4 的幂开始（逐位往下找要白转十几圈） */
+    /* Start at the highest power of 4 that is not above v (searching for it bit by bit would waste a
+     * dozen or more rounds) */
     uint64_t res = 0, bit = (uint64_t)1 << ((63 - __builtin_clzll(v)) & ~1);
     while (bit != 0) {
         if (v >= res + bit) {
@@ -1738,11 +1812,14 @@ static uint32_t isqrt64_bits(uint64_t v)
     return (uint32_t)res;
 }
 
-/* floor(√v)，结果和逐位算的完全相同。32 位 ARM（G&W）上 v < 2^50 时用硬件的双精度开方：高低 32 位各用一条指令
- * 转成 double 再合起来，没有误差（直接 (double)v 会调 libgcc 的软件浮点，比开方还慢）；正确舍入的 √v 截断就是
- * floor(√v)，因为结果 k < 2^25，k + 1 − √v ≥ 1/(2k + 2) 大于 k + 1 处的半个 ulp，不会舍入成 k + 1。
- * 原因：形状每个像素都要开方，逐位算要转十几到三十圈 64 位运算，是 G&W 上画形状的大头。aarch64 上一样
- * （64 位整数直接转 double，v < 2^50 时没有误差）。 */
+/* floor(sqrt(v)), exactly the same result as computing it bit by bit. On 32-bit ARM (G&W) the hardware double-precision
+ * square root is used for v < 2^50: the high and low 32 bits are each converted to double with one instruction and then
+ * combined, without any error (a plain (double)v would call the software floating point of libgcc, which is slower than
+ * the square root itself). Truncating the correctly rounded sqrt(v) gives floor(sqrt(v)): the result k is below 2^25,
+ * so k + 1 - sqrt(v) >= 1/(2k + 2) is more than half an ulp at k + 1, and it cannot be rounded up to k + 1.
+ * Reason: every pixel of a shape needs a square root, and bit by bit that takes from a dozen to thirty rounds of 64-bit
+ * arithmetic, which is most of the cost of drawing shapes on the G&W. aarch64 does the same (a 64-bit integer is
+ * converted directly to double, without error for v < 2^50). */
 static inline uint32_t isqrt64(uint64_t v)
 {
 #if defined(__arm__) && defined(__ARM_FP) && (__ARM_FP & 8) && defined(__GNUC__)
@@ -1761,7 +1838,7 @@ static inline uint32_t isqrt64(uint64_t v)
     return isqrt64_bits(v);
 }
 
-/* 曲线（gw_api.h 的 GW_CURVE_*）：t 是 0..256。 */
+/* Curves (GW_CURVE_* in gw_api.h): t is 0..256. */
 static inline uint32_t curve(uint32_t kind, uint32_t t)
 {
     switch (kind) {
@@ -1776,18 +1853,21 @@ static int64_t clamp64(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo :
 static int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
 
 /* ---- fill_shape ----
- * 坐标换成物理像素的 1/256（F 单位），每个物理像素按中心 (px·256 + 128, py·256 + 128) 算到边界的有符号距离 d（F 单位，
- * 里面为负），再换成覆盖率。 */
+ * Coordinates are converted to 1/256 of a physical pixel (F units). For each physical pixel, the signed distance d
+ * from its center (px*256 + 128, py*256 + 128) to the edge is computed (in F units, negative inside) and then
+ * converted to a coverage. */
 typedef struct shape_geom {
     uint32_t kind;
-    int64_t ax, ay, bx, by;      /* 矩形：中心和半宽半高；圆：圆心；线段：两端 */
-    int64_t r;                   /* 圆角半径、圆的半径、线段的半宽 */
-    int64_t ex, ey, len2, len;   /* 线段：方向、长度的平方、长度 */
-    int64_t vx[3], vy[3], nx[3], ny[3]; /* 三角形：顶点和三条边朝外的单位法向（16.16） */
+    int64_t ax, ay, bx, by;      /* rectangle: center and half width and height; circle: center;
+                                  * line segment: both ends */
+    int64_t r;                   /* corner radius, radius of the circle, half width of the line segment */
+    int64_t ex, ey, len2, len;   /* line segment: direction, square of the length, length */
+    int64_t vx[3], vy[3], nx[3], ny[3]; /* triangle: vertices and the outward unit normals of the three edges (16.16) */
 } shape_geom;
 
-/* dx² + dy²。坐标是物理像素的 1/256，画布和形状的位置都远小于 2^23 个像素，差放得进 32 位；32 位乘出 64 位的积
- * 在 32 位 CPU 上是一条指令，64 位乘 64 位要好几条。 */
+/* dx^2 + dy^2. Coordinates are in 1/256 of a physical pixel, and the canvas and the positions of shapes are far below
+ * 2^23 pixels, so the differences fit in 32 bits. Multiplying 32 bits to a 64-bit product is one instruction on a
+ * 32-bit CPU, while 64 bits times 64 bits takes several. */
 static inline uint64_t sq32(int32_t dx, int32_t dy)
 {
     return (uint64_t)((int64_t)dx * dx) + (uint64_t)((int64_t)dy * dy);
@@ -1802,7 +1882,7 @@ static int64_t shape_dist(const shape_geom *g, int64_t X, int64_t Y)
         return out + min64(max64(qx, qy), 0) - g->r;
     }
     case GW_SHAPE_CIRCLE: {
-        int32_t dx = (int32_t)(X - g->ax), dy = (int32_t)(Y - g->ay); /* 差不超过 2^31（见 sq32） */
+        int32_t dx = (int32_t)(X - g->ax), dy = (int32_t)(Y - g->ay); /* the differences are at most 2^31 (see sq32) */
         return (int64_t)isqrt64(sq32(dx, dy)) - g->r;
     }
     case GW_SHAPE_LINE: {
@@ -1827,23 +1907,24 @@ static int64_t shape_dist(const shape_geom *g, int64_t X, int64_t Y)
     }
 }
 
-/* 填充的参数（物理像素的 1/256，见上） */
+/* Parameters of the fill (in 1/256 of a physical pixel, see above) */
 typedef struct shape_fill {
     int64_t stroke, feather, inv_feather;
     uint32_t edge_curve, paint, paint_curve;
-    int32_t col[2][3], dcol[3]; /* dcol：col[1] − col[0] */
+    int32_t col[2][3], dcol[3]; /* dcol: col[1] - col[0] */
     uint32_t op0, op1;
     int64_t gx0, gy0, gdx, gdy, glen2, ginv, gr;
     int wide;
     uint32_t solid;
-    uint64_t out2; /* 圆：距离的平方不小于它的像素覆盖率是 0 */
+    uint64_t out2; /* circle: pixels whose squared distance is not below this have coverage 0 */
 } shape_fill;
 
-/* 像素中心 (X, Y) 的覆盖率（0..256，还没乘透明度）。 */
+/* Coverage at the pixel center (X, Y) (0..256, not yet multiplied by the opacity). */
 static inline uint32_t shape_cov(const shape_geom *g, const shape_fill *f, int64_t X, int64_t Y)
 {
     if (g->kind == GW_SHAPE_CIRCLE && f->stroke == 0) {
-        /* 圆外的像素不用开方：柔边时 d ≥ 0、抗锯齿时 d ≥ 128 的覆盖率都是 0，即距离的平方不小于 out2 */
+        /* Pixels outside the circle need no square root: the coverage is 0 for d >= 0 with a soft edge and for
+         * d >= 128 with antialiasing, that is, when the squared distance is not below out2 */
         int32_t dx = (int32_t)(X - g->ax), dy = (int32_t)(Y - g->ay);
         if (sq32(dx, dy) >= f->out2) {
             return 0;
@@ -1859,8 +1940,9 @@ static inline uint32_t shape_cov(const shape_geom *g, const shape_fill *f, int64
     return curve(f->edge_curve, (uint32_t)clamp64((-d * f->inv_feather) >> 16, 0, 256));
 }
 
-/* 像素 (px, py) 的颜色（原生值）和不透明度（0..255）。px、py 在画布里（裁剪过），放得进 32 位，
- * 32 位 CPU 上能省的 64 位运算都省掉（逐像素调用，是画渐变形状的大头）。 */
+/* Color (a native value) and opacity (0..255) of the pixel (px, py). px and py are inside the canvas (clipped) and
+ * fit in 32 bits, and all 64-bit arithmetic that can be avoided on a 32-bit CPU is avoided (this is called for every
+ * pixel and is most of the cost of drawing shapes with a gradient). */
 static ALWAYS_INLINE uint32_t shape_color_in(const shape_fill *f, int32_t px, int32_t py, uint32_t *op)
 {
     if (f->paint != GW_PAINT_LINEAR && f->paint != GW_PAINT_RADIAL) {
@@ -1879,7 +1961,7 @@ static ALWAYS_INLINE uint32_t shape_color_in(const shape_fill *f, int32_t px, in
     int32_t w = (int32_t)curve(f->paint_curve, u);
     *op = f->op0 == f->op1 ? f->op0 : f->op0 + (uint32_t)(((int32_t)f->op1 - (int32_t)f->op0) * w / 256);
     uint32_t t = bayer4[py & 3][px & 3];
-    /* 16 位精度插值，加上抖动的阈值再取高 8 位：没有色带 */
+    /* Interpolate with 16-bit precision, add the dithering threshold and take the high 8 bits: no banding */
     int32_t ch[3];
     for (int k = 0; k < 3; k++) {
         int32_t v16 = f->col[0][k] * 256 + f->dcol[k] * w;
@@ -1894,7 +1976,7 @@ static uint32_t shape_color(const shape_fill *f, int32_t px, int32_t py, uint32_
     return shape_color_in(f, px, py, op);
 }
 
-/* 按覆盖率 cov（还没乘透明度）画一个像素。 */
+/* Draw one pixel with the coverage cov (not yet multiplied by the opacity). */
 static inline void shape_px(gwr_canvas *c, const shape_fill *f, uint32_t cov, int64_t px, int64_t py)
 {
     if (cov == 0) {
@@ -1907,8 +1989,10 @@ static inline void shape_px(gwr_canvas *c, const shape_fill *f, uint32_t cov, in
     }
 }
 
-/* 第 py 行 [x0, x1) 全覆盖。单色不透明的整段按混合方式写（和覆盖率 256 的 put_cov 相同）；竖直方向的线性渐变
- * 每行的颜色只随抖动的 4 列变，先算好 4 个再整段写；其余逐像素算颜色。 */
+/* [x0, x1) of row py is fully covered. A single opaque color is written as a whole run with the blend mode (the same
+ * as put_cov with coverage 256). In a vertical linear gradient the color of a row changes only with the 4 columns of
+ * the dithering, so 4 colors are computed first and then the whole run is written. Everything else computes the
+ * color pixel by pixel. */
 static void shape_full(gwr_canvas *c, const shape_fill *f, int64_t x0, int64_t x1, int64_t py)
 {
     int64_t i = py * c->width + x0, n = x1 - x0;
@@ -1916,7 +2000,7 @@ static void shape_full(gwr_canvas *c, const shape_fill *f, int64_t x0, int64_t x
     if (f->paint == GW_PAINT_SOLID || (f->paint == GW_PAINT_LINEAR && f->gdx == 0)) {
         uint32_t v[4], cv[4];
         for (int k = 0; k < 4; k++) {
-            if (k > 0 && f->paint == GW_PAINT_SOLID) { /* 单色的 4 个都一样 */
+            if (k > 0 && f->paint == GW_PAINT_SOLID) { /* all 4 are the same for a single color */
                 v[k] = v[0];
                 cv[k] = cv[0];
                 continue;
@@ -1949,10 +2033,12 @@ static void shape_full(gwr_canvas *c, const shape_fill *f, int64_t x0, int64_t x
 #undef SHAPE_RUN
         return;
     }
-    /* 逐像素的渐变：不透明、不混合时（最常见）直接写，和覆盖率 256 的 put_cov 相同 */
+    /* Gradient pixel by pixel: when opaque and without blending (the most common case) pixels are written directly,
+     * the same as put_cov with coverage 256 */
     int direct = c->blend == GW_BLEND_NONE;
     for (int32_t px = (int32_t)x0; px < (int32_t)x1; px++, i++) {
-        uint32_t op, v = shape_color_in(f, px, (int32_t)py, &op); /* 内联：每个像素都调，省掉调用和重读参数 */
+        uint32_t op, v = shape_color_in(f, px, (int32_t)py, &op); /* inline: it is called for every pixel, and this
+                                                                   * saves the call and reading the parameters again */
         if (op == 255u && direct) {
             if (f->wide) {
                 ((uint32_t *)c->pixels)[i] = v;
@@ -1966,8 +2052,9 @@ static void shape_full(gwr_canvas *c, const shape_fill *f, int64_t x0, int64_t x
 }
 
 #ifdef GWR_NEON
-/* 矩形和圆一行里连续 4 个像素的覆盖率（shape_cov）：dx 是像素中心到形状中心的横向距离，qy 圆是纵向距离的平方，
- * 矩形是 |Y − ay| − (by − r)；hx 是矩形的 bx − r。 */
+/* Coverage of 4 neighboring pixels in one row of a rectangle or circle (shape_cov): dx is the horizontal distance
+ * from the pixel centers to the center of the shape; qy is the square of the vertical distance for a circle, and
+ * |Y - ay| - (by - r) for a rectangle; hx is bx - r of the rectangle. */
 static ALWAYS_INLINE uint32x4_t neon_shape_cov(const shape_geom *g, const shape_fill *f, int circle, int32x4_t dx, int32_t qy, int32_t hx)
 {
     int32x4_t d, r = vdupq_n_s32((int32_t)g->r), zero = vdupq_n_s32(0);
@@ -1976,7 +2063,7 @@ static ALWAYS_INLINE uint32x4_t neon_shape_cov(const shape_geom *g, const shape_
         d = vreinterpretq_s32_u32(neon_isqrt(vmlaq_u32(vdupq_n_u32((uint32_t)qy), x, x)));
     } else {
         int32x4_t qx = vsubq_s32(vabsq_s32(dx), vdupq_n_s32(hx));
-        if (qy > 0) { /* qx ≤ 0 的像素距离就是 qy = √(0 + qy²) */
+        if (qy > 0) { /* for pixels with qx <= 0 the distance is just qy = sqrt(0 + qy^2) */
             uint32x4_t x = vreinterpretq_u32_s32(vmaxq_s32(qx, zero));
             d = vreinterpretq_s32_u32(neon_isqrt(vmlaq_u32(vdupq_n_u32((uint32_t)qy * (uint32_t)qy), x, x)));
         } else {
@@ -2003,8 +2090,10 @@ static ALWAYS_INLINE uint32x4_t neon_shape_cov(const shape_geom *g, const shape_
     }
 }
 
-/* 矩形和圆：每行 4 个像素一组算覆盖率、混合。没有边框时和标量的做法一样，从两头往里，碰到全覆盖的就停，中间整段画
- * （这两种形状的覆盖率越往中间越大，中间一定全覆盖）。结果和逐像素调用 shape_px 相同。 */
+/* Rectangles and circles: coverage and blending are computed for 4 pixels of a row at a time. Without a border it
+ * works like the scalar code: from both ends inwards, stopping at the first fully covered pixels, and the middle is
+ * drawn as a whole run (the coverage of these two shapes grows towards the middle, so the middle is always fully
+ * covered). The result is the same as calling shape_px pixel by pixel. */
 static ALWAYS_INLINE void neon_shape_rows(gwr_canvas *c, const shape_geom *g, const shape_fill *f, int64_t px0, int64_t px1, int64_t py0,
                                           int64_t py1, int circle, uint32_t mode)
 {
@@ -2016,7 +2105,7 @@ static ALWAYS_INLINE void neon_shape_rows(gwr_canvas *c, const shape_geom *g, co
         int32_t dy = (int32_t)(py * 256 + 128 - g->ay), qy, hx = 0;
         if (circle) {
             qy = (int32_t)((uint32_t)dy * (uint32_t)dy);
-            if (convex) { /* 和标量的一样，只看这一行里覆盖率不为 0 的那一段 */
+            if (convex) { /* like the scalar code, look only at the part of this row where the coverage is not 0 */
                 if ((uint32_t)qy >= f->out2) {
                     continue;
                 }
@@ -2033,7 +2122,8 @@ static ALWAYS_INLINE void neon_shape_rows(gwr_canvas *c, const shape_geom *g, co
             continue;
         }
         uint32_t v[4], op[4];
-        for (int k = 0; k < 4 && flat; k++) { /* 单色或者竖直的渐变：一行的颜色 4 个一循环 */
+        for (int k = 0; k < 4 && flat; k++) { /* single color or vertical gradient: the colors of a row
+                                               * repeat every 4 pixels */
             if (k > 0 && f->paint != GW_PAINT_LINEAR) {
                 v[k] = v[0];
                 op[k] = op[0];
@@ -2055,7 +2145,8 @@ static ALWAYS_INLINE void neon_shape_rows(gwr_canvas *c, const shape_geom *g, co
             uint64_t m = vget_lane_u64(vreinterpret_u64_u16(vmovn_u32(cov)), 0);
             int left = (m & 0xFFFFu) == 256u, right = m >> 48 == 256u, stop = convex && (from_right ? left : right && i + 1 < groups);
             if (stop) {
-                int64_t in = left && right ? i : from_right ? i - 1 : i + 1; /* 整组全覆盖时算进中间那段 */
+                int64_t in = left && right ? i : from_right ? i - 1 : i + 1; /* a group that is fully covered as a whole
+                                                                              * is counted as part of the middle */
                 if (from_right) {
                     hi = in + 1;
                 } else {
@@ -2079,7 +2170,8 @@ static ALWAYS_INLINE void neon_shape_rows(gwr_canvas *c, const shape_geom *g, co
                 uint32_t *d = row + i * 4;
                 if (i * 4 + 4 <= n) {
                     vst1q_u32(d, neon_cover(mode, a, cov, vld1q_u32(d), col));
-                } else { /* 行尾不足 4 个的：在旁边算好，只写回要画的 */
+                } else { /* fewer than 4 pixels at the end of the row: computed on the side, and only the ones to be
+                          * drawn are written back */
                     uint32_t t[4] = {0, 0, 0, 0};
                     size_t rest = (size_t)(n - i * 4) * 4u;
                     memcpy(t, d, rest);
@@ -2091,7 +2183,8 @@ static ALWAYS_INLINE void neon_shape_rows(gwr_canvas *c, const shape_geom *g, co
                 if (from_right) {
                     break;
                 }
-                from_right = 1; /* 换到另一头；一直没碰到全覆盖的话中间就没有剩下的 */
+                from_right = 1; /* switch to the other end; if no full coverage was found, nothing is
+                                 * left over for the middle */
                 end = hi = lo;
                 i = groups;
             }
@@ -2102,7 +2195,8 @@ static ALWAYS_INLINE void neon_shape_rows(gwr_canvas *c, const shape_geom *g, co
     }
 }
 
-/* 能用 NEON 画时画完返回 1。距离的平方要放得进 32 位，所以圆角、圆的半径不能太大，形状也不能离画布太远。 */
+/* Returns 1 after drawing if NEON can be used. The squared distance has to fit in 32 bits, so the radius of corners
+ * and circles must not be too large, and the shape must not be too far from the canvas. */
 static int neon_shape(gwr_canvas *c, const shape_geom *g, const shape_fill *f, int64_t px0, int64_t px1, int64_t py0, int64_t py1)
 {
     const int64_t far = 1 << 26;
@@ -2130,7 +2224,7 @@ void gwr_fill_shape(gwr_canvas *c, const gw_shape *sh)
         return;
     }
     int64_t sn = c->snum, sd = c->sden, ox = (int64_t)c->origin_x * 65536, oy = (int64_t)c->origin_y * 65536;
-    /* 倍数是整数时（sd == 1）不做 64 位除法：32 位 CPU 上要调库函数 */
+    /* No 64-bit division when the scale is a whole number (sd == 1): it needs a library call on a 32-bit CPU */
 #define PX(v) ((sd == 1 ? ((int64_t)(v) + ox) * sn : floor_div(((int64_t)(v) + ox) * sn, sd)) >> 8)
 #define PY(v) ((sd == 1 ? ((int64_t)(v) + oy) * sn : floor_div(((int64_t)(v) + oy) * sn, sd)) >> 8)
 #define LEN(v) ((sd == 1 ? (int64_t)((v) < 0 ? 0 : (v)) * sn : (int64_t)((v) < 0 ? 0 : (v)) * sn / sd) >> 8)
@@ -2176,7 +2270,8 @@ void gwr_fill_shape(gwr_canvas *c, const gw_shape *sh)
         if (area == 0) {
             return;
         }
-        if (area < 0) { /* 统一成 y 向下时面积为正，里面在每条边的右手边 */
+        if (area < 0) { /* make the area positive with y pointing down, so that the inside is on the
+                         * right-hand side of each edge */
             int64_t t = x[1];
             x[1] = x[2];
             x[2] = t;
@@ -2193,13 +2288,14 @@ void gwr_fill_shape(gwr_canvas *c, const gw_shape *sh)
             int64_t dx = x[j] - x[i], dy = y[j] - y[i], len = isqrt64((uint64_t)(dx * dx + dy * dy));
             g.vx[i] = x[i];
             g.vy[i] = y[i];
-            g.nx[i] = len != 0 ? dy * 65536 / len : 0;  /* 朝外：(dy, −dx) */
+            g.nx[i] = len != 0 ? dy * 65536 / len : 0;  /* outwards: (dy, -dx) */
             g.ny[i] = len != 0 ? -dx * 65536 / len : 0;
         }
     }
     int64_t feather = LEN(sh->feather), stroke = LEN(sh->stroke);
     if (feather > 0 && feather < 256) {
-        feather = 256; /* 柔边至少一个物理像素宽，否则比抗锯齿还硬 */
+        feather = 256; /* a soft edge is at least one physical pixel wide, otherwise it would be
+                        * harder than antialiasing */
     }
     shape_fill f;
     memset(&f, 0, sizeof(f));
@@ -2236,7 +2332,8 @@ void gwr_fill_shape(gwr_canvas *c, const gw_shape *sh)
 #undef PX
 #undef PY
 #undef LEN
-    /* 外接矩形放宽一个像素（抗锯齿的那半个像素），和裁剪区求交 */
+    /* The bounding box widened by one pixel (for the half pixel of antialiasing), intersected
+     * with the clip rectangle */
     int64_t px0 = max64(floor_div(minx, 256) - 1, c->clip_x0), px1 = min64(floor_div(maxx, 256) + 2, c->clip_x1);
     int64_t py0 = max64(floor_div(miny, 256) - 1, c->clip_y0), py1 = min64(floor_div(maxy, 256) + 2, c->clip_y1);
     if (px0 >= px1 || py0 >= py1) {
@@ -2255,12 +2352,15 @@ void gwr_fill_shape(gwr_canvas *c, const gw_shape *sh)
         return;
     }
 #endif
-    /* 凸的形状（没有边框）每行里全覆盖的像素连成一段：从两头往里逐像素算，碰到全覆盖就停，中间那段不用再算距离。 */
+    /* In a convex shape (without a border) the fully covered pixels of a row form one run: compute pixel by pixel
+     * from both ends inwards and stop at full coverage; the part in between needs no distances. */
     int convex = stroke == 0;
     for (int64_t py = py0; py < py1; py++) {
         int64_t Y = py * 256 + 128, fx0 = px1, fx1, rx0 = px0, rx1 = px1;
         if (g.kind == GW_SHAPE_CIRCLE && convex) {
-            /* 圆：覆盖率不为 0 的像素满足 dx² < out2 − dy²，即 |dx| ≤ ⌊√(out2 − dy²)⌋；这一行只看这一段，外面的不用逐个算 */
+            /* Circle: the pixels whose coverage is not 0 satisfy dx^2 < out2 - dy^2, that is |dx| <=
+             * floor(sqrt(out2 - dy^2)); only this part of the row is looked at, and the pixels outside
+             * it need not be computed */
             int32_t dy = (int32_t)(Y - g.ay);
             uint64_t dy2 = (uint64_t)((int64_t)dy * dy);
             if (dy2 >= f.out2) {
@@ -2270,8 +2370,9 @@ void gwr_fill_shape(gwr_canvas *c, const gw_shape *sh)
             rx0 = max64(px0, (g.ax - s - 128) >> 8);
             rx1 = min64(px1, ((g.ax + s - 128) >> 8) + 1);
         } else if (g.kind == GW_SHAPE_LINE && convex && g.len > 0) {
-            /* 线段：覆盖率不为 0 的像素离线段不到 r + 128，离所在的直线也就不到这么远，即
-             * |(X − ax)·ey − (Y − ay)·ex| < (r + 128)·(len + 1)（len 是长度向下取整）；这一行只看满足它的那段 X */
+            /* Line segment: the pixels whose coverage is not 0 are less than r + 128 away from the segment, and so
+             * also from the line it lies on, that is |(X - ax)*ey - (Y - ay)*ex| < (r + 128)*(len + 1) (len is the
+             * length rounded down); only the range of X in this row that satisfies this is looked at */
             int64_t K = (Y - g.ay) * g.ex, B = (g.r + 128) * (g.len + 1);
             if (g.ey == 0) {
                 if (abs64(K) >= B) {
@@ -2295,7 +2396,7 @@ void gwr_fill_shape(gwr_canvas *c, const gw_shape *sh)
         if (fx0 >= px1) {
             continue;
         }
-        fx1 = fx0 + 1; /* 从右边往里没碰到全覆盖时只有 fx0 这一个 */
+        fx1 = fx0 + 1; /* if no full coverage is found from the right inwards, it is only fx0 */
         for (int64_t px = rx1 - 1; px > fx0; px--) {
             uint32_t cov = shape_cov(&g, &f, px * 256 + 128, Y);
             if (cov == 256u) {
@@ -2308,9 +2409,10 @@ void gwr_fill_shape(gwr_canvas *c, const gw_shape *sh)
     }
 }
 
-/* ---- 按物理像素取样的图像 ---- */
+/* ---- Images sampled at physical pixels ---- */
 
-/* 源图像这一帧（frame_px 是帧的起点）第 i 个像素：*alpha 返回它的不透明度（0..256，0 是不画），返回值是 0xRRGGBB。 */
+/* Pixel i of this frame of the source image (frame_px is the start of the frame): *alpha returns its opacity (0..256,
+ * 0 means it is not drawn), and the return value is 0xRRGGBB. */
 static inline uint32_t src_rgb(const gwr_canvas *c, const gwr_image *img, const uint8_t *frame_px, const void *pal,
                                uint32_t limit, int keyed, uint32_t i, uint32_t *alpha)
 {
@@ -2335,9 +2437,10 @@ static inline uint32_t src_rgb(const gwr_canvas *c, const gwr_image *img, const 
     return (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
 }
 
-#define MF 20 /* 逆变换的定点小数位数 */
+#define MF 20 /* number of fractional bits of the fixed-point inverse transform */
 
-/* image_hd 的一次绘制：源、目标上要画的范围和逆变换（含义见 image_hd 里的说明）。 */
+/* One drawing operation of image_hd: the source, the range of the target to draw and the inverse transform
+ * (explained in image_hd). */
 typedef struct hd_job {
     gwr_canvas *c;
     const gwr_image *img;
@@ -2349,8 +2452,10 @@ typedef struct hd_job {
     int32_t sx, sy, sw, sh;
 } hd_job;
 
-/* 逐行取样、混合写入。wide、mode 是常量（调用处按画布的像素格式和混合方式展开）。
- * 双线性：四个取样点都在块内、都不透明时权重之和正好是 65536，颜色直接右移 16 位，和一般的做法（按权重之和相除）逐位相同。 */
+/* Sample row by row, blend and write. wide and mode are constants (the caller expands them by the pixel format of the
+ * canvas and the blend mode).
+ * Bilinear: when all four sample points are inside the block and opaque, the weights add up to exactly 65536, so the
+ * color is simply shifted right by 16 bits, bit-identical to the general way (dividing by the sum of the weights). */
 static ALWAYS_INLINE void hd_rows(const hd_job *j, int wide, uint32_t mode, int smooth)
 {
     gwr_canvas *c = j->c;
@@ -2358,19 +2463,21 @@ static ALWAYS_INLINE void hd_rows(const hd_job *j, int wide, uint32_t mode, int 
     uint32_t aw = c->blend_weight;
     int64_t W = img->width, sw = j->sw, sh = j->sh;
     for (int64_t py = j->y0; py < j->y1; py++) {
-        int64_t DX = j->x0 * 65536 + 32768 - j->X, DY = py * 65536 + 32768 - j->Y; /* 像素中心，16.16 */
+        int64_t DX = j->x0 * 65536 + 32768 - j->X, DY = py * 65536 + 32768 - j->Y; /* pixel center, 16.16 */
         int64_t U = ((j->m00 * DX + j->m01 * DY) >> 16) + j->ox * ((int64_t)1 << MF);
         int64_t V = ((j->m10 * DX + j->m11 * DY) >> 16) + j->oy * ((int64_t)1 << MF);
         void *row = (uint8_t *)c->pixels + (size_t)(py * c->width) * (wide ? 4u : 2u);
 #ifdef GWR_NEON
         int four = wide && smooth && !j->keyed && img->first_char == 0 && img->colors != 2u, flipped = j->fx || j->fy;
-        int64_t next = j->x0; /* 从这个像素起再试 4 个一组 */
+        int64_t next = j->x0; /* try a group of 4 again starting at this pixel */
 #endif
         for (int64_t px = j->x0; px < j->x1; px++, U += j->m00, V += j->m10) {
             uint32_t rgb, cov;
 #ifdef GWR_NEON
             if (four && px >= next && px + 4 <= j->x1) {
-                /* 4 个像素的取样点都在块内时一起算；取样点走直线，两头在里面中间就在里面，两头在同一侧的外面就都不用画 */
+                /* Compute 4 pixels together when all their sample points are inside the block. The sample points lie
+                 * on a straight line: if both ends are inside, so is everything between them, and if both ends are
+                 * outside on the same side, none of them needs to be drawn */
                 const int64_t unit = (int64_t)1 << MF, umax = (sw - 1) << MF, vmax = (sh - 1) << MF;
                 int64_t ua = U - unit / 2, ub = ua + 3 * j->m00, va = V - unit / 2, vb = va + 3 * j->m10;
                 next = px + 4;
@@ -2384,7 +2491,8 @@ static ALWAYS_INLINE void hd_rows(const hd_job *j, int wide, uint32_t mode, int 
                         for (int k = 0; k < 4; k++) {
                             p[k] = base + ((va + k * j->m10) >> MF) * W + ((ua + k * j->m00) >> MF);
                         }
-                    } else { /* 翻转时左上角换到另一头，两边的权重对调 */
+                    } else { /* when flipped, the top left corner moves to the other end, and the weights of the
+                              * two sides are swapped */
                         for (int k = 0; k < 4; k++) {
                             int64_t u = (ua + k * j->m00) >> MF, v = (va + k * j->m10) >> MF;
                             p[k] = base + (j->fy ? sh - 2 - v : v) * W + (j->fx ? sw - 2 - u : u);
@@ -2408,7 +2516,7 @@ static ALWAYS_INLINE void hd_rows(const hd_job *j, int wide, uint32_t mode, int 
                     }
                 } else if (!((ua < -unit && ub < -unit) || (ua >= umax + unit && ub >= umax + unit) || (va < -unit && vb < -unit) ||
                              (va >= vmax + unit && vb >= vmax + unit))) {
-                    goto one; /* 跨着边的一组逐个画 */
+                    goto one; /* a group that crosses the border is drawn one by one */
                 }
                 px += 3;
                 U += 3 * j->m00;
@@ -2429,7 +2537,8 @@ static ALWAYS_INLINE void hd_rows(const hd_job *j, int wide, uint32_t mode, int 
                     continue;
                 }
             } else {
-                /* 双线性：取样点挪到像素中心，四个像素按距离加权；块外和透明的像素权重算在覆盖率外 */
+                /* Bilinear: the sample point is moved to pixel centers, and four pixels are weighted by distance; the
+                 * weights of pixels outside the block and of transparent ones are left out of the coverage */
                 int64_t Uc = U - ((int64_t)1 << (MF - 1)), Vc = V - ((int64_t)1 << (MF - 1));
                 int64_t u0 = Uc >> MF, v0 = Vc >> MF;
                 if (u0 < -1 || u0 >= sw || v0 < -1 || v0 >= sh) {
@@ -2446,7 +2555,7 @@ static ALWAYS_INLINE void hd_rows(const hd_job *j, int wide, uint32_t mode, int 
                     t[1] = src_rgb(c, img, j->frame_px, j->pal, j->limit, j->keyed, (uint32_t)(i + ddx), &a[1]);
                     t[2] = src_rgb(c, img, j->frame_px, j->pal, j->limit, j->keyed, (uint32_t)(i + ddy), &a[2]);
                     t[3] = src_rgb(c, img, j->frame_px, j->pal, j->limit, j->keyed, (uint32_t)(i + ddy + ddx), &a[3]);
-                    fast = (a[0] & a[1] & a[2] & a[3]) == 256u; /* 都不透明（只有 256 有第 8 位） */
+                    fast = (a[0] & a[1] & a[2] & a[3]) == 256u; /* all opaque (only 256 has bit 8 set) */
                 }
                 if (fast) {
                     rgb = (((t[0] >> 16) * w[0] + (t[1] >> 16) * w[1] + (t[2] >> 16) * w[2] + (t[3] >> 16) * w[3]) >> 16) << 16 |
@@ -2466,7 +2575,7 @@ static ALWAYS_INLINE void hd_rows(const hd_job *j, int wide, uint32_t mode, int 
                         v = j->fy ? sh - 1 - v : v;
                         uint32_t ak;
                         uint32_t tk = src_rgb(c, img, j->frame_px, j->pal, j->limit, j->keyed, (uint32_t)((j->sy + v) * W + j->sx + u), &ak);
-                        wk = (wk * ak) >> 8; /* 按不透明度加权：透明的像素不把颜色带进来 */
+                        wk = (wk * ak) >> 8; /* weighted by opacity: transparent pixels do not bring in their color */
                         if (wk == 0) {
                             continue;
                         }
@@ -2494,9 +2603,13 @@ static ALWAYS_INLINE void hd_rows(const hd_job *j, int wide, uint32_t mode, int 
     }
 }
 
-/* 整数平移：源和目标的倍数相同、位置落在整数的物理像素上、不缩放不旋转时，目标像素 (px, py) 正好对着源的
- * (px − X + ox, py − Y + oy)（再按翻转换算），最近点和双线性取到的都是这一个像素（双线性的权重全在它上面）。
- * 所以逐行直接取，不做逆变换；不混合、不染色、不翻转、没有色键、像素格式和目标相同的真彩色源整行复制。结果和 hd_rows 相同。 */
+/* Whole-number shift: when source and target have the same scale, the position is on whole physical pixels and
+ * there is no scaling or rotation, the target pixel (px, py) corresponds exactly to (px - X + ox, py - Y + oy)
+ * of the source (then converted for flipping), and both nearest and bilinear sampling take just this one pixel
+ * (it has all the weight of the bilinear sampling).
+ * So rows are read directly without the inverse transform, and a true-color source that has the pixel format
+ * of the target, without blending, tint, flipping or color key, is copied in whole rows. The result is the
+ * same as from hd_rows. */
 static ALWAYS_INLINE void hd_copy_rows(const hd_job *j, int64_t Xi, int64_t Yi, int wide, uint32_t mode)
 {
     gwr_canvas *c = j->c;
@@ -2514,7 +2627,8 @@ static ALWAYS_INLINE void hd_copy_rows(const hd_job *j, int64_t Xi, int64_t Yi, 
         v = j->fy ? sh - 1 - v : v;
         int64_t u0 = px0 - Xi + j->ox, base = (j->sy + v) * W + j->sx;
         void *row = (uint8_t *)c->pixels + (size_t)(py * c->width) * (wide ? 4u : 2u);
-        if (plain && wide) { /* 源的最高字节可能不是 0（游戏给的 gw_color），和取样一样清掉 */
+        if (plain && wide) { /* the top byte of the source may not be 0 (gw_color values from the game); it is
+                              * cleared, as when sampling */
             const uint32_t *sp = (const uint32_t *)(const void *)j->frame_px + base + u0;
             uint32_t *dp = (uint32_t *)row + px0;
             int64_t k = 0;
@@ -2531,7 +2645,9 @@ static ALWAYS_INLINE void hd_copy_rows(const hd_job *j, int64_t Xi, int64_t Yi, 
             continue;
         }
         if (wide && rgba_fast) {
-            /* 真彩色图 1:1：不透明的像素不混合时直接写，全透明的跳过，只有半透明的按覆盖率混合（结果和下面的通用循环相同） */
+            /* A true-color image 1:1: opaque pixels are written directly when not blending, fully transparent
+             * ones are skipped, and only translucent ones are blended by coverage (the result is the same as from
+             * the general loop below) */
             const uint32_t *sp = (const uint32_t *)(const void *)j->frame_px + base + u0;
             uint32_t *dp = (uint32_t *)row + px0;
             int64_t k = 0;
@@ -2574,7 +2690,8 @@ static ALWAYS_INLINE void hd_copy_rows(const hd_job *j, int64_t Xi, int64_t Yi, 
     }
 }
 
-/* 源（倍数 dn / dd 的图像或画布）的逻辑坐标换成源的物理像素：round(v × dn / dd)，和 gwr_px 一样。 */
+/* Logical coordinates of the source (an image or canvas of scale dn / dd) converted to its physical pixels:
+ * round(v * dn / dd), the same as gwr_px. */
 static int64_t src_px(int64_t v, int64_t dn, int64_t dd) { return dd == 1 ? v * dn : floor_div(v * dn * 2 + dd, 2 * dd); }
 
 static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t dd, uint32_t frame, const gw_image_draw *d)
@@ -2583,7 +2700,9 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
     if (img == NULL || frame >= img->frames || dd < 1u || dn < dd || dn > 6u * dd) {
         return;
     }
-    /* 要画的那一块（源的逻辑像素）与整帧求交，再换成源的物理像素；小数倍数的源，逻辑大小是物理大小除以倍数取整 */
+    /* The block to draw (in logical pixels of the source) is intersected with the whole frame, then converted to
+     * physical pixels of the source; for a source with a fractional scale, the logical size is the physical size
+     * divided by the scale and rounded */
     int32_t lw = (int32_t)(((int64_t)img->width * dd * 2 + dn) / (2 * (int64_t)dn));
     int32_t lh = (int32_t)(((int64_t)img->height * dd * 2 + dn) / (2 * (int64_t)dn));
     int32_t sx = 0, sy = 0, sw = lw, sh = lh;
@@ -2606,9 +2725,10 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
     sy = (int32_t)src_px(sy, D, DD);
     sw = sx1 - sx;
     sh = sy1 - sy;
-    int64_t s = c->snum, S = c->sden; /* 目标的倍数 s / S */
-    /* 原点在目标上的位置：物理像素，16.16。没要求亚像素时落在逻辑整数坐标的物理边上（gwr_px），和原来的绘制对齐，
-     * 按本机倍数做好的素材这时正好 1:1 复制 */
+    int64_t s = c->snum, S = c->sden; /* scale s / S of the target */
+    /* Position of the origin on the target: physical pixels, 16.16. Unless subpixel positions are requested, it lies
+     * on the physical edge of a whole logical coordinate (gwr_px), aligned with the original drawing functions; an
+     * asset prepared at the scale of this device is then copied exactly 1:1 */
     int64_t X, Y;
     if (d->flags & GW_DRAW_SUBPIXEL) {
         X = floor_div(((int64_t)d->x + (int64_t)c->origin_x * 65536) * s, S);
@@ -2617,7 +2737,8 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
         X = gwr_px(c, (int64_t)d->x + c->origin_x) * 65536;
         Y = gwr_px(c, (int64_t)d->y + c->origin_y) * 65536;
     }
-    /* 限制在 ±16384 个物理像素以内：更远的原点只有放得极大才看得到，限制后下面的乘法不会溢出 */
+    /* Limited to +-16384 physical pixels: an origin farther away can be seen only at extreme magnification, and with
+     * the limit the multiplications below cannot overflow */
     X = clamp64(X, -((int64_t)1 << 30), (int64_t)1 << 30);
     Y = clamp64(Y, -((int64_t)1 << 30), (int64_t)1 << 30);
     int64_t scale_x = d->scale_x != 0 ? d->scale_x : GW_FX_ONE, scale_y = d->scale_y != 0 ? d->scale_y : GW_FX_ONE;
@@ -2629,7 +2750,8 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
     scale_y = ay > SCALE_MAX ? (scale_y < 0 ? -SCALE_MAX : SCALE_MAX) : scale_y;
     int32_t angle = d->angle & (GW_ANGLE_FULL - 1);
     int64_t cs = gw_cos(angle), sn = gw_sin(angle);
-    /* 外接矩形：块的四个角变换到目标上（源的物理像素 → 逻辑 → 缩放旋转 → 目标的物理像素），16.16 */
+    /* Bounding box: the four corners of the block transformed to the target (physical pixels of the source -> logical
+     * -> scaled and rotated -> physical pixels of the target), 16.16 */
     int64_t minx = INT64_MAX, maxx = INT64_MIN, miny = INT64_MAX, maxy = INT64_MIN;
     for (int i = 0; i < 4; i++) {
         int64_t u = ((i & 1) ? sw - ox : -ox) * scale_x, v = ((i & 2) ? sh - oy : -oy) * scale_y;
@@ -2647,15 +2769,26 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
     int smooth = (d->flags & GW_DRAW_SMOOTH) != 0;
     const gwr_costs *k = c->costs;
     int xform = angle != 0 || scale_x != GW_FX_ONE || scale_y != GW_FX_ONE;
-    charge(c, (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0),
-           smooth ? k->hd_smooth[c->blend != GW_BLEND_NONE] : k->hd_k * pixel_weight(c) + k->hd_a + (xform ? k->hd_xform : 0u));
-    /* 逆变换：目标上相对原点偏移 (dx, dy)（物理像素）对应源里的
-     *   u = (dx·cos + dy·sin) / scale_x · D / s + ox，v = (−dx·sin + dy·cos) / scale_y · D / s + oy（源的物理像素）。
-     * 系数是 MF 位小数的定点数，每个像素只做加法。 */
+    /* 1:1 (same scale, on whole physical pixels, not scaled or rotated): rows are read directly, see hd_copy_rows */
+    int copy = !xform && (int64_t)D * S == s * DD && (X & 0xFFFF) == 0 && (Y & 0xFFFF) == 0;
+    uint64_t area = (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0);
+    if (copy && k->hd_copy_div != 0 && WIDE(c) && img->first_char == 0 && (img->colors == 4u || img->colors == GWR_RGBA) &&
+        (d->flags & (GW_DRAW_TINT | GW_FLIP_X)) == 0) {
+        int rgba = img->colors == GWR_RGBA, plain = !rgba && c->blend == GW_BLEND_NONE && (d->flags & GW_DRAW_KEYED) == 0;
+        charge(c, plain ? area / k->hd_copy_div : area, plain ? 1u : rgba ? k->hd_copy_rgba : k->hd_copy);
+    } else {
+        charge(c, area, smooth ? k->hd_smooth[c->blend != GW_BLEND_NONE] : k->hd_k * pixel_weight(c) + k->hd_a + (xform ? k->hd_xform : 0u));
+    }
+    /* Inverse transform: the offset (dx, dy) from the origin on the target (physical pixels) corresponds in the
+     * source to
+     *   u = (dx*cos + dy*sin) / scale_x * (D*S) / (DD*s) + ox, v = (-dx*sin + dy*cos) / scale_y * (D*S) / (DD*s) + oy
+     * (physical pixels of the source, whose scale is D / DD).
+     * The coefficients are fixed-point numbers with MF fractional bits, and each pixel needs only additions. */
     int64_t inv_x = ((int64_t)1 << 32) / scale_x, inv_y = ((int64_t)1 << 32) / scale_y;
     int64_t m00 = (cs * inv_x * D * S / (DD * s)) >> (32 - MF), m01 = (sn * inv_x * D * S / (DD * s)) >> (32 - MF);
     int64_t m10 = (-sn * inv_y * D * S / (DD * s)) >> (32 - MF), m11 = (cs * inv_y * D * S / (DD * s)) >> (32 - MF);
-    /* 帧的起点：索引图每像素 1 字节，RGB565 的 2 字节，32 位色和真彩色的 4 字节 */
+    /* Start of the frame: 1 byte per pixel for indexed images, 2 for RGB565, 4 for 32-bit color and
+     * true color with alpha */
     uint32_t px_bytes = img->first_char != 0 ? 1u : img->colors == 2u ? 2u : 4u;
     const uint8_t *frame_px = img->pixels + (size_t)frame * img->width * img->height * px_bytes;
     uint32_t limit = 255;
@@ -2690,9 +2823,10 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
     j.sy = sy;
     j.sw = sw;
     j.sh = sh;
-    /* 按像素格式和混合方式展开一次（参数是常量，内联后只留下一种算法），结果和逐像素判断相同。 */
+    /* Expanded once by pixel format and blend mode (the parameters are constants, so after inlining only one
+     * algorithm is left); the result is the same as testing them for every pixel. */
     int wide = WIDE(c);
-    if (angle == 0 && scale_x == GW_FX_ONE && scale_y == GW_FX_ONE && D * S == s * DD && (X & 0xFFFF) == 0 && (Y & 0xFFFF) == 0) {
+    if (copy) {
         int64_t Xi = X >> 16, Yi = Y >> 16;
         switch (c->blend) {
         case GW_BLEND_ALPHA: wide ? hd_copy_rows(&j, Xi, Yi, 1, GW_BLEND_ALPHA) : hd_copy_rows(&j, Xi, Yi, 0, GW_BLEND_ALPHA); break;
@@ -2702,7 +2836,8 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
         }
         return;
     }
-#ifdef GWR_NEON /* 有 NEON 时最近点和双线性分开展开：挤在一个循环里，最近点会慢一成 */
+#ifdef GWR_NEON /* with NEON, nearest and bilinear sampling are expanded separately: in one shared loop, nearest
+                 * sampling would be a tenth slower */
 #define ROWS(M) (!wide ? hd_rows(&j, 0, M, smooth) : smooth ? hd_rows(&j, 1, M, 1) : hd_rows(&j, 1, M, 0))
 #else
 #define ROWS(M) (wide ? hd_rows(&j, 1, M, smooth) : hd_rows(&j, 0, M, smooth))
@@ -2716,15 +2851,18 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
 #undef ROWS
 }
 
-/* ---- 按面积缩放真彩色图（gw_render.h 的 gwr_resample_rgba）：只有现代档的设备用，G&W 的构建里没有 ---- */
+/* ---- Resampling true-color images by area (gwr_resample_rgba in gw_render.h): only used by devices with the modern
+ * profile, not in the G&W build ---- */
 #ifndef GWR_RGB565_ONLY
 
-/* 一行 n 个源像素按面积缩放成 m 个：新像素 x 盖住源 [x·n/m, (x+1)·n/m)。权重以 1/m 个源像素为单位，每个新像素的权重和是 n。
- * acc 是 alpha 预乘后的四个通道（a、r·a、g·a、b·a），每通道已经乘过纵向的权重；out 同样是四个通道。 */
+/* Resample a row of n source pixels to m by area: the new pixel x covers [x*n/m, (x+1)*n/m) of the source. Weights
+ * are in units of 1/m source pixel, so the weights of each new pixel add up to n.
+ * acc holds the four channels after premultiplying by alpha (a, r*a, g*a, b*a), each already multiplied by the
+ * vertical weight; out has the same four channels. */
 static void resample_row(const uint64_t *acc, uint32_t n, uint64_t *out, uint32_t m)
 {
     for (uint32_t x = 0; x < m; x++) {
-        uint64_t lo = (uint64_t)x * n, hi = lo + n; /* 以 1/m 为单位 */
+        uint64_t lo = (uint64_t)x * n, hi = lo + n; /* in units of 1/m */
         uint64_t s[4] = {0, 0, 0, 0};
         for (uint64_t i = lo / m; i < n && i * m < hi; i++) {
             uint64_t a = i * m > lo ? i * m : lo, b = (i + 1) * m < hi ? (i + 1) * m : hi;
@@ -2759,7 +2897,7 @@ GWR_COLD void gwr_resample_rgba(const uint32_t *src, uint32_t sw, uint32_t sh, u
             }
         }
         resample_row(col, sw, row, dw);
-        uint64_t total = (uint64_t)sw * sh; /* 每个新像素的权重和 */
+        uint64_t total = (uint64_t)sw * sh; /* sum of the weights of each new pixel */
         for (uint32_t x = 0; x < dw; x++) {
             const uint64_t *q = row + x * 4u;
             uint32_t a = (uint32_t)((q[0] + total / 2u) / total), c[3] = {0, 0, 0};
@@ -2772,7 +2910,7 @@ GWR_COLD void gwr_resample_rgba(const uint32_t *src, uint32_t sw, uint32_t sh, u
 }
 #endif
 
-/* ---- 模糊 ---- */
+/* ---- Blur ---- */
 
 static inline uint32_t expand565_px(uint32_t v)
 {
@@ -2780,7 +2918,7 @@ static inline uint32_t expand565_px(uint32_t v)
     return (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
 }
 
-/* 模糊用的读写：wide 是常量（4 字节的 0x00RRGGBB，或者 RGB565 展开成 8 位分量）。 */
+/* Reading and writing for the blur: wide is a constant (4-byte 0x00RRGGBB, or RGB565 expanded to 8-bit components). */
 static ALWAYS_INLINE uint32_t blur_get(const void *p, int wide, int64_t i)
 {
     return wide ? ((const uint32_t *)p)[i] & 0xFFFFFFu : expand565_px(((const uint16_t *)p)[i]);
@@ -2794,9 +2932,12 @@ static ALWAYS_INLINE void blur_put(void *p, int wide, int64_t i, uint32_t v)
     }
 }
 
-/* 并排的 lanes 条线（第 l 条从 start + l·lane_step 起），各做一次半径 r 的盒式模糊，就地写回；每条 n 个像素，相邻两个隔
- * step 个。窗口超出两端时用端点的像素；ring 存窗口左边已经被改写的原值（r + 1 个，循环使用）。各条线互不影响：竖着模糊时
- * 一次走相邻的几列，同一行的几个像素挨在一起读写，比一列一列地走省缓存，结果相同。 */
+/* Blur several lines side by side (lanes of them; line l starts at start + l*lane_step) with one box blur of radius r
+ * each, written back in place; each line has n pixels, and neighboring pixels are step apart. Where the window goes
+ * beyond the ends, the pixel at the end is used. ring keeps the original values at the left of the window that have
+ * already been overwritten (r + 1 of them, used in a circle). The lines do not affect each other: a vertical blur
+ * handles several neighboring columns at once, which reads and writes neighboring pixels of the same row together and
+ * is easier on the cache than going column by column, with the same result. */
 #define BLUR_LANES 4
 static ALWAYS_INLINE void box_lines(void *pixels, int wide, int64_t start, int64_t lane_step, int lanes, int64_t step, int32_t n,
                                     int32_t r)
@@ -2815,7 +2956,8 @@ static ALWAYS_INLINE void box_lines(void *pixels, int wide, int64_t start, int64
             sum[l][2] += (int32_t)(v & 255u);
         }
     }
-    int32_t wpos = 0; /* 第 x 个原值存在 ring 的 x mod (r + 1) 处；第 x − r 个正好在下一格 */
+    int32_t wpos = 0; /* original value x is stored at ring[x mod (r + 1)]; value x - r is then
+                       * exactly in the next slot */
     for (int32_t x = 0; x < n; x++) {
         int32_t rpos = wpos + 1 == ring_n ? 0 : wpos + 1, in = x + r + 1;
         for (int l = 0; l < lanes; l++) {
@@ -2823,7 +2965,7 @@ static ALWAYS_INLINE void box_lines(void *pixels, int wide, int64_t start, int64
             ring[l][wpos] = blur_get(pixels, wide, i);
             blur_put(pixels, wide, i,
                      ((uint32_t)sum[l][0] * inv >> 16) << 16 | ((uint32_t)sum[l][1] * inv >> 16) << 8 | ((uint32_t)sum[l][2] * inv >> 16));
-            /* 窗口右移一格：加上 x + r + 1，减去 x − r */
+            /* Move the window right by one: add x + r + 1, subtract x - r */
             uint32_t vin = in >= n ? last[l] : blur_get(pixels, wide, base + (int64_t)in * step);
             uint32_t vout = x - r < 0 ? first[l] : ring[l][rpos];
             sum[l][0] += (int32_t)(vin >> 16) - (int32_t)(vout >> 16);
@@ -2838,7 +2980,8 @@ static ALWAYS_INLINE void blur_all(void *pixels, int wide, int32_t width, int32_
 {
 #ifdef GWR_NEON
     if (wide) {
-        /* 横着、竖着都是 4 条线一组，一组三遍做完再做下一组（各条线互不影响），不足 4 条的用标量的 */
+        /* Both horizontally and vertically in groups of 4 lines; a group finishes its three passes before the next
+         * one starts (the lines do not affect each other), and fewer than 4 remaining lines use the scalar code */
         uint32_t *p = (uint32_t *)pixels;
         int32_t y = 0, x = 0;
         for (; y + 4 <= height; y += 4) {
@@ -2896,7 +3039,7 @@ void gwr_blur(gwr_canvas *c, void *pixels, int32_t width, int32_t height, uint32
 #endif
 }
 
-/* ==== 平滑字（gwa.h 的 gwa_tfont，规则见 gw_api.h 的 draw_text_ex） ==== */
+/* ==== Smooth text (gwa_tfont in gwa.h, rules at draw_text_ex in gw_api.h) ==== */
 
 static const gwa_tfont *tfont_head(const gwr_tfont *f) { return (const gwa_tfont *)(const void *)f->data; }
 static const gwa_tfont_char *tfont_chars(const gwr_tfont *f)
@@ -2942,7 +3085,7 @@ GWR_COLD int gwr_tfont_block_range(const gwr_tfont *f, int outline, uint32_t siz
     return 0;
 }
 
-/* 字形表（1 倍的，或者现画的）：每个字形的位图都在这一块里。 */
+/* The glyph table (1x, or drawn from the outlines): the bitmaps of all glyphs are in this block. */
 static int tfont_check_block(const gwr_tfont *f, const void *block, uint32_t len)
 {
     uint64_t table = (uint64_t)f->glyphs * sizeof(gwa_tfont_glyph);
@@ -2969,15 +3112,17 @@ GWR_COLD int gwr_tfont_set_block(gwr_tfont *f, const void *block, uint32_t len)
 }
 
 #ifndef GWR_RGB565_ONLY
-/* ---- 按轮廓现画字形（tools/assets/aafont.go 的 aaRasterize 的 C 版，逐步相同） ----
- * 二次曲线均分成线段（段数按曲线偏离弦的程度定，偏差不超过 1/64 像素），每条线段按带符号的面积累加到它经过的像素上，
- * 再逐行从左到右累加出覆盖率。倍数是 n / d：字体单位 v 落在 round(v × 字号 × n × AA_SUB / (2 × upem × d)) 上
- * （点是字体单位的 2 倍），基线在行顶下 round(基线 × n × AA_SUB / d) 处。 */
+/* ---- Drawing glyphs from outlines (a step-by-step C version of aaRasterize in tools/assets/aafont.go) ----
+ * A quadratic curve is split evenly into line segments (their number depends on how far the curve is from its chord,
+ * for an error of at most 1/64 pixel). Each segment adds its signed area to the pixels it crosses, and the coverage
+ * is then summed along each row from left to right. For the scale n / d, the font unit v lies at
+ * round(v * size * n * AA_SUB / (2 * upem * d)) (points are in units of 1/2 font unit), and the baseline is
+ * round(baseline * n * AA_SUB / d) below the top of the line. */
 #define AA_SUB 256
 #define AA_FULL (2 * AA_SUB * AA_SUB)
-#define AA_MAX_EM 512 /* em 最多这么多物理像素（字号 85 × 倍数 6） */
+#define AA_MAX_EM 512 /* at most this many physical pixels per em (size 85 * scale 6) */
 
-/* a / b 向下取整，b 可以是负数（Go 的 floorDiv）。 */
+/* a / b rounded down; b can be negative (floorDiv in Go). */
 static int64_t floor_div_any(int64_t a, int64_t b)
 {
     int64_t q = a / b;
@@ -2988,9 +3133,9 @@ static int64_t round_div_any(int64_t a, int64_t b) { return floor_div_any(2 * a 
 typedef struct aa_raster {
     int64_t w, h;
     int32_t *cover, *area;
-    int64_t minx, miny, maxx, maxy; /* 外框（局部坐标），measure 时用 */
+    int64_t minx, miny, maxx, maxy; /* bounding box (in local coordinates), used when measuring */
     int measure;
-    int64_t ox, oy;                  /* 局部坐标的原点：边的坐标减去它 */
+    int64_t ox, oy;                  /* origin of the local coordinates: subtracted from the coordinates of the edges */
 } aa_raster;
 
 static void aa_cell(aa_raster *r, int64_t row, int64_t col, int64_t fxa, int64_t fxb, int64_t dy, int64_t dir)
@@ -3018,7 +3163,8 @@ static void aa_row_segment(aa_raster *r, int64_t row, int64_t xa, int64_t ya, in
     }
 }
 
-/* 一条边（全局坐标，单位 1/AA_SUB 物理像素，y 向下）：measure 时只算外框，否则减去原点后累加。 */
+/* One edge (global coordinates in units of 1/AA_SUB physical pixel, y pointing down): when measuring, only the
+ * bounding box is updated; otherwise the origin is subtracted and the edge is accumulated. */
 static void aa_edge(aa_raster *r, int64_t x0, int64_t y0, int64_t x1, int64_t y1)
 {
     if (r->measure) {
@@ -3056,7 +3202,7 @@ static void aa_edge(aa_raster *r, int64_t x0, int64_t y0, int64_t x1, int64_t y1
     }
 }
 
-/* 把一个字形的点（gwa_tfont_point）变成边，交给 aa_edge。 */
+/* Turn the points of a glyph (gwa_tfont_point) into edges and pass them to aa_edge. */
 static void aa_outline(aa_raster *r, const gwa_tfont_point *pt, uint32_t np, int64_t size, int64_t upem, int64_t n, int64_t d,
                        int64_t base)
 {
@@ -3064,7 +3210,7 @@ static void aa_outline(aa_raster *r, const gwa_tfont_point *pt, uint32_t np, int
 #define TY(v) (base - round_div_any((int64_t)(v) * size * n * AA_SUB, 2 * upem * d))
     for (uint32_t i = 0; i + 1 < np;) {
         if (pt[i + 1].flags & GWA_TFONT_START) {
-            i++; /* 这条轮廓到头了 */
+            i++; /* this contour ends here */
             continue;
         }
         int64_t ax = TX(pt[i].x), ay = TY(pt[i].y);
@@ -3077,7 +3223,8 @@ static void aa_outline(aa_raster *r, const gwa_tfont_point *pt, uint32_t np, int
             break;
         }
         int64_t cx = TX(pt[i + 1].x), cy = TY(pt[i + 1].y), bx = TX(pt[i + 2].x), by = TY(pt[i + 2].y);
-        /* 均分成 m 段时，弦离曲线最远 |a − 2c + b| / (4m²)；取 m 让它不超过 1/64 像素 */
+        /* Split evenly into m parts, the curve is at most |a - 2c + b| / (4m^2) away from its chords; m is chosen so
+         * that this is at most 1/64 pixel */
         int64_t dev = abs64(ax - 2 * cx + bx) + abs64(ay - 2 * cy + by), m = 1;
         while (m < 64 && m * m * AA_SUB < 16 * dev) {
             m++;
@@ -3097,7 +3244,7 @@ static void aa_outline(aa_raster *r, const gwa_tfont_point *pt, uint32_t np, int
 #undef TY
 }
 
-/* 轮廓表里第 i 个字形的点；不合法时返回 NULL。 */
+/* The points of glyph i in the outline table; returns NULL if they are invalid. */
 static const gwa_tfont_point *aa_points(const gwr_tfont *f, const void *outline, uint32_t len, uint32_t i, uint32_t *np)
 {
     uint64_t table = (uint64_t)f->glyphs * sizeof(gwa_tfont_outline);
@@ -3110,7 +3257,7 @@ static const gwa_tfont_point *aa_points(const gwr_tfont *f, const void *outline,
     return (const gwa_tfont_point *)(const void *)((const uint8_t *)outline + o[i].offset);
 }
 
-/* 一个字形按 n / d 倍的外框（物理像素）：*w、*h 为 0 时是空的字形。 */
+/* Bounding box of a glyph at scale n / d (physical pixels): an empty glyph if w and h of r are 0. */
 static int aa_measure(const gwr_tfont *f, const gwa_tfont_point *pt, uint32_t np, int64_t n, int64_t d, aa_raster *r)
 {
     const gwa_tfont *h = tfont_head(f);
@@ -3193,7 +3340,8 @@ GWR_COLD int gwr_tfont_raster(gwr_tfont *f, const void *outline, uint32_t len, u
         r.ox *= AA_SUB;
         r.oy *= AA_SUB;
         aa_outline(&r, pt, np, h->size, h->upem, n, d, base);
-        /* 逐行累加出覆盖率（0..255），同时找不为 0 的像素的外框（和 aafont.go 的 trimAlpha 一样） */
+        /* Sum up the coverage row by row (0..255), and at the same time find the bounding box of the pixels that are
+         * not 0 (like trimAlpha in aafont.go) */
         uint8_t *a = bytes + at;
         int64_t x0 = r.w, y0 = r.h, x1 = -1, y1 = -1;
         for (int64_t y = 0; y < r.h; y++) {
@@ -3214,7 +3362,8 @@ GWR_COLD int gwr_tfont_raster(gwr_tfont *f, const void *outline, uint32_t len, u
         if (x1 < 0) {
             continue;
         }
-        /* 裁到外框：一行一行往前挪（目标总在源的前面或同一处） */
+        /* Trim to the bounding box: move the rows forward one by one (the destination is always before the source
+         * or at the same place) */
         int64_t tw = x1 - x0 + 1, th = y1 - y0 + 1;
         for (int64_t y = 0; y < th; y++) {
             memmove(a + y * tw, a + (y0 + y) * r.w + x0, (size_t)tw);
@@ -3236,7 +3385,7 @@ GWR_COLD int gwr_tfont_raster(gwr_tfont *f, const void *outline, uint32_t len, u
 }
 #endif
 
-/* 按码位二分查找字符的下标；没有时返回 -1。 */
+/* Binary search for the index of a character by code point; returns -1 if there is none. */
 static int32_t tfont_find(const gwr_tfont *f, uint32_t code)
 {
     const gwa_tfont_char *t = tfont_chars(f);
@@ -3252,15 +3401,15 @@ static int32_t tfont_find(const gwr_tfont *f, uint32_t code)
     return lo < f->glyphs && t[lo].code == code ? (int32_t)lo : -1;
 }
 
-/* 16.16 的逻辑坐标乘倍数后四舍五入成物理像素。 */
-/* 16.16 的逻辑坐标换成物理像素，四舍五入（倍数可以是小数）。 */
+/* Convert a 16.16 logical coordinate to physical pixels, rounded to the nearest value (the scale can be fractional). */
 static int64_t tfont_px(const gwr_canvas *c, int64_t v)
 {
     int64_t p = v * c->snum;
-    return ((c->sden == 1u ? p : floor_div(p, c->sden)) + 32768) >> 16; /* 32 位 CPU 上 64 位除法要调库函数 */
+    return ((c->sden == 1u ? p : floor_div(p, c->sden)) + 32768) >> 16; /* a 64-bit division needs a
+                                                                         * library call on a 32-bit CPU */
 }
 
-/* 物理像素的矩形 [x0, x1) × [y0, y1) 全覆盖地画成 v（裁剪后）。 */
+/* Draw the rectangle [x0, x1) x [y0, y1) of physical pixels fully covered in v (after clipping). */
 static void tfont_fill(gwr_canvas *c, int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint32_t v)
 {
     x0 = max64(x0, c->clip_x0);
@@ -3278,8 +3427,9 @@ static void tfont_fill(gwr_canvas *c, int64_t x0, int64_t y0, int64_t x1, int64_
     }
 }
 
-/* 一个字形：位图 w × h（每个像素放大成 k × k 块），左上角在物理像素 (x0, y0)。r 大于 0 时画描边：
- * 每个像素取 r 以内（dx² + dy² ≤ r² + r）覆盖率的最大值。 */
+/* One glyph: a bitmap of w x h (each pixel is enlarged to a k x k block) with its top left corner at the physical
+ * pixel (x0, y0). If r is greater than 0, the outline is drawn: each pixel takes the maximum coverage within r
+ * (dx^2 + dy^2 <= r^2 + r). */
 static void tfont_glyph(gwr_canvas *c, const uint8_t *bits, int64_t w, int64_t h, int64_t k, int64_t x0, int64_t y0,
                         int64_t r, uint32_t v)
 {
@@ -3291,10 +3441,13 @@ static void tfont_glyph(gwr_canvas *c, const uint8_t *bits, int64_t w, int64_t h
     }
     charge(c, (uint64_t)(cx1 - cx0) * (uint64_t)(cy1 - cy0), (c->costs->tfont_k * pixel_weight(c) + c->costs->tfont_a) * (uint32_t)(2 * r + 1) * (r > 0 ? c->costs->tfont_outline : 1u));
     if (r == 0) {
-        /* 不描边：每行按混合方式展开写（和逐像素 put_cov 相同），倍数为 1 时按下标直接取 */
+        /* No outline: each row is written expanded by blend mode (the same as put_cov pixel by pixel); when k is 1,
+         * pixels are read directly by index */
         uint32_t a = c->blend_weight;
-        /* 循环变量用本机字长：32 位 CPU 上 64 位的下标和除法很贵（除法要调库函数）。字形的行按每 k 行进一行累加，
-         * 不逐行做除法（写成 k == 1 时不除也没用：编译器会把它并回除以 k）。 */
+        /* The loop variables have the native word size: 64-bit indices and divisions are expensive on a 32-bit
+         * CPU (a division needs a library call). The row of the glyph advances by one every k rows instead of
+         * dividing for each row (skipping the division when k == 1 would not help: the compiler merges it back
+         * into a division by k). */
         intptr_t n = (intptr_t)(cx1 - cx0), u0 = (intptr_t)(cx0 - x0), kk = (intptr_t)k, sub = (intptr_t)(cy0 - y0) % kk;
         const uint8_t *row = bits + (intptr_t)(cy0 - y0) / kk * w;
         for (int64_t py = cy0; py < cy1; py++) {
@@ -3333,7 +3486,8 @@ static void tfont_glyph(gwr_canvas *c, const uint8_t *bits, int64_t w, int64_t h
         }
         return;
     }
-    /* 描边：第 dy 行取 |dx| ≤ hw[dy] 的那一段（即 dx² + dy² ≤ r² + r），先算好每行的半宽 */
+    /* Outline: row dy takes the part with |dx| <= hw[dy] (that is dx^2 + dy^2 <= r^2 + r); the half width of each
+     * row is computed first */
     int64_t hw[17];
     for (int64_t dy = -r; dy <= r; dy++) {
         int64_t m = 0;
@@ -3364,10 +3518,12 @@ static void tfont_glyph(gwr_canvas *c, const uint8_t *bits, int64_t w, int64_t h
     }
 }
 
-/* 把文字整个画一遍：(x, y) 是第一行行顶的左端（16.16 的逻辑坐标，已加原点），r 是描边的物理像素（0 不描边）。 */
+/* Draw the whole text once: (x, y) is the left end of the top of the first line (16.16 logical coordinates with the
+ * drawing origin already added), and r is the width of the outline in physical pixels (0 draws no outline). */
 static void tfont_pass(gwr_canvas *c, const gwr_tfont *f, const char *text, int64_t x, int64_t y, int64_t r, uint32_t v)
 {
-    /* 倍数是 1：1 倍的字形；倍数大于 1：按这个倍数现画的那一份（hd），没有时把 1 倍的放大（整数倍）或者 1:1 画（小数倍） */
+    /* Scale 1: the 1x glyphs; scale greater than 1: the set drawn at exactly this scale (hd), or without one the 1x
+     * glyphs enlarged (whole-number scales) or drawn 1:1 (fractional scales) */
     uint32_t s = c->sden == 1u ? c->snum : 1u;
     int64_t k = 1;
     const uint8_t *block = f->block;
@@ -3388,11 +3544,13 @@ static void tfont_pass(gwr_canvas *c, const gwr_tfont *f, const char *text, int6
         }
         int32_t i = tfont_find(f, code);
         if (i < 0) {
-            /* 没有的字符：宽 missing − 1、上下各留一个逻辑像素的空心框，框线一个逻辑像素宽 */
+            /* A character that is not in the font: a hollow box, missing - 1 wide, with one logical pixel left free
+             * above and below, its lines one logical pixel wide */
             if (r == 0) {
                 int64_t bx0 = tfont_px(c, pen), bx1 = tfont_px(c, pen + f->missing - 65536);
                 int64_t by0 = tfont_px(c, top + 65536), by1 = tfont_px(c, top + line - 65536);
-                int64_t t = max64(1, (int64_t)((c->snum * 2u + c->sden) / (2u * c->sden))); /* 框线一个逻辑像素宽 */
+                int64_t t = max64(1, (int64_t)((c->snum * 2u + c->sden) / (2u * c->sden))); /* the lines of the box are
+                                                                                             * one logical pixel wide */
                 if (bx1 - bx0 >= 2 * t && by1 - by0 >= 2 * t) {
                     tfont_fill(c, bx0, by0, bx1, by0 + t, v);
                     tfont_fill(c, bx0, by1 - t, bx1, by1, v);

@@ -1,7 +1,7 @@
-# 存档：每局结束时保存局数和最高分，重新开机后还在；
-# 存档写到一半断电时，上一次的存档仍然完好（A/B 双份存档）
+# Saving: the number of games and the best score are saved after each game and are still there after a restart.
+# If the power fails in the middle of a save, the previous save is still intact (two copies, A and B)
 press start
-wait 110             # 一直向右撞墙，第 72 帧结束
+wait 110             # right into the wall, over in frame 72
 expect state == 2
 expect plays == 1
 restart
@@ -11,9 +11,9 @@ expect plays == 1
 press start
 wait 110
 expect plays == 2
-powercut             # 下一次存档写到一半断电，然后自动重新开机
+powercut             # the power fails in the middle of the next save, then it restarts
 press start
-wait 110             # 这一局结束时存档断电
+wait 110             # the power fails while saving at the end of this game
 wait 1
 expect state == 0
 expect plays == 2

@@ -6,20 +6,23 @@ import (
 	"sort"
 )
 
-// 平滑字（GWSF）：每个字形一张 16 级灰度的位图，系统界面按灰度把文字颜色混合到画面上（firmware/apps/ui.c）。
-// 字形在构建时由 TrueType 轮廓画成：每个像素 8×8 个采样点，按非零环绕规则判断在不在轮廓里，覆盖率换成 0–15。
-// 全部是整数运算。
+// Smooth text (GWSF): each glyph is a bitmap with 16 gray levels, and the system UI blends the text color into
+// the picture by gray level (firmware/apps/ui.c). Glyphs are drawn from TrueType outlines at build time: each
+// pixel has 8×8 sample points, the nonzero winding rule tells which are inside the outline, and the coverage is
+// scaled to 0–15. All arithmetic is on integers.
 //
-// 格式（小端）：
+// Format (little-endian):
 //
-//	文件头 16 字节：magic "GWSF"、行高（像素）、字形数、缺字的前进宽度、基线到行顶的距离、6 字节保留
-//	字形表：每个 16 字节，按码位从小到大：码位 u32、位图偏移 u32（从位图区开头算）、宽 u8、高 u8、
-//	        位图左边到笔位置的距离 i8、位图顶边到行顶的距离 i8、前进宽度 u8、3 字节保留
-//	位图区：每行 (宽 + 1) / 2 字节，高 4 位是左边的像素
+//	header, 16 bytes: magic "GWSF", line height (pixels), number of glyphs, advance of a missing character,
+//	        distance from the top of the line to the baseline, 4 bytes reserved
+//	glyph table: 16 bytes each, in ascending code point order: code point u32, bitmap offset u32 (from the start of the
+//	        bitmaps), width u8, height u8, distance from the pen to the left of the bitmap i8, distance from the top of the
+//	        line to the top of the bitmap i8, advance u8, 3 bytes reserved
+//	bitmaps: (width + 1) / 2 bytes per row, with the left pixel in the high 4 bits
 const (
 	sfMagic    = 0x46535747 // "GWSF"
-	sfSamples  = 8          // 每个像素每个方向的采样数
-	sfSub      = 256        // 采样点之内的定点精度
+	sfSamples  = 8          // samples per pixel in each direction
+	sfSub      = 256        // fixed-point precision within a sample
 	sfHeader   = 16
 	sfGlyphRec = 16
 )
@@ -29,10 +32,11 @@ type sfGlyph struct {
 	w, h    int
 	x, y    int
 	advance int
-	alpha   []byte // w*h 个 0–15
+	alpha   []byte // w*h values of 0–15
 }
 
-// sfSize 是一种字号：行高 line 像素，字的大小（每 em 的像素数）ppem，基线在行顶下面 baseline 像素。
+// sfSize is a font size: the line height is line pixels, the size of the text is ppem (pixels per em), and the
+// baseline is baseline pixels below the top of the line.
 type sfSize struct {
 	line, ppem, baseline int
 }
@@ -47,14 +51,16 @@ func floorDiv(a, b int64) int64 {
 
 type sfEdge struct{ x0, y0, x1, y1 int64 }
 
-// rasterize 把字形 g 画成灰度位图。坐标：x 从笔的位置往右，y 从行顶往下，单位是 1/(sfSamples*sfSub) 像素。
+// rasterize draws glyph g as a grayscale bitmap. Coordinates: x goes right from the pen, y goes down from the
+// top of the line, in units of 1/(sfSamples*sfSub) pixel.
 func (f *ttFont) rasterize(g int, s sfSize) (sfGlyph, error) {
 	cs, err := f.contours(g)
 	if err != nil {
 		return sfGlyph{}, err
 	}
 	unit := int64(sfSamples * sfSub)
-	// 轮廓的点先乘 2（隐含的中点不会是半个单位），再换成定点像素。
+	// Outline points are first multiplied by 2 (so implied midpoints are never half a unit) and then converted
+	// to fixed-point pixels.
 	tx := func(v int64) int64 { return floorDiv(v*int64(s.ppem)*unit, 2*int64(f.upem)) }
 	ty := func(v int64) int64 { return int64(s.baseline)*unit - floorDiv(v*int64(s.ppem)*unit, 2*int64(f.upem)) }
 	var edges []sfEdge
@@ -69,7 +75,7 @@ func (f *ttFont) rasterize(g int, s sfSize) (sfGlyph, error) {
 				continue
 			}
 			ctrl, b := seq[i+1], seq[i+2]
-			// 二次曲线分成 m 段：控制多边形越长分得越多。
+			// Split a quadratic curve into m segments: the longer its control polygon, the more segments.
 			ax, ay, cx, cy, bx, by := tx(a.x), ty(a.y), tx(ctrl.x), ty(ctrl.y), tx(b.x), ty(b.y)
 			l := abs64(cx-ax) + abs64(cy-ay) + abs64(bx-cx) + abs64(by-cy)
 			m := min(4+l/(unit/2), 32)
@@ -101,7 +107,8 @@ func (f *ttFont) rasterize(g int, s sfSize) (sfGlyph, error) {
 		x   int64
 		dir int
 	}
-	// 每条边落在哪几行采样点上（中心 yc 在 [ya, yb) 里的行），交点按行放好。
+	// Find the sample rows each edge falls on (rows with their center yc in [ya, yb)) and store the crossings
+	// by row.
 	rows := make([][]cross, h*sfSamples)
 	for _, e := range edges {
 		if e.y0 == e.y1 {
@@ -128,7 +135,7 @@ func (f *ttFont) rasterize(g int, s sfSize) (sfGlyph, error) {
 			if wind == 0 {
 				continue
 			}
-			// 中心落在 [xs[k].x, xs[k+1].x) 里的采样点
+			// Samples with their center in [xs[k].x, xs[k+1].x)
 			s0 := floorDiv(xs[k].x-sfSub/2+sfSub-1, sfSub)
 			s1 := floorDiv(xs[k+1].x-sfSub/2+sfSub-1, sfSub)
 			for sx := s0; sx < s1; sx++ {
@@ -151,7 +158,7 @@ func abs64(v int64) int64 {
 	return v
 }
 
-// trim 去掉四周全是 0 的行和列。
+// trim removes the rows and columns around the glyph that are all 0.
 func (g sfGlyph) trim() sfGlyph {
 	at := func(x, y int) byte { return g.alpha[y*g.w+x] }
 	x0, y0, x1, y1 := g.w, g.h, -1, -1
@@ -172,7 +179,8 @@ func (g sfGlyph) trim() sfGlyph {
 	return t
 }
 
-// encodeSmoothFont 把字体 f 里 chars 的字形按字号 s 编成 GWSF；字体里没有的字符不编（界面画成方框）。
+// encodeSmoothFont encodes the glyphs of chars from font f at size s as GWSF. Characters that the font does not
+// have are left out (the UI draws a box for them).
 func encodeSmoothFont(f *ttFont, chars []rune, s sfSize) ([]byte, error) {
 	cs := append([]rune(nil), chars...)
 	sort.Slice(cs, func(i, j int) bool { return cs[i] < cs[j] })
@@ -200,7 +208,7 @@ func encodeSmoothFont(f *ttFont, chars []rune, s sfSize) ([]byte, error) {
 			return nil, fmt.Errorf("%q does not fit the format at %d pixels", gl.code, s.ppem)
 		}
 	}
-	missing := (f.upem*s.ppem*2 + f.upem) / (2 * f.upem) // 方框按一个全角字宽
+	missing := (f.upem*s.ppem*2 + f.upem) / (2 * f.upem) // the box is one full-width character wide
 	out := make([]byte, sfHeader, sfHeader+sfGlyphRec*len(glyphs))
 	binary.LittleEndian.PutUint32(out[0:], sfMagic)
 	binary.LittleEndian.PutUint16(out[4:], uint16(s.line))

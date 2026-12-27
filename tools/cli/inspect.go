@@ -17,7 +17,7 @@ type inspectHeader struct {
 	Name    string    `json:"name"`
 	Version string    `json:"version"`
 	FPS     uint8     `json:"fps"`
-	Tier    string    `json:"tier"` // "classic" 或 "modern"
+	Tier    string    `json:"tier"` // "classic" or "modern"
 	Width   uint16    `json:"width"`
 	Height  uint16    `json:"height"`
 	Buttons []string  `json:"buttons"`
@@ -40,7 +40,7 @@ type inspectCode struct {
 	ImageSize   uint32 `json:"image_size"`
 	BSSSize     uint32 `json:"bss_size"`
 	InitCount   uint32 `json:"init_count"`
-	TextSize    uint32 `json:"text_size"` // 最前面这么多字节是指令
+	TextSize    uint32 `json:"text_size"` // this many bytes at the beginning are instructions
 	Relocations int    `json:"relocations"`
 }
 
@@ -50,7 +50,7 @@ type inspectAsset struct {
 	Size uint32 `json:"size"`
 }
 
-// inspectSignature 是平台签名的检查结果（见 packager/sign.go）。
+// inspectSignature is the result of checking the platform signature (see packager/sign.go).
 type inspectSignature struct {
 	Status string `json:"status"`
 	KeyID  uint32 `json:"key_id"`
@@ -150,7 +150,8 @@ func cmdInspect(args []string, stdout, stderr io.Writer) int {
 		}
 		switch s.Type {
 		case packager.SectionCode:
-			// 代码的摘要只给第一份（armv7em-dp）；其余档案的代码看段的列表。
+			// Only the first code section (armv7em-dp) is summarized; for the code of other profiles see the
+			// section list.
 			if len(s.Data) >= 32 && res.Code == nil {
 				codeProfile = s.Profile
 				res.Code = &inspectCode{Entry: le.Uint32(s.Data), ImageSize: le.Uint32(s.Data[4:]), BSSSize: le.Uint32(s.Data[8:]),
@@ -181,7 +182,7 @@ func cmdInspect(args []string, stdout, stderr io.Writer) int {
 	return finish()
 }
 
-// SectionName 返回段类型的名字。
+// SectionName returns the name of a section type.
 func SectionName(t uint32) string {
 	if n, ok := packager.SectionNames[t]; ok {
 		return n

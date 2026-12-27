@@ -5,38 +5,43 @@ import (
 	"io"
 )
 
-// gwgo 仓库里的 gw 比公开库里的多几条命令和参数：设备、固件、gwemu、启动器、联网对战（范围见 docs/creators.md 的“公开库”）。
-// 它们的源文件不导出，在各自的 init 里接到下面这些地方；公开库里这些都是空的，对应的命令和参数就不存在。
-// 公开的文件不能直接引用不导出的文件里的东西，由 tests/export/check-export.sh 检查（只用导出的文件编译）。
+// The gw in the gwgo repository has some more commands and flags than the one in the public repository:
+// devices, firmware, gwemu, the launcher and online play (see docs/creators.md for the scope). Their source
+// files are not exported; each of them hooks into the places below in its init. In the public repository these
+// are all empty, so the commands and flags do not exist.
+// Public files must not refer to anything in the files that are not exported. tests/export/check-export.sh
+// checks this by compiling only the exported files.
 var (
-	// extraCommands 是另外的命令。
+	// extraCommands are the additional commands.
 	extraCommands []command
 
-	// extraChecks 是 gw doctor 另外的检查，tools 是工具目录，armBin 是 Arm 工具链的 bin 目录。
+	// extraChecks are additional checks for gw doctor. tools is the tools directory and armBin is the bin
+	// directory of the Arm toolchain.
 	extraChecks func(tools, armBin string) []check
 
-	// newRunExtra 给 gw run 加上 --device 和 --online。
+	// newRunExtra adds --device and --online to gw run.
 	newRunExtra func(fs *flag.FlagSet) *runExtra
 
-	// newRemoteReplay 给 gw replay 加上在 gwemu 和设备上重放的参数。
+	// newRemoteReplay adds the flags for replaying in gwemu and on a device to gw replay.
 	newRemoteReplay func(fs *flag.FlagSet) remoteReplay
 )
 
-// runExtra 是 gw run 另外的参数和做这些事的函数。
+// runExtra holds the additional flags of gw run and the functions that carry them out.
 type runExtra struct {
-	device    *bool   // --device：在连着的设备上运行
-	online    *string // --online：联网对战的模式，空是不联网
+	device    *bool   // --device: run on the connected device
+	online    *string // --online: the mode for online play, empty for none
 	runDevice func(dir string, out *output, res *runResult, log io.Writer)
 	runOnline func(bin string, hargs []string, m *manifest, window bool, log *logBuffer, out io.Writer) error
 }
 
-// remoteReplay 是在桌面以外的地方重放录制。
+// remoteReplay replays a recording somewhere other than on the desktop.
 type remoteReplay interface {
-	// prepare 核对参数，用到时连上设备。id 不是空时，项目其实是一个现成的游戏包，id 是它的游戏 id。
-	// 出错时 code 是退出码。
+	// prepare checks the flags and connects to the device if it is needed. If id is not empty, the project is
+	// really a finished game package and id is its game id. On an error, code is the exit code.
 	prepare(res *replayResult) (id string, code int, p *problem)
-	// active 说明这次是不是在别处重放。
+	// active reports whether this replay runs somewhere else.
 	active() bool
-	// replay 重放 res.File，返回游戏导出的状态；id 是游戏的 id，shot 是截图要写的文件。
+	// replay replays res.File and returns the state exported by the game. id is the id of the game and shot is
+	// the file for the screenshot.
 	replay(id, shot string, out *output, res *replayResult, live bool, stderr io.Writer) (map[string][]byte, error)
 }

@@ -1,5 +1,5 @@
-# 原生 4:3（640×480 的屏：关卡按 2 倍正好铺满）；走法和 walk.test 相同
-# （3:2 的画面是其他脚本的截图：没写 screen 的脚本在 RG34XX 上运行，用原生 3:2）
+# Native 4:3 (640x480 screens: the level at 2x fills it exactly); same moves as walk.test
+# (3:2 is covered by the snapshots of the other scripts: a script without "screen" runs on the RG34XX in native 3:2)
 screen native 4:3
 press start
 hold right 40

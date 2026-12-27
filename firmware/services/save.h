@@ -1,27 +1,33 @@
-/* 存档服务：每款游戏的每个槽在 TF 卡上有两份文件 /saves/<游戏 id>/slot-N.a 和 slot-N.b，
- * 文件名与桌面（build/saves/slot-N.a、.b）相同；A/B 逻辑在 sdk/src/core/gw_save.c。
- * 两份文件按需加长后原地覆盖，不截短，写入时不改文件分配表；每次写完立即同步到卡上。 */
+/* Save service: each slot of each game has two files on the TF card, /saves/<game id>/slot-N.a and slot-N.b, with the
+ * same file names as on the desktop (build/saves/slot-N.a, .b). The A/B logic is in sdk/src/core/gw_save.c.
+ * Both files are extended as needed and then overwritten in place, never truncated, so writing does not change the
+ * file allocation table. Every write is synced to the card at once. */
 #ifndef GWGO_SAVE_H
 #define GWGO_SAVE_H
 
 #include <stdint.h>
 
-/* 设定当前游戏，之后的读写都在 /saves/<game_id>/ 下。返回 0 表示成功。 */
+/* Sets the current game; later reads and writes are under /saves/<game_id>/. Returns 0 on success. */
 int save_select(const char *game_id);
-/* 这次运行的是玩家自己拷进卡的、没签名的包：存档和这款游戏的设置另放一份，目录名是 '~' 加 id。
- * 原因：没签名的包可以写任何 id，冒用别的游戏的也碰不到那款游戏的存档。 */
+/* This launch runs an unsigned package the player copied to the card: its save data and this game's
+ * settings are kept separately, in a directory named '~' plus the id.
+ * Reason: an unsigned package can claim any id, and even one that claims another game's id cannot touch
+ * that game's save data. */
 void save_own_copy(void);
-const char *save_id(const char *game_id); /* 存档和设置用的名字：id，或者 '~' 加 id */
-/* 改用任意目录（重放录制时用单独的目录，不碰玩家的存档）。返回 0 表示成功。 */
+const char *save_id(const char *game_id); /* the name used for save data and settings: the id, or '~' plus the id */
+/* Uses any directory instead (replaying a recording uses its own, so the player's save data is not touched).
+ * Returns 0 on success. */
 int save_select_dir(const char *path);
-/* 删除当前目录里某个槽的两份文件。 */
+/* Deletes both files of a slot in the current directory. */
 void save_erase(uint32_t slot);
-/* 与 gw_api 的 storage 子表相同：返回存档字节数（可能大于 len），没有有效存档时返回 -1。 */
+/* Same as the storage table of gw_api: returns the size of the save data in bytes (may be larger than len), or -1
+ * when there is no valid save data. */
 int32_t save_load(uint32_t slot, void *buf, uint32_t len);
-/* 写入成功返回 len，失败返回 -1。 */
+/* Returns len on success, -1 on failure. */
 int32_t save_store(uint32_t slot, const void *buf, uint32_t len);
 
-/* 任意一组 A/B 文件（prefix 后接 ".a"、".b"），系统设置也用它。返回值同上。 */
+/* Any pair of A/B files (".a" and ".b" are added to prefix); the system settings use them too.
+ * Return values as above. */
 int32_t save_load_files(const char *prefix, void *buf, uint32_t len);
 int32_t save_store_files(const char *prefix, const void *buf, uint32_t len);
 

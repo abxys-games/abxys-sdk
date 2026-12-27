@@ -1,9 +1,9 @@
-# 种子 1 时第一个苹果在 (13, 16)，蛇头从 (12, 11) 向右走，每 6 帧走一格
-press start          # 第 0、1 帧
-wait 5               # 第 6 帧走一格，蛇头到 (13, 11)
-hold down 1          # 转向下
-wait 29              # 第 12–36 帧向下走 5 格，第 36 帧吃到苹果
-expect sound eat     # 这段时间里播过吃苹果的音效
+# With seed 1 the first apple is at (13, 16); the head moves right from (12, 11), one cell every 6 frames
+press start          # frames 0 and 1
+wait 5               # moves one cell in frame 6, the head is at (13, 11)
+hold down 1          # turn down
+wait 29              # moves 5 cells down in frames 12 to 36 and eats the apple in frame 36
+expect sound eat     # the eating sound was played during this time
 expect head_x == 13
 expect head_y == 16
 expect score == 1

@@ -1,5 +1,5 @@
-/* 系统内置字体：ASCII 32–126，每个字形 5×7 像素，放在 6×8 的格子里。字形是 gwgo 自己画的。
- * 每行一个字节，低 5 位从左到右对应 bit4..bit0；X 是点亮的像素。 */
+/* The built-in system font: ASCII 32-126, 5x7 pixels per glyph in a 6x8 cell. The glyphs are gwgo's own.
+ * One byte per row; the low 5 bits, bit4..bit0, are the pixels from left to right. X is a lit pixel. */
 #include "gw_font.h"
 
 #define _ 0

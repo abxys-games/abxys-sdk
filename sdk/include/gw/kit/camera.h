@@ -1,9 +1,14 @@
-/* 工具库·镜头和视差：镜头跟着主角走（死区、平滑、不出世界的边），画世界前把它设成绘制原点。
- *     static gw_camera cam;           // game_init 里：gw_camera_init(&cam, gw_width(), gw_height(), world_w, world_h)
- * 镜头的大小就是画面的大小：现代档的宽度由设备给出，屏幕越宽看到的世界越多，镜头跟随的规则不变。
- *     gw_camera_follow(&cam, hero_x, hero_y);   // game_update 里，主角的中心（像素）
- *     gw_camera_apply(&cam, 0, 0);              // game_render 里画世界前；画界面前 gw_set_origin(0, 0)
- * 视差：远处的背景跟着镜头移动得慢一些，gw_parallax 算出它的卷动量，交给 gw_tile_layer 的 scroll_x/scroll_y。 */
+/* Kit, camera and parallax: the camera follows the hero (dead zone, smoothing, stays inside the world); before drawing
+ * the world, set it as the drawing origin.
+ *     static gw_camera cam;
+ *     gw_camera_init(&cam, gw_width(), gw_height(), world_w, world_h);   // in game_init
+ *     gw_camera_follow(&cam, hero_x, hero_y);   // in game_update: the center of the hero (pixels)
+ *     gw_camera_apply(&cam, 0, 0);              // in game_render before drawing the world;
+ *                                               // gw_set_origin(0, 0) before drawing the interface
+ * The view of the camera has the size of the screen: on the modern profile the device gives the width, so a wider
+ * screen shows more of the world, while the rules by which the camera follows stay the same.
+ * Parallax: distant backgrounds move more slowly than the camera; gw_parallax computes their scroll offset for
+ * scroll_x/scroll_y of gw_tile_layer. */
 #ifndef GW_KIT_CAMERA_H
 #define GW_KIT_CAMERA_H
 
@@ -12,23 +17,29 @@
 GW_EXTERN_C_BEGIN
 
 typedef struct gw_camera {
-    gw_fixed x, y;               /* 视野左上角在世界里的位置（16.16） */
-    int32_t view_w, view_h;      /* 视野大小（像素），一般是屏幕大小 */
-    int32_t world_w, world_h;    /* 世界大小；镜头不出这个范围（世界比视野小时居中） */
-    int32_t dead_w, dead_h;      /* 死区：目标在视野中间这么大的框里移动时镜头不动；默认 view 的 1/4 和 1/3 */
-    gw_fixed smooth;             /* 每帧向目标位置靠近剩下距离的这么多（16.16，0 或 GW_FX_ONE 是立刻到位）；默认 0.25 */
+    gw_fixed x, y;               /* Position of the top left corner of the view in the world (16.16) */
+    int32_t view_w, view_h;      /* Size of the view (pixels), normally the size of the screen */
+    int32_t world_w, world_h;    /* Size of the world; the camera does not leave it (a world smaller than the view is
+                                  * centered) */
+    int32_t dead_w, dead_h;      /* Dead zone: the camera does not move while the target moves inside a box of this size
+                                  * in the middle of the view; by default 1/4 of the view width and 1/3 of the view
+                                  * height */
+    gw_fixed smooth;             /* Each frame, move by this fraction of the remaining distance to the target position
+                                  * (16.16; 0 or GW_FX_ONE goes there at once); 0.25 by default */
 } gw_camera;
 
 void gw_camera_init(gw_camera *c, int32_t view_w, int32_t view_h, int32_t world_w, int32_t world_h);
-/* 让 (tx, ty)（像素）留在死区里；每帧调一次。 */
+/* Keep (tx, ty) (pixels) inside the dead zone; call it once per frame. */
 void gw_camera_follow(gw_camera *c, int32_t tx, int32_t ty);
-/* 立刻把 (tx, ty) 放到视野中间（进关卡、复活时）。 */
+/* Put (tx, ty) in the middle of the view at once (when a level starts or the player respawns). */
 void gw_camera_center(gw_camera *c, int32_t tx, int32_t ty);
 static inline int32_t gw_camera_x(const gw_camera *c) { return c->x >> 16; }
 static inline int32_t gw_camera_y(const gw_camera *c) { return c->y >> 16; }
-/* 设绘制原点：之后按世界坐标画；dx、dy 是另加的偏移（震屏）。 */
+/* Set the drawing origin, so that everything after it is drawn in world coordinates; dx and dy are an extra offset
+ * (screen shake). */
 void gw_camera_apply(const gw_camera *c, int32_t dx, int32_t dy);
-/* 视差层的卷动量：镜头位置乘 factor（16.16，GW_FX(0.5) 是一半的速度，0 是不动）。 */
+/* Scroll offset of a parallax layer: the camera position times factor (16.16; GW_FX(0.5) is half the speed, 0 does not
+ * move). */
 void gw_parallax(const gw_camera *c, gw_fixed factor_x, gw_fixed factor_y, int32_t *scroll_x, int32_t *scroll_y);
 
 GW_EXTERN_C_END

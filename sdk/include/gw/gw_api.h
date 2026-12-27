@@ -1,7 +1,8 @@
-/* 游戏与系统之间的 ABI（v2）：入口函数、事件和系统服务函数表。
- * 游戏只导出 gw_main；所有系统服务都通过入口传入的 const gw_api* 访问。
- * 资源用整数句柄表示，API 不向游戏暴露系统内部的指针，以后加特权隔离时只需把入口换成 SVC。
- * 版本规则见 gw_common.h。 */
+/* The ABI between games and the system (v2): the entry function, the events and the tables of system service functions.
+ * A game exports only gw_main and reaches every system service through the const gw_api* passed to it.
+ * Resources are integer handles, and the API never exposes pointers internal to the system. If privilege separation is
+ * added later, only the entry has to change to an SVC.
+ * The versioning rules are in gw_common.h. */
 #ifndef GW_API_H
 #define GW_API_H
 
@@ -9,32 +10,36 @@
 
 GW_EXTERN_C_BEGIN
 
-/* ---- 基本类型 ---- */
+/* ---- Basic types ---- */
 
-typedef uint32_t gw_handle;        /* 资源句柄，0 表示无效 */
-/* 颜色：0xRRGGBB，红、绿、蓝各 8 位，最高的字节不用。经典档按 RGB565 画（每个分量取高位），现代档按 8 位画。 */
+typedef uint32_t gw_handle;        /* Resource handle; 0 means invalid */
+/* Color: 0xRRGGBB, 8 bits each for red, green and blue; the top byte is unused. The classic profile draws in RGB565
+ * (the high bits of each component), the modern profile in 8 bits per component. */
 typedef uint32_t gw_color;
-typedef int32_t  gw_fixed;         /* 16.16 定点数 */
+typedef int32_t  gw_fixed;         /* 16.16 fixed point */
 
 typedef struct gw_rect {
     int16_t x, y, w, h;
 } gw_rect;
 
-/* ---- 生命周期事件 ---- */
+/* ---- Lifecycle events ---- */
 
 typedef uint32_t gw_event;
-#define GW_EVENT_INIT           1u  /* 初始化 */
-#define GW_EVENT_UPDATE         2u  /* 固定步长的逻辑更新，频率等于游戏声明的帧率 */
-#define GW_EVENT_RENDER         3u  /* 绘制 */
-#define GW_EVENT_SUSPEND        4u  /* 休眠前（是否保留取决于休眠模型，待定） */
-#define GW_EVENT_RESUME         5u  /* 唤醒后 */
-#define GW_EVENT_LOW_BATTERY    6u  /* 电量低 */
-#define GW_EVENT_EXIT_REQUESTED 7u  /* 即将退出，限时保存 */
-#define GW_EVENT_SHUTDOWN       8u  /* 结束 */
-#define GW_EVENT_MENU_CLOSED    9u  /* 系统菜单（GAME 键）关闭，接着运行下一帧；游戏可以借此先倒计时再恢复 */
-#define GW_EVENT_SEAT_LEFT      10u /* ABI 2.13：对局里席位 arg 断线或退出，下一帧之前发；游戏把它交给 CPU 打完 */
+#define GW_EVENT_INIT           1u  /* Initialize */
+#define GW_EVENT_UPDATE         2u  /* Fixed-step logic update; its rate is the frame rate the game declares */
+#define GW_EVENT_RENDER         3u  /* Draw */
+#define GW_EVENT_SUSPEND        4u  /* Reserved, not sent at present: the game does not run during sleep, and its memory
+                                     * and picture are kept */
+#define GW_EVENT_RESUME         5u  /* After waking from sleep, before the next frame */
+#define GW_EVENT_LOW_BATTERY    6u  /* Battery low (the system does not send it yet) */
+#define GW_EVENT_EXIT_REQUESTED 7u  /* About to exit; save now, the time is limited */
+#define GW_EVENT_SHUTDOWN       8u  /* The game ends */
+#define GW_EVENT_MENU_CLOSED    9u  /* The system menu (GAME key) was closed and the next frame is about to run; a game
+                                     * can use it to count down before it resumes */
+#define GW_EVENT_SEAT_LEFT      10u /* ABI 2.13: in a match, seat arg disconnected or left; sent before the next frame.
+                                     * The game lets the CPU play that seat to the end */
 
-/* ---- 逻辑按键（位掩码） ---- */
+/* ---- Logical buttons (bit mask) ---- */
 
 #define GW_BUTTON_UP     (1u << 0)
 #define GW_BUTTON_DOWN   (1u << 1)
@@ -44,7 +49,8 @@ typedef uint32_t gw_event;
 #define GW_BUTTON_B      (1u << 5)
 #define GW_BUTTON_START  (1u << 6)
 #define GW_BUTTON_SELECT (1u << 7)
-/* 现代档才有的按键。现代掌机都有 X、Y、L1、R1，L2、R2 不一定有（用 buttons_available 判断）。 */
+/* Buttons that only the modern profile has. Every modern handheld has X, Y, L1 and R1; L2 and R2 may be missing (check
+ * with buttons_available). */
 #define GW_BUTTON_X      (1u << 8)
 #define GW_BUTTON_Y      (1u << 9)
 #define GW_BUTTON_L1     (1u << 10)
@@ -52,157 +58,199 @@ typedef uint32_t gw_event;
 #define GW_BUTTON_L2     (1u << 12)
 #define GW_BUTTON_R2     (1u << 13)
 
-/* ---- 子表 ----
- * 每个子表以 size 开头，等于系统实现的子表字节数。游戏调用某个字段前，
- * 先用 GW_HAS(table, field) 确认系统的子表足够长；字段只追加，不重排、不删除。 */
+/* ---- Sub-tables ----
+ * Each sub-table starts with size, the number of bytes of that sub-table in the system's implementation. Before calling
+ * a field, use GW_HAS(table, field) to check that the system's sub-table is long enough. Fields are only ever appended,
+ * never reordered or removed. */
 
 #define GW_HAS(table, field) \
     ((table)->size >= offsetof(__typeof__(*(table)), field) + sizeof((table)->field))
 
-/* ---- 绘制用的常量和参数（各项的用法见 gw_gfx_api 里的说明） ---- */
+/* ---- Constants and parameters for drawing (how to use them is described in gw_gfx_api) ---- */
 
 #define GW_FLIP_X    (1u << 0)
 #define GW_FLIP_Y    (1u << 1)
-#define GW_DRAW_TINT (1u << 2) /* draw_image_ex：图像里不透明的像素都画成 tint（闪白、影子、剪影） */
-#define GW_DRAW_KEYED (1u << 3) /* draw_canvas、draw_pixels：颜色等于 GW_COLOR_KEY 的像素当作透明 */
-/* ABI 2.1，draw_image_ex、draw_canvas、draw_pixels 用：按目标的物理像素取样（倍数见下面的“画面模式”）。
- *   GW_DRAW_SUBPIXEL：x、y 是 16.16 的逻辑坐标，可以落在像素之间；最近的像素取样。
- *   GW_DRAW_SMOOTH：双线性取样，缩放、旋转后平滑，边缘按覆盖率半透明。x、y 仍是整数，除非同时写了 GW_DRAW_SUBPIXEL。
- * 两个都没写、源和目标的倍数都是 1 时和原来一样；目标的倍数大于 1 时，每个逻辑像素取一次样，画成一整块。
- * 源（高清的画布）的倍数大于 1 时总是按物理像素取样。 */
+#define GW_DRAW_TINT (1u << 2) /* draw_image_ex: draw every opaque pixel of the image in tint (white flash, shadow,
+                                * silhouette) */
+#define GW_DRAW_KEYED (1u << 3) /* draw_canvas, draw_pixels: pixels whose color equals GW_COLOR_KEY are transparent */
+/* ABI 2.1, for draw_image_ex, draw_canvas and draw_pixels: sample at the physical pixels of the target (for the scale
+ * see "Screen modes" below).
+ *   GW_DRAW_SUBPIXEL: x and y are 16.16 logical coordinates and may fall between pixels; samples the nearest pixel.
+ *   GW_DRAW_SMOOTH: bilinear sampling, smooth when scaled or rotated, with edges translucent by coverage. x and y are
+ *     still integers unless GW_DRAW_SUBPIXEL is set too.
+ * With neither flag: if the scales of source and target are both 1, drawing is the same as it was before ABI 2.1; if
+ * the scale of the target is greater than 1, each logical pixel is sampled once and drawn as one solid block.
+ * A source (an HD canvas) with a scale greater than 1 is always sampled at physical pixels. */
 #define GW_DRAW_SUBPIXEL (1u << 4)
 #define GW_DRAW_SMOOTH   (1u << 5)
-#define GW_COLOR_KEY  ((gw_color)0xFF00FF) /* 品红：画布、像素块里当作透明的颜色（经典档的画布上比较的是截成 RGB565 后的值） */
+#define GW_COLOR_KEY  ((gw_color)0xFF00FF) /* Magenta: the color treated as transparent in canvases and pixel blocks (on
+                                            * classic profile canvases the values are compared after truncation to
+                                            * RGB565) */
 
-#define GW_GRADIENT_HORIZONTAL (1u << 0) /* fill_gradient：从左到右变化；不写是从上到下 */
-#define GW_GRADIENT_DITHER     (1u << 1) /* fill_gradient：4×4 有序抖动，减轻经典档 RGB565 的色带；现代档不需要，忽略 */
+#define GW_GRADIENT_HORIZONTAL (1u << 0) /* fill_gradient: change from left to right; without it, from top to bottom */
+#define GW_GRADIENT_DITHER     (1u << 1) /* fill_gradient: 4x4 ordered dithering, reduces the RGB565 color banding of
+                                          * the classic profile; the modern profile does not need it and ignores it */
 
-/* 瓦片层的格子（draw_tile_layer 的 map，每格 16 位）：低 12 位 n 表示画瓦片图的第 n-1 帧，0 是空；另有翻转位。 */
+/* Cells of a tile layer (map of draw_tile_layer, 16 bits per cell): the low 12 bits n draw frame n-1 of the tile image,
+ * 0 is empty; there are also flip bits. */
 #define GW_TILE_INDEX  0x0FFFu
 #define GW_TILE_FLIP_X 0x1000u
 #define GW_TILE_FLIP_Y 0x2000u
-#define GW_TILES_WRAP  (1u << 0) /* draw_tile_layer：地图在两个方向上无限重复（循环卷动的背景） */
+#define GW_TILES_WRAP  (1u << 0) /* draw_tile_layer: the map repeats endlessly in both directions (looping scrolling
+                                  * backgrounds) */
 
-/* draw_tile_layer 的参数。全部填 0 再设 size、tiles、map、map_w、map_h，就是从目标的左上角起画整张地图。 */
+/* Parameters of draw_tile_layer. With everything 0 except size, tiles, map, map_w and map_h, the whole map is drawn
+ * starting at the top left corner of the target. */
 typedef struct gw_tile_layer {
-    uint32_t size;             /* sizeof(gw_tile_layer)；以后新的参数加在末尾 */
-    gw_handle tiles;           /* 瓦片图：每帧一块瓦片，瓦片的大小就是一帧的大小 */
-    const uint16_t *map;       /* map_w × map_h 个格子，按行存放 */
+    uint32_t size;             /* sizeof(gw_tile_layer); later parameters are added at the end */
+    gw_handle tiles;           /* Tile image: one tile per frame; the size of a tile is the size of a frame */
+    const uint16_t *map;       /* map_w x map_h cells, stored row by row */
     uint16_t map_w, map_h;
-    gw_rect dest;              /* 画在目标的这个矩形里（受绘制原点影响）；w 或 h 为 0 表示整个目标 */
-    int32_t scroll_x, scroll_y;/* dest 左上角对着地图上的哪个像素（卷动） */
-    const int16_t *line_scroll;/* 可选：dest 的每一行再加的横向偏移（dest.h 个），做波浪、视差、透视地面；NULL 表示没有 */
+    gw_rect dest;              /* The rectangle of the target to draw in (affected by the drawing origin); if w or h is
+                                * 0, the whole target */
+    int32_t scroll_x, scroll_y;/* The map pixel that is at the top left corner of dest (scrolling) */
+    const int16_t *line_scroll;/* Optional: an additional horizontal offset for each row of dest (dest.h entries), for
+                                * waves, parallax or a ground in perspective; NULL means none */
     uint32_t flags;            /* GW_TILES_WRAP */
 } gw_tile_layer;
 
-#define GW_BLEND_NONE  0u /* 直接覆盖 */
-#define GW_BLEND_ALPHA 1u /* 半透明 */
-#define GW_BLEND_ADD   2u /* 加亮（发光、火花） */
-#define GW_BLEND_MULTIPLY 3u /* 相乘（变暗、光照遮罩、染色）：白色不变，黑色变黑 */
+#define GW_BLEND_NONE  0u /* Overwrite */
+#define GW_BLEND_ALPHA 1u /* Translucent */
+#define GW_BLEND_ADD   2u /* Brighten (glow, sparks) */
+#define GW_BLEND_MULTIPLY 3u /* Multiply (darkening, light masks, tinting): white changes nothing, black gives black */
 
 typedef struct gw_image_info {
-    uint16_t width, height; /* 一帧的大小 */
+    uint16_t width, height; /* Size of one frame */
     uint16_t frames;
     uint16_t reserved;
 } gw_image_info;
 
-/* draw_image_ex 的参数。全部填 0 再设 size、x、y，就和 draw_image 一样画整帧。
- * 画法：从帧里取出 src 这一块，按 flags 翻转；块里的 (origin_x, origin_y) 这一点画在屏幕的 (x, y)，
- * 先绕这一点缩放，再绕它旋转。旋转缩放时按最近的像素取样，不做平滑。 */
+/* Parameters of draw_image_ex. With everything 0 except size, x and y, it draws the whole frame, like draw_image.
+ * How it is drawn: the block src is taken out of the frame and flipped according to flags; the point (origin_x,
+ * origin_y) of the block is placed at (x, y) on the screen, and the block is first scaled around that point, then
+ * rotated around it. Scaling and rotation sample the nearest pixel, without smoothing, unless flags has
+ * GW_DRAW_SMOOTH. */
 typedef struct gw_image_draw {
-    uint32_t size;              /* sizeof(gw_image_draw)；以后新的参数加在末尾 */
-    int32_t  x, y;              /* 原点在屏幕上的位置 */
-    gw_rect  src;               /* 只画帧里的这一块；w 或 h 为 0 表示整帧 */
-    int16_t  origin_x, origin_y;/* 原点在这一块里的位置（像素的左上角），(0, 0) 是块的左上角 */
-    gw_fixed scale_x, scale_y;  /* 16.16 的缩放倍数；0 表示不缩放（1.0），负数是镜像。小于 1/256 的不画，最大 256 */
-    int32_t  angle;             /* 旋转角度，一圈 4096，与 gw_sin / gw_cos 一致：原来朝右的图像转过后朝向
-                                 * (gw_cos(angle), gw_sin(angle))，在屏幕上（y 向下）是顺时针 */
-    uint32_t flags;             /* GW_FLIP_X、GW_FLIP_Y、GW_DRAW_TINT */
-    gw_color tint;              /* GW_DRAW_TINT 用的颜色 */
+    uint32_t size;              /* sizeof(gw_image_draw); later parameters are added at the end */
+    int32_t  x, y;              /* Position of the origin on the screen (16.16 with GW_DRAW_SUBPIXEL) */
+    gw_rect  src;               /* Draw only this block of the frame; if w or h is 0, the whole frame */
+    int16_t  origin_x, origin_y;/* Position of the origin in the block (the top left corner of a pixel); (0, 0) is the
+                                 * top left corner of the block */
+    gw_fixed scale_x, scale_y;  /* 16.16 scale factors; 0 means not scaled (1.0), negative values mirror. Nothing is
+                                 * drawn below 1/256; the maximum is 256 */
+    int32_t  angle;             /* Rotation angle, 4096 is a full turn, consistent with gw_sin / gw_cos: an image that
+                                 * faces right faces (gw_cos(angle), gw_sin(angle)) after the rotation, which is
+                                 * clockwise on the screen (y points down) */
+    uint32_t flags;             /* GW_FLIP_X, GW_FLIP_Y, GW_DRAW_* */
+    gw_color tint;              /* The color for GW_DRAW_TINT */
 } gw_image_draw;
 
-/* ---- 画面模式（ABI 2.1，docs/sdk-and-abi.md 的“档位”） ----
- * 游戏在 game.json 的 "screens" 里声明自己做了哪几层，系统取这台设备能用的最高一层（玩家可以在系统菜单里改成像素），
- * 游戏用 gw_info(GW_INFO_SCREEN_MODE) 读到它。模式只在开局时和系统菜单关闭后变（先换模式，再发 GW_EVENT_MENU_CLOSED），
- * 变了以后屏幕的大小（gw_width()、gw_height()）和倍数跟着变，屏幕上原来的画面按新的大小放大或缩小后保留。
- * 每个绘制目标（屏幕、画布）都有一个倍数：一个逻辑像素占几×几个物理像素。坐标、大小、裁剪区和绘制原点都是逻辑的，
- * 渲染器按目标的倍数换成物理像素。
- *   GW_SCREEN_PIXEL：一般，默认。屏幕是 gw_width() × 240，倍数 1，显示时整数放大。
- *   GW_SCREEN_HD：高清。屏幕的逻辑大小不变，按屏幕的物理像素画。倍数是屏幕高 ÷ 240（宽度放不下时是屏幕宽 ÷ 画面宽），
- *     可以是小数（ABI 2.5，GW_INFO_SCALE；1080 行的屏是 4.5）：逻辑坐标 v 落在物理像素 round(v × 倍数) 的边上。
- *     原来的绘制每个逻辑像素画成一整块（小数倍数时块一宽一窄，相邻的不留缝）；fill_shape、GW_DRAW_SUBPIXEL、
- *     GW_DRAW_SMOOTH、高清的画布按物理像素画，所以可以一样一样地换成高清的画法。
- *   GW_SCREEN_NATIVE：原生，按屏幕的比例另排的一版（ABI 2.16）。屏幕是这一档的画布：4:3 是 640×480，3:2 是 720×480，
- *     16:9 是 853×480（GW_NATIVE_HEIGHT 高），游戏按宽度分三种排版；倍数是画布放大到屏幕的倍数（不小于 1，可以是小数，
- *     GW_INFO_SCALE），画法同高清，放不满的部分留黑边。系统在游戏做了的档（game.json 的 "screens"）里取占屏幕最多的一档，
- *     画布放不进屏幕的档不用（docs/sdk-and-abi.md 的“原生按屏幕比例排版”）。
- * 高清图像（ABI 2.2，素材 NAME@2x.png，gwa.h 的 GWA_IMAGE_RGBA_MAGIC）的大小是逻辑的（image_info 照常），总按物理像素取样，
- * 边缘按 alpha 平滑：在物理像素上放大画（目标的倍数乘这次画的缩放大于 1）时用本机密度的一份，否则用 1 倍的；
- * 它不能当瓦片地图、瓦片层和字体用（画不出来）。 */
+/* ---- Screen modes (ABI 2.1, docs/sdk-and-abi.md) ----
+ * A game declares in "screens" in game.json which layers it provides. The system uses the highest layer that works on
+ * this device (the player can switch to pixel in the system menu), and the game reads it with
+ * gw_info(GW_INFO_SCREEN_MODE). The mode changes only at the start of the game and after the system menu closes (the
+ * mode is switched first, then GW_EVENT_MENU_CLOSED is sent). When it changes, the size of the screen (gw_width(),
+ * gw_height()) and the scale change with it, and the picture that was on the screen is kept, enlarged or reduced to the
+ * new size.
+ * Every drawing target (the screen or a canvas) has a scale: one logical pixel covers scale x scale physical pixels.
+ * Coordinates, sizes, the clip rectangle and the drawing origin are all logical; the renderer converts them to physical
+ * pixels with the scale of the target.
+ *   GW_SCREEN_PIXEL: pixel, the default. The screen is gw_width() x 240, the scale is 1, and it is enlarged by a whole
+ *     number for display.
+ *   GW_SCREEN_HD: hd. The logical size of the screen stays the same, and drawing uses the physical pixels of the
+ *     screen. The scale is screen height / 240 (or screen width / picture width when the width would not fit) and can
+ *     be fractional (ABI 2.5, GW_INFO_SCALE; 4.5 on a 1080-line screen): the logical coordinate v lies on the edge of
+ *     physical pixel round(v * scale). The original drawing functions draw each logical pixel as one solid block (with
+ *     a fractional scale some blocks are one pixel wider than others, with no gaps between neighbors); fill_shape,
+ *     GW_DRAW_SUBPIXEL, GW_DRAW_SMOOTH and HD canvases draw at physical pixels, so a game can be moved to HD drawing
+ *     one thing at a time.
+ *   GW_SCREEN_NATIVE: native, a version with its own layout for the aspect ratio of the screen (ABI 2.16). The screen
+ *     is the canvas of that ratio: 640x480 for 4:3, 720x480 for 3:2, 853x480 for 16:9 (GW_NATIVE_HEIGHT high); the game
+ *     has three layouts, chosen by width. The scale is the factor that enlarges the canvas to the screen (at least 1,
+ *     can be fractional, GW_INFO_SCALE); drawing works as in hd, and the area the canvas does not fill is left black.
+ *     Of the ratios the game provides ("screens" in game.json), the system uses the one that covers the most of the
+ *     screen; a ratio whose canvas does not fit on the screen is not used (docs/sdk-and-abi.md).
+ * HD images (ABI 2.2, asset NAME@2x.png, GWA_IMAGE_RGBA_MAGIC in gwa.h) have a logical size (image_info works as
+ * usual), are always sampled at physical pixels, and have edges smoothed by alpha. When one is drawn enlarged in
+ * physical pixels (the scale of the target times the scaling of this draw is greater than 1), the copy at the density
+ * of this device is used, otherwise the 1x copy. They cannot be used for tile maps, tile layers or fonts (nothing is
+ * drawn). */
 #define GW_SCREEN_PIXEL  0u
 #define GW_SCREEN_HD     1u
 #define GW_SCREEN_NATIVE 2u
 
-/* 原生模式的画布（ABI 2.16）：高都是 480，宽按比例。 */
+/* Canvases of native mode (ABI 2.16): the height is always 480, the width follows the ratio. */
 #define GW_NATIVE_HEIGHT    480u
 #define GW_NATIVE_WIDTH_4_3  640u
 #define GW_NATIVE_WIDTH_3_2  720u
 #define GW_NATIVE_WIDTH_16_9 853u
 
-/* fill_shape 的形状。坐标都是 16.16 的逻辑坐标，受绘制原点影响。 */
-#define GW_SHAPE_RECT     0u /* 圆角矩形：左上角 (x0, y0)，右下角 (x1, y1)，圆角半径 radius（0 是直角，最大取短边的一半） */
-#define GW_SHAPE_CIRCLE   1u /* 圆：圆心 (x0, y0)，半径 radius */
-#define GW_SHAPE_LINE     2u /* 线段：从 (x0, y0) 到 (x1, y1)，宽 2 × radius，两头是半圆 */
-#define GW_SHAPE_TRIANGLE 3u /* 三角形：(x0, y0)、(x1, y1)、(x2, y2)，顶点顺序不限 */
+/* Shapes for fill_shape. All coordinates are 16.16 logical coordinates and are affected by the drawing origin. */
+#define GW_SHAPE_RECT     0u /* Rounded rectangle: top left (x0, y0), bottom right (x1, y1), corner radius given by
+                              * radius (0 gives square corners, the maximum is half of the shorter side) */
+#define GW_SHAPE_CIRCLE   1u /* Circle: center (x0, y0), radius given by radius */
+#define GW_SHAPE_LINE     2u /* Line segment: from (x0, y0) to (x1, y1), 2 * radius wide, with semicircular ends */
+#define GW_SHAPE_TRIANGLE 3u /* Triangle: (x0, y0), (x1, y1), (x2, y2), in any vertex order */
 
-/* fill_shape 的填充：单色，或两种颜色之间的渐变（颜色和透明度一起渐变，输出时加有序抖动，没有色带）。 */
-#define GW_PAINT_SOLID  0u /* color0、fade0 */
-#define GW_PAINT_LINEAR 1u /* 线性渐变：(gx0, gy0) 处是 color0、fade0，(gx1, gy1) 处是 color1、fade1，两端以外保持端点的值 */
-#define GW_PAINT_RADIAL 2u /* 径向渐变：圆心 (gx0, gy0) 处是 color0、fade0，离圆心 gx1（半径）及更远处是 color1、fade1 */
+/* Fills for fill_shape: a single color, or a gradient between two colors (color and transparency change together; the
+ * output is dithered in an ordered pattern, so there is no banding). */
+#define GW_PAINT_SOLID  0u /* color0, fade0 */
+#define GW_PAINT_LINEAR 1u /* Linear gradient: color0, fade0 at (gx0, gy0) and color1, fade1 at (gx1, gy1); beyond both
+                            * ends the end values are kept */
+#define GW_PAINT_RADIAL 2u /* Radial gradient: color0, fade0 at the center (gx0, gy0); color1, fade1 at the distance gx1
+                            * (the radius) from the center and beyond */
 
-/* 曲线：把 0 到 1 的进度 t 换成 0 到 1 的权重。 */
+/* Curves: turn a progress t from 0 to 1 into a weight from 0 to 1. */
 #define GW_CURVE_LINEAR   0u /* t */
-#define GW_CURVE_SMOOTH   1u /* t²(3 − 2t)，两头平缓 */
-#define GW_CURVE_EASE_OUT 2u /* 1 − (1 − t)²，先快后慢 */
-#define GW_CURVE_EASE_IN  3u /* t²，先慢后快 */
+#define GW_CURVE_SMOOTH   1u /* t * t * (3 - 2t), gentle at both ends */
+#define GW_CURVE_EASE_OUT 2u /* 1 - (1 - t) * (1 - t), fast, then slow */
+#define GW_CURVE_EASE_IN  3u /* t * t, slow, then fast */
 
-/* fill_shape 的参数。全部填 0 再设 size、kind、坐标和颜色，就是一个黑色、不透明、边缘抗锯齿的实心形状。
- * 每个物理像素按它的中心到形状边界的距离算覆盖率：
- *   feather 为 0：边界两侧各半个物理像素内线性过渡（抗锯齿）；
- *   feather 大于 0：从边界往里 feather 这么宽的一圈由 0 过渡到完全覆盖，按 edge_curve 的曲线（柔边；圆的 feather
- *     等于半径时是一团中间最亮、向外淡出的光）。
- *   stroke 大于 0 时只画边界往里 stroke 这么宽的一圈（边框），里外两侧都按上面的规则过渡。
- * 颜色由 paint 给出，按 paint_curve 的曲线插值；这个像素的透明度 = 覆盖率 × (255 − fade) / 255，再按当前的混合方式和
- * 不透明度画（GW_BLEND_NONE 时按透明度盖上去，完全覆盖、不透明的像素直接写）。 */
+/* Parameters of fill_shape. With everything 0 except size, kind, the coordinates and the color, it is a solid, opaque
+ * shape with antialiased edges (black if the color is 0 too).
+ * The coverage of each physical pixel is computed from the distance of its center to the edge of the shape:
+ *   feather is 0: a linear transition within half a physical pixel on each side of the edge (antialiasing);
+ *   feather is greater than 0: in a ring of width feather, from the edge inwards, the coverage goes from 0 to full
+ *     along the curve edge_curve (a soft edge; a circle whose feather equals its radius is a glow, brightest in the
+ *     middle and fading outwards).
+ *   stroke is greater than 0: only a ring of width stroke, from the edge inwards, is drawn (a border); its inner and
+ *     outer sides both follow the rules above.
+ * The color is given by paint and interpolated along the curve paint_curve. The opacity of the pixel is
+ * coverage * (255 - fade) / 255; it is then drawn with the current blend mode and opacity (with GW_BLEND_NONE it is
+ * laid over with that opacity, and fully covered, opaque pixels are written directly). */
 typedef struct gw_shape {
-    uint32_t size;          /* sizeof(gw_shape)；以后新的参数加在末尾 */
+    uint32_t size;          /* sizeof(gw_shape); later parameters are added at the end */
     uint8_t  kind;          /* GW_SHAPE_* */
     uint8_t  paint;         /* GW_PAINT_* */
-    uint8_t  edge_curve;    /* 柔边的曲线（GW_CURVE_*） */
-    uint8_t  paint_curve;   /* 渐变的曲线（GW_CURVE_*） */
+    uint8_t  edge_curve;    /* Curve of the soft edge (GW_CURVE_*) */
+    uint8_t  paint_curve;   /* Curve of the gradient (GW_CURVE_*) */
     gw_fixed x0, y0, x1, y1, x2, y2;
     gw_fixed radius;
-    gw_fixed stroke;        /* 0：填满；大于 0：只画这么宽的边框 */
-    gw_fixed feather;       /* 柔边的宽度；0：一个物理像素的抗锯齿 */
+    gw_fixed stroke;        /* 0: filled; greater than 0: draw only a border of this width */
+    gw_fixed feather;       /* Width of the soft edge; 0: antialiasing over one physical pixel */
     gw_color color0, color1;
-    uint8_t  fade0, fade1;  /* 透明度：0 不透明，255 全透明（全部填 0 就是不透明） */
+    uint8_t  fade0, fade1;  /* Transparency: 0 is opaque, 255 is fully transparent (so all zeros means opaque) */
     uint8_t  reserved[2];
-    gw_fixed gx0, gy0, gx1, gy1; /* 渐变的位置（见 GW_PAINT_*） */
+    gw_fixed gx0, gy0, gx1, gy1; /* Position of the gradient (see GW_PAINT_*) */
 } gw_shape;
 
-/* draw_text_ex 的参数。全部填 0 再设 size、x、y、color，就是不带阴影和描边的文字。 */
-#define GW_TEXT_SHADOW  0x1u /* 先在 (shadow_x, shadow_y) 处用 shadow 的颜色画一遍（有描边时连描边一起） */
-#define GW_TEXT_OUTLINE 0x2u /* 每个字形外面描一圈 outline 的颜色 */
+/* Parameters of draw_text_ex. With everything 0 except size, x, y and color, it is text without shadow or outline. */
+#define GW_TEXT_SHADOW  0x1u /* First draw the text once in the color shadow, offset by (shadow_x, shadow_y) (together
+                              * with the outline if there is one) */
+#define GW_TEXT_OUTLINE 0x2u /* Draw a ring in the color outline around each glyph */
 typedef struct gw_text_draw {
-    uint32_t size;          /* sizeof(gw_text_draw)；以后新的参数加在末尾 */
-    gw_fixed x, y;          /* 第一行行顶的左端，16.16 的逻辑坐标，受绘制原点影响 */
+    uint32_t size;          /* sizeof(gw_text_draw); later parameters are added at the end */
+    gw_fixed x, y;          /* Left end of the top of the first line, 16.16 logical coordinates, affected by the drawing
+                             * origin */
     gw_color color;
-    uint32_t flags;         /* GW_TEXT_SHADOW、GW_TEXT_OUTLINE */
-    gw_color shadow;        /* 阴影的颜色 */
-    gw_fixed shadow_x, shadow_y; /* 阴影相对文字的偏移（16.16 的逻辑像素）；都是 0 时是 (1, 1) */
-    gw_color outline;       /* 描边的颜色 */
-    gw_fixed outline_width; /* 描边的宽度（16.16 的逻辑像素）；0 时是 1。按目标的倍数换成物理像素、四舍五入，
-                             * 1 到 8 个物理像素：字形外面这么远以内的像素取附近覆盖率的最大值 */
+    uint32_t flags;         /* GW_TEXT_SHADOW, GW_TEXT_OUTLINE */
+    gw_color shadow;        /* Color of the shadow */
+    gw_fixed shadow_x, shadow_y; /* Offset of the shadow from the text (16.16 logical pixels); if both are 0, it is
+                                  * (1, 1) */
+    gw_color outline;       /* Color of the outline */
+    gw_fixed outline_width; /* Width of the outline (16.16 logical pixels); 0 means 1. Converted to physical pixels with
+                             * the scale of the target and rounded, 1 to 8 physical pixels: a pixel within this distance
+                             * of a glyph takes the maximum coverage found within the distance */
 } gw_text_draw;
 
 typedef struct gw_gfx_api {
@@ -210,402 +258,525 @@ typedef struct gw_gfx_api {
     void (*clear)(gw_color color);
     void (*fill_rect)(gw_rect rect, gw_color color);
     void (*set_clip)(gw_rect rect);
-    /* 调色板：256 色，0 号色透明。 */
+    /* Palette: 256 colors; color 0 is transparent. */
     void (*set_palette)(const gw_color *colors, uint32_t first, uint32_t count);
-    /* 画索引图（精灵或瓦片）中的一帧，(x, y) 是左上角。0 号色透明。flags 见 GW_FLIP_*。 */
+    /* Draw one frame of an indexed image (sprite or tile); (x, y) is the top left corner. Color 0 is transparent. For
+     * flags see GW_FLIP_*. */
     void (*draw_image)(gw_handle image, uint32_t frame, int32_t x, int32_t y, uint32_t flags);
-    /* 画 ASCII 文字，背景透明，'\n' 换行。font 为 0 时用系统字体（GW_FONT_*），GW_FONT_LARGE 是大号的系统字体。
-     * font 是字体资源（gwa.h 的 GWA_TYPE_FONT）时，text 按 UTF-8 解码，每个字符按它自己的宽度前进；
-     * 字体里没有的字符画一个空心框；不合法的 UTF-8 字节按一个没有的字符处理。
-     * font 是图像资源时用它当等宽字体：字符 c 画第 c - first_char 帧（见 gwa.h），
-     * 帧里非 0 的像素都画成 color；每个字符前进一帧的宽度，'\n' 下移一帧的高度；字体里没有的字符只前进不画。
-     * font 不是有效的图像时用系统字体。
-     * font 是平滑字（ABI 2.3，gwa.h 的 GWA_TYPE_TFONT）时和 draw_text_ex 一样画，(x, y) 是第一行行顶的左端。 */
+    /* Draw ASCII text on a transparent background; '\n' starts a new line. With font 0 it uses the system font
+     * (GW_FONT_*); GW_FONT_LARGE is the large system font.
+     * If font is a font asset (GWA_TYPE_FONT in gwa.h), text is decoded as UTF-8 and each character advances by its own
+     * width; a character that is not in the font is drawn as a hollow box; an invalid UTF-8 byte is treated as one
+     * missing character.
+     * If font is an image asset, it is used as a monospaced font: character c draws frame c - first_char (see gwa.h),
+     * and all nonzero pixels of the frame are drawn in color; each character advances by the width of a frame, and '\n'
+     * moves down by the height of a frame; a character that is not in the font advances without drawing.
+     * If font is not a valid image, the system font is used.
+     * If font is a smooth text font (ABI 2.3, GWA_TYPE_TFONT in gwa.h), it draws like draw_text_ex; (x, y) is the left
+     * end of the top of the first line. */
     void (*draw_text)(gw_handle font, int32_t x, int32_t y, const char *text, gw_color color);
-    /* 画瓦片地图：map 有 map_w × map_h 个字节，按行存放；值为 0 表示空，值 n 画 tiles 的第 n-1 帧。
-     * 每块瓦片的大小等于 tiles 一帧的大小，(x, y) 是地图左上角。 */
+    /* Draw a tile map: map has map_w x map_h bytes, stored row by row; a value of 0 is empty, a value n draws frame n-1
+     * of tiles. The size of each tile is the size of one frame of tiles; (x, y) is the top left corner of the map. */
     void (*draw_tiles)(gw_handle tiles, const uint8_t *map, uint32_t map_w, uint32_t map_h,
                        int32_t x, int32_t y);
 
-    /* 绘制原点：之后每个绘制操作的坐标都加上 (x, y)，用来做镜头和震屏。clear 和裁剪区不受影响（裁剪区始终是屏幕坐标）。
-     * 默认 (0, 0)；游戏启动时复位，之后一直保持到下一次设置。 */
+    /* Drawing origin: (x, y) is added to the coordinates of every drawing operation from now on; use it for cameras and
+     * screen shake. clear and the clip rectangle are not affected (the clip rectangle is always in screen coordinates).
+     * The default is (0, 0). It is reset when the game starts and then stays until it is set again. */
     void (*set_origin)(int32_t x, int32_t y);
-    /* 混合方式（GW_BLEND_*）和不透明度 alpha（0–255）：对之后的矩形、图元、图像、瓦片和文字生效，clear 不受影响。
-     * 红、绿、蓝各自计算。经典档在 RGB565 的分量上算，不透明度换算成 0..32 的权重 a = (alpha + 4) >> 3：
-     *   GW_BLEND_ALPHA：(新颜色 × a + 原来的颜色 × (32 − a)) >> 5
-     *   GW_BLEND_ADD：  原来的颜色 + ((新颜色 × a) >> 5)，超出最大值时取最大值
-     *   GW_BLEND_MULTIPLY：先算积 m = (原来的颜色 × (新颜色 + 1)) >> 5（绿是 >> 6），
-     *                  再 (m × a + 原来的颜色 × (32 − a)) >> 5
-     * 现代档在 8 位分量上算，权重 a = alpha + (alpha >> 7)（0..256），公式同上，把 32 换成 256、>> 5 换成 >> 8，
-     * 相乘的积是 (原来的颜色 × (新颜色 + 1)) >> 8。
-     * 默认 GW_BLEND_NONE（直接覆盖，alpha 不起作用）；游戏启动时复位，之后一直保持到下一次设置。 */
+    /* Blend mode (GW_BLEND_*) and opacity alpha (0-255): apply to the rectangles, primitives, images, tiles and text
+     * drawn from now on; clear is not affected.
+     * Red, green and blue are computed separately; new is the color being drawn, old is the color already there. The
+     * classic profile computes on RGB565 components, with the opacity converted to a weight a = (alpha + 4) >> 3 in
+     * 0..32:
+     *   GW_BLEND_ALPHA:    (new * a + old * (32 - a)) >> 5
+     *   GW_BLEND_ADD:      old + ((new * a) >> 5), limited to the maximum value
+     *   GW_BLEND_MULTIPLY: first the product m = (old * (new + 1)) >> 5 (>> 6 for green),
+     *                      then (m * a + old * (32 - a)) >> 5
+     * The modern profile computes on 8-bit components with the weight a = alpha + (alpha >> 7) (0..256); the formulas
+     * are the same with 32 replaced by 256 and >> 5 replaced by >> 8, and the product for multiply is
+     * (old * (new + 1)) >> 8.
+     * The default is GW_BLEND_NONE (overwrite; alpha has no effect). It is reset when the game starts and then stays
+     * until it is set again. */
     void (*set_blend)(uint32_t mode, uint32_t alpha);
-    /* 线段，1 像素宽，两个端点都画。 */
+    /* Line segment, 1 pixel wide; both end points are drawn. */
     void (*draw_line)(int32_t x0, int32_t y0, int32_t x1, int32_t y1, gw_color color);
-    /* 矩形框，1 像素宽，画在 rect 的最外一圈像素上。 */
+    /* Rectangle outline, 1 pixel wide, drawn on the outermost ring of pixels of rect. */
     void (*draw_rect)(gw_rect rect, gw_color color);
-    /* 圆：圆心是像素 (cx, cy)，半径 r 个像素（直径 2r + 1；r 为 0 是一个点，负数不画）。fill 非 0 时填满，否则只画圆周。 */
+    /* Circle: the center is pixel (cx, cy), the radius is r pixels (diameter 2r + 1; r = 0 is a single dot, a negative
+     * r draws nothing). If fill is nonzero it is filled, otherwise only the circumference is drawn. */
     void (*draw_circle)(int32_t cx, int32_t cy, int32_t r, gw_color color, uint32_t fill);
-    /* 实心三角形。顶点是像素的左上角，像素中心落在三角形里的才画；共用一条边的两个三角形不会重画也不会漏画。 */
+    /* Solid triangle. The vertices are the top left corners of pixels, and a pixel is drawn only if its center is
+     * inside the triangle; two triangles that share an edge draw no pixel twice and miss none. */
     void (*fill_triangle)(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, gw_color color);
-    /* 查询图像一帧的宽、高和帧数。成功返回 0；image 不是有效的图像时返回 -1，info 不变。 */
+    /* Get the width and height of a frame of an image, and the number of frames. Returns 0 on success; if image is not
+     * a valid image, returns -1 and leaves info unchanged. */
     int32_t (*image_info)(gw_handle image, gw_image_info *info);
-    /* 按 draw 里的参数画图像的一帧：只画一部分、缩放、旋转、翻转、染成一种颜色（见 gw_image_draw）。 */
+    /* Draw one frame of an image with the parameters in draw: only a part, scaled, rotated, flipped, or in a single
+     * color (see gw_image_draw). */
     void (*draw_image_ex)(gw_handle image, uint32_t frame, const gw_image_draw *draw);
 
-    /* 离屏画布：绘制目标，像素格式和屏幕相同（经典档 RGB565，现代档 32 位），
-     * 从游戏的堆里分配 8 + width × height × 每像素字节数（2 或 4，按 8 向上取整）字节。
-     * 新建时是全黑的；失败（大小不对、堆不够、已有 16 个）返回 0。画布句柄不是资源句柄，只能用在下面几个函数里。
-     * 用途：把不常变的背景画一次反复用，或者先画进画布再整块半透明、缩放、旋转地画出来。游戏读不回它的像素。 */
+    /* Off-screen canvas: a drawing target with the same pixel format as the screen (RGB565 on the classic profile, 32
+     * bits on the modern profile). It takes 8 + width x height x bytes per pixel (2 or 4; rounded up to a multiple of
+     * 8) bytes of the game's heap.
+     * A new canvas is all black. Returns 0 on failure (invalid size, not enough heap, or there are already 16
+     * canvases). A canvas handle is not a resource handle and can only be used with the functions below.
+     * Uses: draw a background that rarely changes once and use it again and again, or draw into a canvas first and then
+     * draw all of it translucent, scaled or rotated. The game cannot read its pixels back. */
     gw_handle (*canvas_create)(uint32_t width, uint32_t height);
     void (*canvas_free)(gw_handle canvas);
-    /* 之后的绘制画进这块画布（0 是屏幕）。切换时裁剪区复位成整个目标；绘制原点、混合方式和调色板不变。
-     * 每帧的 RENDER 结束时系统自动切回屏幕。不是有效画布的句柄当作 0。 */
+    /* Drawing from now on goes into this canvas (0 is the screen). Switching resets the clip rectangle to the whole
+     * target; the drawing origin, blend mode and palette do not change.
+     * When the RENDER of each frame ends, the system switches back to the screen. A handle that is not a valid canvas
+     * is treated as 0. */
     void (*set_target)(gw_handle canvas);
-    /* 把画布画到当前目标上，参数和 draw_image_ex 相同（canvas 只有一帧；GW_DRAW_KEYED 时品红色透明）。
-     * 画布不能画到它自己上面（这时什么都不画）。 */
+    /* Draw a canvas onto the current target; the parameters are the same as for draw_image_ex (a canvas has only one
+     * frame; with GW_DRAW_KEYED magenta is transparent). A canvas cannot be drawn onto itself (nothing is drawn). */
     void (*draw_canvas)(gw_handle canvas, const gw_image_draw *draw);
-    /* 把游戏自己算出的一块像素（width × height 个 gw_color，按行存放）画到当前目标上，参数和 draw_image_ex 相同。
-     * 程序生成的纹理、等离子之类的效果用它；有 GPU 的设备上整块上传。 */
+    /* Draw a block of pixels computed by the game (width x height values of gw_color, stored row by row) onto the
+     * current target; the parameters are the same as for draw_image_ex. Use it for procedural textures, plasma and
+     * similar effects; on devices with a GPU the whole block is uploaded at once. */
     void (*draw_pixels)(const gw_color *pixels, uint32_t width, uint32_t height, const gw_image_draw *draw);
-    /* 渐变：从 from 到 to 填满 rect（GW_GRADIENT_*）。每一行（横向时每一列）的颜色按 8 位分量线性插值、四舍五入。
-     * 经典档再截成 RGB565，GW_GRADIENT_DITHER 时截断前加 4×4 有序抖动的阈值（按目标上的坐标），两端的颜色可能差一级。 */
+    /* Gradient: fill rect with colors going from "from" to "to" (GW_GRADIENT_*). The color of each row (each column
+     * when horizontal) is interpolated linearly in 8-bit components and rounded.
+     * The classic profile then truncates it to RGB565; with GW_GRADIENT_DITHER a 4x4 ordered dithering threshold (by
+     * the coordinates on the target) is added before truncation, and the colors at the two ends may be off by one
+     * level. */
     void (*fill_gradient)(gw_rect rect, gw_color from, gw_color to, uint32_t flags);
-    /* 画一层瓦片地图（见 gw_tile_layer）：16 位的格子带翻转，可以循环卷动，可以逐行横向偏移。
-     * 0 号色透明；按当前的混合方式画。 */
+    /* Draw one tile map layer (see gw_tile_layer): 16-bit cells that can be flipped; the map can scroll in a loop, and
+     * each row can have its own horizontal offset.
+     * Color 0 is transparent; it is drawn with the current blend mode. */
     void (*draw_tile_layer)(const gw_tile_layer *layer);
-    /* 文字用 font 画出来有多宽（最长的一行，像素），规则与 draw_text 相同。居中、右对齐、换行时量宽度用。
-     * 平滑字是 text_width_ex 向上取整。 */
+    /* How wide the text is when drawn with font (the longest line, in pixels), by the same rules as draw_text. Use
+     * it to measure text for centering, right alignment and line breaks. For smooth text it is text_width_ex rounded
+     * up. */
     int32_t (*text_width)(gw_handle font, const char *text);
 
-    /* ---- ABI 2.1：高清的画法 ---- */
-    /* 高清的离屏画布：逻辑大小 width × height，倍数是高于像素那一层画面的倍数（GW_INFO_SCALE），逻辑像素数不超过 853 × 480。倍数大于 1 时不占游戏的堆，
-     * 从系统另一块 32MB 的内存里分配（不够时返回 0）；密度为 1 的设备（G&W）上和 canvas_create 一样从游戏的堆里分配。
-     * 画进去的东西按物理像素保存；画到别的目标上时按物理像素取样（见 GW_DRAW_SMOOTH）。离屏合成、泛光用。 */
+    /* ---- ABI 2.1: HD drawing ---- */
+    /* HD off-screen canvas: the logical size is width x height, and the scale is that of the layer above pixel
+     * (GW_INFO_SCALE). If the scale is greater than 1, it can have at most 853 x 480 logical pixels in total.
+     * On the modern profile it does not use the game's heap but a separate 32 MB of system memory (returns 0 if there
+     * is not enough left); on the classic profile (always the case on G&W) it is allocated from the game's heap, like
+     * canvas_create.
+     * What is drawn into it is stored at physical pixels; drawing it onto another target samples at physical pixels
+     * (see GW_DRAW_SMOOTH). Use it for off-screen compositing and bloom. */
     gw_handle (*canvas_create_hd)(uint32_t width, uint32_t height);
-    /* 画一个抗锯齿、可以有柔边和渐变的形状（见 gw_shape），按当前目标的物理像素画。 */
+    /* Draw an antialiased shape, which can have a soft edge and a gradient (see gw_shape), at the physical pixels of
+     * the current target. */
     void (*fill_shape)(const gw_shape *shape);
-    /* 把画布整块模糊：横竖各做三次盒式模糊（近似高斯），半径 radius 是 16.16 的逻辑像素（按画布的倍数换成物理像素，
-     * 四舍五入，最大 64 个物理像素；0 时不变）。边缘外按最边上的像素延伸。泛光：亮的部分画进一块小画布，模糊后
-     * 用 GW_DRAW_SMOOTH 放大、加亮画回去。 */
+    /* Blur a whole canvas: three box blurs in each direction, horizontal and vertical (close to a Gaussian blur).
+     * radius is in 16.16 logical pixels (converted to physical pixels with the scale of the canvas and rounded, at most
+     * 64 physical pixels; 0 changes nothing). Outside the edges, the outermost pixels are extended. Bloom: draw the
+     * bright parts into a small canvas, blur it, then draw it back enlarged with GW_DRAW_SMOOTH and brightening. */
     void (*canvas_blur)(gw_handle canvas, gw_fixed radius);
 
-    /* ---- ABI 2.3：平滑字 ---- */
-    /* 用平滑字（gwa.h 的 GWA_TYPE_TFONT）写 UTF-8 文字，可以带阴影和描边（见 gw_text_draw）。
-     * 每个字符按自己的前进宽度（16.16 的逻辑像素，和密度无关）往右走，'\n' 回到行首、往下走一个行高；
-     * 没有的字符画一个空心框。字形按目标的物理像素画：倍数是 d 时用 d 倍的字形，字体里没有 d 倍的就把 1 倍的
-     * 每个像素放大成 d × d 块；原生模式和像素模式的倍数是 1。笔的位置换成物理像素时四舍五入。
-     * 字形的每个像素按覆盖率和当前的混合方式、不透明度画（规则同 fill_shape）。
-     * font 不是平滑字时按 draw_text 画：坐标取整，不画阴影和描边。 */
+    /* ---- ABI 2.3: smooth text ---- */
+    /* Draw UTF-8 text with a smooth text font (GWA_TYPE_TFONT in gwa.h), optionally with a shadow and an outline (see
+     * gw_text_draw).
+     * Each character moves to the right by its own advance width (16.16 logical pixels, independent of the density);
+     * '\n' goes back to the start of the line and down by one line height; a character that is not in the font is drawn
+     * as a hollow box.
+     * Glyphs are drawn at the physical pixels of the target. At scale 1 the 1x glyphs are used; at a greater scale the
+     * glyphs are drawn from the outlines in the font at exactly that scale. If the font has no outlines, a whole-number
+     * scale d enlarges each pixel of the 1x glyphs to a d x d block, and a fractional scale draws the 1x glyphs without
+     * enlarging them. The pen position is rounded to physical pixels.
+     * Each pixel of a glyph is drawn by its coverage and the current blend mode and opacity (the same rules as
+     * fill_shape).
+     * If font is not a smooth text font, it draws like draw_text: the coordinates are rounded down to whole numbers,
+     * and shadow and outline are not drawn. */
     void (*draw_text_ex)(gw_handle font, const char *text, const gw_text_draw *draw);
-    /* 平滑字的文字最长一行有多宽（16.16 的逻辑像素）：前进宽度之和，各密度相同。
-     * font 不是平滑字时是 text_width 乘 65536。 */
+    /* Width of the longest line of smooth text (16.16 logical pixels): the sum of the advance widths, the same at every
+     * density. If font is not a smooth text font, it is text_width times 65536. */
     gw_fixed (*text_width_ex)(gw_handle font, const char *text);
 } gw_gfx_api;
 
-/* 系统字体：等宽，每个字符占 6×8 像素（字形 5×7）。 */
+/* System font: monospaced, 6x8 pixels per character (the glyphs are 5x7). */
 #define GW_FONT_WIDTH  6
 #define GW_FONT_HEIGHT 8
-/* 系统的大号字体，等宽，每个字符占 12×16 像素（同样的字形平滑放大）。作为 draw_text 的 font 传入。 */
+/* Large system font: monospaced, 12x16 pixels per character (the same glyphs, enlarged smoothly). Pass it as font to
+ * draw_text. */
 #define GW_FONT_LARGE        0xFFFF0001u
 #define GW_FONT_LARGE_WIDTH  12
 #define GW_FONT_LARGE_HEIGHT 16
 
 typedef struct gw_input_api {
     uint32_t size;
-    uint32_t (*held)(void);      /* 当前按住的按键 */
-    uint32_t (*pressed)(void);   /* 本帧刚按下的按键 */
-    uint32_t (*released)(void);  /* 本帧刚松开的按键 */
-    /* ABI 2.12：震动。从这一帧起按 strength（0–255，0 是停）震 frames 帧，到了自己停；frames 最多 GW_RUMBLE_MAX_FRAMES，
-     * 多的按它算。再调一次就换成新的强度和帧数。没有马达的设备、玩家在设置里关了震动时不起作用，调用前不用查询；
-     * 打开系统菜单、休眠和退出游戏时系统把它停掉。只影响手感，不得影响游戏逻辑。要一直震（引擎、蓄力）就每帧再调一次。 */
+    uint32_t (*held)(void);      /* Buttons held down now */
+    uint32_t (*pressed)(void);   /* Buttons that went down in this frame */
+    uint32_t (*released)(void);  /* Buttons that were released in this frame */
+    /* ABI 2.12: rumble. Starting with this frame, rumbles with strength (0-255, 0 stops) for this many frames, then
+     * stops by itself; frames is at most GW_RUMBLE_MAX_FRAMES, and larger values are treated as that. Another call
+     * replaces the strength and the number of frames. It has no effect on a device without a motor or when the player
+     * has turned rumble off in the settings, so there is no need to check before calling. The system stops it when the
+     * system menu opens, when the device goes to sleep and when the game exits. It is only for feel and must not affect
+     * game logic. For continuous rumble (an engine, charging up), call it again every frame. */
     void (*rumble)(uint32_t strength, uint32_t frames);
-    /* ABI 2.13：席位 seat（0–7）的逻辑按键，三种状态同上。对局（gw_match_api）里每个席位一份；单机时 0 号席位就是本机，
-     * 其余是 0。held、pressed、released 总是 0 号席位的。对局中 START 位总是 0（START 归系统），CPU 和已离开的席位是 0。 */
+    /* ABI 2.13: logical buttons of one seat (0-7), with the same three states as above. In a match (gw_match_api) every
+     * seat has its own buttons; in single player seat 0 is this device and the others are 0. held, pressed and released
+     * are always those of seat 0. In a match the START bit is always 0 (START belongs to the system), and seats of the
+     * CPU or of players who left are 0. */
     uint32_t (*seat_held)(uint32_t seat);
     uint32_t (*seat_pressed)(uint32_t seat);
     uint32_t (*seat_released)(uint32_t seat);
 } gw_input_api;
 
-#define GW_RUMBLE_MAX_FRAMES 120u /* 一次最多震 2 秒（60 帧每秒）：游戏忘了停也不会一直震 */
+#define GW_RUMBLE_MAX_FRAMES 120u /* At most 2 seconds per call (at 60 frames per second): a game that forgets to stop
+                                   * it does not rumble forever */
 
-/* ---- 声音用的常量和参数（各项的用法见 gw_audio_api 里的说明） ---- */
+/* ---- Constants and parameters for sound (how to use them is described in gw_audio_api) ---- */
 
-#define GW_CHANNEL_AUTO 0xFFFFFFFFu /* play_sfx_ex：由系统挑一路空着的声道 */
-#define GW_SOUND_LOOP   (1u << 0)   /* 循环播放，直到 stop */
+#define GW_CHANNEL_AUTO 0xFFFFFFFFu /* play_sfx_ex: the system picks a free channel */
+#define GW_SOUND_LOOP   (1u << 0)   /* Play in a loop until stopped */
 
-/* play_sfx_ex 的参数。全部填 0 再设 size、channel、volume，就和 play_sfx 一样。 */
+/* Parameters of play_sfx_ex. With everything 0 except size, channel and volume, it is the same as play_sfx. */
 typedef struct gw_sfx {
-    uint32_t size;     /* sizeof(gw_sfx)；以后新的参数加在末尾 */
-    uint32_t channel;  /* 0–7，或 GW_CHANNEL_AUTO */
-    uint32_t volume;   /* 0–255 */
-    gw_fixed pitch;    /* 16.16 的播放速度：0 或 GW_FX_ONE 是原速，两倍高一个八度；范围 1/4 到 4，超出的按两端算 */
-    int32_t  pan;      /* 声像：−255 最左，0 居中，255 最右。单声道的设备上不起作用 */
+    uint32_t size;     /* sizeof(gw_sfx); later parameters are added at the end */
+    uint32_t channel;  /* 0-7, or GW_CHANNEL_AUTO */
+    uint32_t volume;   /* 0-255 */
+    gw_fixed pitch;    /* 16.16 playback speed: 0 or GW_FX_ONE is the original speed, twice the speed is one octave
+                        * higher; the range is 1/4 to 4, and values outside it are limited to its ends */
+    int32_t  pan;      /* Panning: -255 is far left, 0 is the center, 255 is far right. No effect on mono devices */
     uint32_t flags;    /* GW_SOUND_LOOP */
-    uint32_t priority; /* GW_CHANNEL_AUTO 时用：声道都占着时，挤掉优先级不高于它的那些里最早开始的一路；
-                        * 都比它高就不播。数越大越重要 */
+    uint32_t priority; /* For GW_CHANNEL_AUTO: when all channels are busy, it replaces the one that started earliest
+                        * among those whose priority is not higher than this one; if all are higher, it does not play.
+                        * Larger numbers are more important */
 } gw_sfx;
 
-/* play_music_ex 的参数。全部填 0 再设 size，就是从头播放一遍。 */
+/* Parameters of play_music_ex. With everything 0 except size, it plays once from the beginning. */
 typedef struct gw_music {
     uint32_t size;        /* sizeof(gw_music) */
-    uint32_t flags;       /* GW_SOUND_LOOP：播完回到循环点（素材里标了循环点时是前奏之后，否则是开头） */
-    uint32_t start_ms;    /* 从这个位置开始播（毫秒），向前取到最近的数据块边界（约 23 毫秒一块） */
-    uint32_t fade_frames; /* 非 0：音量从 0 起，在这么多帧里升到当前的音乐音量 */
+    uint32_t flags;       /* GW_SOUND_LOOP: at the end, go back to the loop point (after the intro if the asset has a
+                           * loop point, otherwise the beginning) */
+    uint32_t start_ms;    /* Start playing at this position (milliseconds), moved back to the nearest data block
+                           * boundary (a block is about 23 ms) */
+    uint32_t fade_frames; /* Nonzero: the volume starts at 0 and rises to the current music volume over this many
+                           * frames */
 } gw_music;
 
 typedef struct gw_audio_api {
     uint32_t size;
-    /* 在 channel（0–7）播放音效；返回 0 表示成功。命令在帧边界生效。 */
+    /* Play a sound effect on channel (0-7); returns 0 on success. Commands take effect at frame boundaries. */
     int32_t (*play_sfx)(gw_handle sound, uint32_t channel, uint32_t volume);
     void (*stop_sfx)(uint32_t channel);
     int32_t (*play_music)(gw_handle music, uint32_t loop);
     void (*stop_music)(void);
-    void (*set_volume)(uint32_t volume); /* 游戏的总音量 0–255，音效和音乐都乘上它 */
-    /* 音乐的音量 0–255（默认 255），对正在播放和之后播放的音乐都生效，在帧边界生效。 */
+    void (*set_volume)(uint32_t volume); /* Master volume of the game, 0-255; sound effects and music are both
+                                          * multiplied by it */
+    /* Music volume, 0-255 (255 by default); applies to the music playing now and to music played later. Takes effect at
+     * a frame boundary. */
     void (*set_music_volume)(uint32_t volume);
 
-    /* ---- 下面各项的“在不在播”“播到哪”都按发出的命令和帧数推算，不看实际混音的进度，
-     * 所以同一份输入在任何设备上、回放时结果都相同，可以用在游戏逻辑里。 ---- */
+    /* ---- For everything below, "is it playing" and "how far has it played" are derived from the commands issued
+     * and the number of frames, not from the actual progress of the mixer. The same input therefore gives the same
+     * results on every device and in replay, and the results can be used in game logic (except music_position, see
+     * there). ---- */
 
-    /* 按参数播放音效（见 gw_sfx）。返回用的声道 0–7；参数不对、声音无效或者没有可用的声道时返回 -1。 */
+    /* Play a sound effect with parameters (see gw_sfx). Returns the channel used, 0-7; returns -1 if a parameter is
+     * wrong, the sound is invalid or no channel is available. */
     int32_t (*play_sfx_ex)(gw_handle sound, const gw_sfx *sfx);
-    /* 改一路正在播放的音效：音量 0–255 和播放速度（16.16，0 表示不改）。引擎声、蓄力声随状态变化时用。 */
+    /* Change a sound effect that is playing: volume 0-255 and playback speed (16.16, 0 leaves it unchanged). Use it for
+     * engine and charging sounds that change with the state. */
     void (*set_sfx)(uint32_t channel, uint32_t volume, gw_fixed pitch);
-    /* 这一路现在是不是还在播：循环的一直算在播，不循环的按长度和速度算到播完的那一帧。 */
+    /* Whether this channel is still playing: a looping sound always counts as playing; one that does not loop counts
+     * until the frame where it ends, computed from its length and speed. */
     uint32_t (*sfx_playing)(uint32_t channel);
-    /* 按参数播放音乐（见 gw_music）。返回 0 表示成功。 */
+    /* Play music with parameters (see gw_music). Returns 0 on success. */
     int32_t (*play_music_ex)(gw_handle music, const gw_music *params);
-    /* 暂停（非 0）或继续（0）音乐；继续时从原处接着播。 */
+    /* Pause (nonzero) or resume (0) the music; it resumes from where it stopped. */
     void (*pause_music)(uint32_t paused);
-    /* 音乐现在播到的位置（毫秒，从声音的开头算起；循环后回到循环点接着算）。没有音乐或者已经播完时是 0。
-     * 是现在听得到的位置：减掉了设备从混音到出声的延迟（RG34XX 约 40 毫秒，各设备不同）。用来让画面跟着节拍动，
-     * 不能影响游戏的状态。 */
+    /* The position the music has reached (milliseconds from the beginning of the sound; after looping it continues from
+     * the loop point). 0 if there is no music or it has ended.
+     * This is the position that can be heard now: the delay of the device from mixing to sound is subtracted (about 40
+     * ms on RG34XX, different on each device). Use it to make the picture follow the beat; it must not affect the state
+     * of the game. */
     uint32_t (*music_position)(void);
-    /* 音乐是不是在播（暂停着也算；不循环的播完后不算）。 */
+    /* Whether music is playing (also true while paused; false after music that does not loop has ended). */
     uint32_t (*music_playing)(void);
-    /* 在 frames 帧里把音乐的音量从现在的值渐变到 volume（0–255），之后保持在 volume；frames 为 0 时立即改。
-     * 淡出后停掉：fade_music(0, 30)，30 帧后 stop_music。 */
+    /* Fade the music volume from its current value to volume (0-255) over this many frames, then keep it at volume; if
+     * frames is 0 it changes at once. To stop after fading out: fade_music(0, 30), then stop_music after 30 frames. */
     void (*fade_music)(uint32_t volume, uint32_t frames);
 } gw_audio_api;
 
 typedef struct gw_assets_api {
     uint32_t size;
-    /* 按名字从游戏包里打开资源，返回句柄；找不到返回 0。 */
+    /* Open an asset in the game package by name and return its handle; returns 0 if there is none. */
     gw_handle (*open)(const char *name);
-    /* 用完了：放掉图像和点阵字体在堆里的缓存，下次画到时再从存储卡读（那一帧会慢一点）。只用一次的大图（换关时贴进画布的
-     * 背景）用完就放，堆就不会越占越多。音效、高清图像和平滑字的缓存不放；从没缓存过的什么也不做。0.2.26 以前的系统上
-     * 什么也不做（游戏照常能玩，只是不省堆）。 */
+    /* Done with an asset: frees the cache of an image or bitmap font in the heap; the next time it is drawn it is read
+     * from the storage card again (that frame is a little slower). Close a large image that is used only once (a
+     * background drawn into a canvas when the level changes) when you are done with it, and the heap does not fill up
+     * more and more. The caches of sound effects, HD images and smooth text fonts are not freed; nothing happens for an
+     * asset that was never cached. On systems before 0.2.26 it does nothing (the game still works, it just does not
+     * save heap). */
     void (*close)(gw_handle asset);
-    /* 读原始数据：从 offset 开始最多读 len 字节，返回实际读到的字节数，出错返回负数。 */
+    /* Read raw data: reads at most len bytes starting at offset, returns the number of bytes actually read, or a
+     * negative number on error. */
     int32_t (*read)(gw_handle asset, uint32_t offset, void *buf, uint32_t len);
     uint32_t (*length)(gw_handle asset);
-    /* 现在就把图像或音效读进内存。不调用时，资源在第一次画或第一次播放的那一帧才从存储卡读，那一帧会变慢。
-     * 占用的堆和第一次用到时一样。成功（或者这种资源不需要预加载：音乐、调色板、数据）返回 0；
-     * 句柄无效、堆不够或数据不合法返回 -1。 */
+    /* Read an image, a font or a sound effect into memory now. Without this call, an asset is read from the storage
+     * card in the frame that first draws or plays it, and that frame is slower.
+     * It takes the same amount of heap as the first use would. Returns 0 on success (or if this kind of asset needs no
+     * preloading: music, palettes, data); returns -1 if the handle is invalid, there is not enough heap or the data is
+     * invalid. */
     int32_t (*preload)(gw_handle asset);
 } gw_assets_api;
 
 typedef struct gw_storage_api {
     uint32_t size;
-    /* 读写游戏自己的存档（A/B 双槽由系统处理）。返回字节数，出错返回负数。 */
+    /* Read and write the game's own save data (the system takes care of the A/B double slots). Returns the number of
+     * bytes, or a negative number on error. */
     int32_t (*load)(uint32_t slot, void *buf, uint32_t len);
     int32_t (*save)(uint32_t slot, const void *buf, uint32_t len);
 } gw_storage_api;
 
 typedef struct gw_time_api {
     uint32_t size;
-    uint32_t (*frame)(void);           /* 从 INIT 开始的帧数 */
-    uint32_t (*random)(void);          /* 系统给出种子的确定性随机数 */
-    uint32_t (*seed)(void);            /* 本次运行的种子，用于录制 */
+    uint32_t (*frame)(void);           /* Number of frames since INIT */
+    uint32_t (*random)(void);          /* Deterministic random number, seeded by the system */
+    uint32_t (*seed)(void);            /* The seed of this run, for recording */
 } gw_time_api;
 
 typedef struct gw_mem_api {
     uint32_t size;
     void *(*alloc)(uint32_t bytes);
     void (*free)(void *ptr);
-    uint32_t (*heap_free)(void);       /* 剩余堆空间 */
+    uint32_t (*heap_free)(void);       /* Free heap space */
 } gw_mem_api;
 
-/* ---- 机身和按键的样子（ABI 2.4，sys->layout） ----
- * 机型专属版画“按哪个键”的提示图、按键说明用。机身正面朝人，原点在机身外框的左上角，单位 0.1 毫米，
- * 按实物照片量出，误差约 2 毫米，只用来画示意图。只列游戏读得到的键，系统的键（GAME、MENU、电源）不列。
- * 肩键画在顶边上：y 为负，(x, y, w, h) 是从正面看伸出顶边的那一截。和 sys->device 一样只能影响画什么。
- * 按比例缩小后小键（START、SELECT 只有 4 毫米左右）放不下字，键名写在键的外面。 */
-#define GW_KEY_DPAD     1u /* 十字键：一项代表四个方向，button 是四个方向键的位或，w、h 是整个十字的外框 */
-#define GW_KEY_ROUND    2u /* 圆键，w = h 是直径 */
-#define GW_KEY_PILL     3u /* 胶囊形的小键（START、SELECT）；w、h 是外框，圆头的半径是 h / 2 */
-#define GW_KEY_SHOULDER 4u /* 肩键（从机身顶边伸出来） */
+/* ---- Shape of the body and the buttons (ABI 2.4, sys->layout) ----
+ * For versions made for one device: use it to draw "press this button" pictures and button guides. The body is seen
+ * from the front, the origin is the top left corner of its outline, and the unit is 0.1 mm. It was measured from photos
+ * of the real device with an error of about 2 mm, so use it only for schematic drawings. Only buttons the game can read
+ * are listed; the system keys (GAME, MENU, power) are not.
+ * Shoulder buttons are drawn on the top edge: y is negative, and (x, y, w, h) is the part that sticks out above the top
+ * edge when seen from the front. Like sys->device, it may only affect what is drawn.
+ * When scaled down, the small buttons (START and SELECT are only about 4 mm) have no room for text; write their names
+ * beside them. */
+#define GW_KEY_DPAD     1u /* D-pad: one entry stands for all four directions; button is the bitwise OR of the four
+                            * direction buttons, w and h are the outline of the whole cross */
+#define GW_KEY_ROUND    2u /* Round button; w = h is the diameter */
+#define GW_KEY_PILL     3u /* Small pill-shaped button (START, SELECT); w and h are the outline, the radius of the round
+                            * ends is h / 2 */
+#define GW_KEY_SHOULDER 4u /* Shoulder button (sticks out of the top edge of the body) */
 
 typedef struct gw_key {
-    uint32_t button;  /* GW_BUTTON_*（十字键见 GW_KEY_DPAD） */
-    const char *name; /* 机身上印的字，例如 RG34XX 的 L1 印的是 "L"；没印字的键是通常的叫法 */
+    uint32_t button;  /* GW_BUTTON_* (for the D-pad see GW_KEY_DPAD) */
+    const char *name; /* The text printed on the body, e.g. "L" for L1 on RG34XX; for a button with nothing printed, its
+                       * usual name */
     uint8_t kind;     /* GW_KEY_* */
-    int16_t x, y;     /* 中心 */
-    uint16_t w, h;    /* 外框大小 */
+    int16_t x, y;     /* Center */
+    uint16_t w, h;    /* Size of the outline */
 } gw_key;
 
 typedef struct gw_layout {
-    uint16_t width, height;     /* 机身外框 */
-    uint16_t radius;            /* 外框四角的圆角半径 */
-    int16_t screen_x, screen_y; /* 屏幕显示区的左上角 */
+    uint16_t width, height;     /* Outline of the body */
+    uint16_t radius;            /* Corner radius of the outline */
+    int16_t screen_x, screen_y; /* Top left corner of the display area of the screen */
     uint16_t screen_w, screen_h;
     uint32_t key_count;
-    const gw_key *keys; /* key_count 项 */
+    const gw_key *keys; /* key_count entries */
 } gw_layout;
 
 typedef struct gw_sys_api {
     uint32_t size;
     void (*request_exit)(void);
-    /* 画面的宽和高（逻辑像素）：经典档是 320×240；现代档高 240，宽度由设备在 240 到 427 之间给出；
-     * 原生模式（GW_SCREEN_NATIVE）下是这一档的画布（640、720 或 853 × 480）。只在换画面模式时变。
-     * 宽和高只能影响画什么，不能影响玩法（见 docs/sdk-and-abi.md 的“档位”）。 */
+    /* Width and height of the screen (logical pixels): 320x240 on the classic profile; on the modern profile the height
+     * is 240 and the width, from 240 to 427, is given by the device; in native mode (GW_SCREEN_NATIVE) it is the canvas
+     * of that ratio (640, 720 or 853 x 480). They change only when the screen mode changes.
+     * Width and height may only affect what is drawn, never the gameplay (docs/sdk-and-abi.md). */
     uint32_t (*screen_width)(void);
     uint32_t (*screen_height)(void);
-    uint32_t (*buttons_available)(void); /* 本平台有哪些逻辑按键 */
-    /* 按编号查询设备的一项能力（GW_INFO_*），不认识的编号返回 0。
-     * 查询结果只能用来决定画什么、播什么，不得影响游戏逻辑：同一份输入在所有设备上的状态必须相同。 */
+    uint32_t (*buttons_available)(void); /* Which logical buttons this platform has */
+    /* Get one capability of the device by its number (GW_INFO_*); returns 0 for a number it does not know.
+     * The result may only be used to decide what to draw and what to play. It must not affect game logic: the same
+     * input must lead to the same state on every device. */
     uint32_t (*info)(uint32_t key);
-    /* ABI 2.1：这是哪一款设备，设备描述的 id（"rg34xx"、"gnw-zelda"；libretro 核心认不出设备时是 "libretro"）。
-     * 机型专属版据此选布局和按键图；和 info 一样只能影响画什么。 */
+    /* ABI 2.1: which device this is, as the id in the device description ("rg34xx", "gnw-zelda"; "libretro" if the
+     * libretro core cannot tell the device). Versions made for one device use it to choose the layout and the button
+     * pictures; like info, it may only affect what is drawn. */
     const char *(*device)(void);
-    /* ABI 2.4：机身和按键的样子（gw_layout）；不知道机身是什么样的设备（libretro 核心）返回 NULL。 */
+    /* ABI 2.4: the shape of the body and the buttons (gw_layout); returns NULL on a device whose body is not known (the
+     * libretro core). */
     const gw_layout *(*layout)(void);
-    /* ABI 2.4：打开系统菜单（音量、亮度、退出）的那个键印的名字：G&W 是 "GAME"，RG34XX 是 "MENU"，libretro 核心是 "L3"。
-     * 游戏的提示里写它，不要写死。 */
+    /* ABI 2.4: the name printed on the key that opens the system menu (volume, brightness, exit): "GAME" on G&W, "MENU"
+     * on RG34XX, "L3" on the libretro core. Use it in the hints of the game instead of a fixed name. */
     const char *(*menu_key)(void);
 } gw_sys_api;
 
-/* 效果等级：1 是基础（MCU 掌机），2 是增强（Linux 掌机），以后的设备可以更高；游戏用“不低于”判断。 */
+/* Effect level: 1 is basic (MCU handhelds), 2 is enhanced (Linux handhelds), and later devices may be higher; test it
+ * with "at least". */
 #define GW_INFO_EFFECTS 1u
-/* 每帧的绘制预算（已按游戏的帧率换算：30 帧每秒的游戏是 60 帧时的两倍）。绘制量按操作覆盖的像素估算：
- * 不透明填充的一个物理像素是 1，别的画法按这台设备上实测的贵贱折算（RG34XX 上图像 2、半透明的图像 6、平滑的形状 4 起），
- * 每台设备一套权重。gw test 发现某一帧超过预算时报错，并列出那一帧最贵的几项。 */
+/* Draw budget per frame (already converted for the frame rate of the game: a game at 30 frames per second has twice the
+ * budget of one at 60). The draw cost is estimated from the pixels an operation covers: one physical pixel of opaque
+ * fill is 1, and the other ways of drawing are weighted by how expensive they were measured to be on this device (on
+ * RG34XX images are 2, translucent images 6, smooth shapes 4 and up); each device has its own set of weights. When a
+ * frame goes over the budget, gw test reports an error and lists the most expensive items of that frame. */
 #define GW_INFO_DRAW_BUDGET 2u
-/* 上一帧的绘制量（单位同上）。粒子、特效可以据此自动减量，不超过预算。 */
+/* Draw cost of the previous frame (in the same unit). Particles and effects can use it to reduce themselves and stay
+ * within the budget. */
 #define GW_INFO_DRAW_LAST 3u
-/* 正在录宣传视频时是 1（gw run --record 录制的那几帧），其余时候是 0；掌机上总是 0。
- * 演示模式这时不画“DEMO”“按任意键开始”之类的提示，视频里只有游戏画面。 */
+/* 1 while a promotional video is being recorded (the frames recorded by gw run --record), 0 otherwise; always 0 on a
+ * handheld. The demo mode then does not draw hints such as "DEMO" or "PRESS ANY KEY", so that the video shows only the
+ * game. */
 #define GW_INFO_RECORDING 4u
-/* ABI 2.1：密度，高清模式的倍数向上取整（挑素材、定线宽用）：G&W、经典档是 1，RG34XX 和 640×480 的 libretro 核心是 2，
- * 720 行的屏是 3，1080 行的屏是 5（倍数 4.5）。为 1 时没有高清模式。游戏能用原生模式时（ABI 2.16）是原生的倍数向上取整。 */
+/* ABI 2.1: density, the scale of hd mode rounded up (for choosing assets and line widths): 1 on G&W and on the classic
+ * profile, 2 on RG34XX and on the libretro core at 640x480, 3 on a 720-line screen, 5 on a 1080-line screen (scale
+ * 4.5). If it is 1 there is no hd mode. If the game can use native mode (ABI 2.16), it is the scale of native mode
+ * rounded up. */
 #define GW_INFO_DENSITY 5u
-/* ABI 2.1：现在的画面模式（GW_SCREEN_*，见“画面模式”）。 */
+/* ABI 2.1: the current screen mode (GW_SCREEN_*, see "Screen modes"). */
 #define GW_INFO_SCREEN_MODE 6u
-/* ABI 2.5：高清模式的精确倍数，16.16（RG34XX 是 2.0，1080 行的屏是 4.5）；不能高清时是 1.0。
- * 游戏能用原生模式时（ABI 2.16）是原生画布放大到屏幕的倍数（RG34XX 是 1.0，1080 行的屏是 2.25），整局不变。 */
+/* ABI 2.5: the exact scale of hd mode, 16.16 (2.0 on RG34XX, 4.5 on a 1080-line screen); 1.0 if hd is not possible.
+ * If the game can use native mode (ABI 2.16), it is the factor that enlarges the native canvas to the screen (1.0 on
+ * RG34XX, 2.25 on a 1080-line screen). It does not change while the game runs. */
 #define GW_INFO_SCALE 7u
-/* ABI 2.7：系统的语言（GW_LANG_*），玩家在系统设置里选的（libretro 核心是 RetroArch 的语言）。游戏碰到不认识的编号、
- * 或者自己没做这种语言时按英文显示；旧系统不认识这个编号，返回 0，正好是英文。只能决定画什么字，不得影响游戏逻辑。 */
+/* ABI 2.7: the language of the system (GW_LANG_*), chosen by the player in the system settings (the language of
+ * RetroArch on the libretro core). If the game does not know the number, or does not support the language, it shows
+ * English; an older system does not know this key and returns 0, which is English. It may only decide which text is
+ * drawn and must not affect game logic. */
 #define GW_INFO_LANGUAGE 8u
-#define GW_LANG_EN      0u /* 英文 */
-#define GW_LANG_ZH_HANS 1u /* 简体中文 */
-/* ABI 2.15：现在能不能在线对战（docs/netplay.md 的“入口”）。对战游戏在开始菜单里放“在线对战”，按它决定这一项能不能选、
- * 不能时写什么原因（用游戏自己的话）。旧系统不认识这个编号，返回 0，正好是“这台不能联网”。只能决定画什么，不得影响游戏逻辑。 */
+#define GW_LANG_EN      0u /* English */
+#define GW_LANG_ZH_HANS 1u /* Simplified Chinese */
+/* ABI 2.15: whether online play is possible now (docs/netplay.md). A game with online play puts an "online play" item
+ * in its start menu and uses this to decide whether the item can be chosen and, if not, which reason to show (in the
+ * game's own words). An older system does not know this key and returns 0, which means "this device cannot go online".
+ * It may only decide what is drawn and must not affect game logic. */
 #define GW_INFO_ONLINE 9u
-#define GW_ONLINE_NONE    0u /* 这台掌机不能联网对战（G&W、桌面的 gw run、gw test）：不显示这一项 */
-#define GW_ONLINE_READY   1u /* 能：选了就调 gw_match_online */
-#define GW_ONLINE_UNBOUND 2u /* 掌机还没绑定账号（对战要名字和战绩） */
-#define GW_ONLINE_OFFLINE 3u /* 现在没联网 */
+#define GW_ONLINE_NONE    0u /* This handheld cannot play online (G&W, gw run and gw test on the desktop): do not show
+                              * the item */
+#define GW_ONLINE_READY   1u /* Possible: call gw_match_online when it is chosen */
+#define GW_ONLINE_UNBOUND 2u /* The handheld is not linked to an account yet (online play needs a name and win/loss
+                              * results) */
+#define GW_ONLINE_OFFLINE 3u /* Not connected to the network now */
 
 typedef struct gw_debug_api {
     uint32_t size;
     void (*log)(const char *text);
-    uint32_t (*cycles)(void);          /* CPU 周期数（32 位回绕，G&W 是 DWT 计数，Linux 掌机按最高频率折算），桌面端返回 0 */
-    /* 导出一段游戏状态供测试读取，key 是不超过 31 字节的名字，data 最多 256 字节。
-     * 一个游戏最多 256 个键，全部导出值合计不超过 16KB；放不下的被丢掉，gw test 报错并指出是哪个键。 */
+    uint32_t (*cycles)(void);          /* Number of CPU cycles (wraps at 32 bits; the DWT counter on G&W, converted from
+                                        * the highest CPU frequency on Linux handhelds); returns 0 on the desktop */
+    /* Export a piece of game state for tests to read. key is a name of at most 31 bytes, data is at most 256 bytes.
+     * A game can have at most 256 keys, and all exported values together at most 16KB; what does not fit is dropped,
+     * and gw test reports an error that names the key. */
     void (*export_state)(const char *key, const void *data, uint32_t len);
 } gw_debug_api;
 
-/* ---- 纪录（ABI 2.8，records） ----
- * 个人最佳、要追的线和成就，规则见 docs/records.md。游戏在 game.json 的 records 里声明上榜的模式和成就，
- * mode、achievement 是声明里的下标（从 0 数）。个人最佳和成就由系统存在卡上（存档目录里的槽 4），和存档一样
- * 录进输入录制，重放时结果相同。线画在哪、怎么画由游戏决定，颜色和标签用这里给的；超过一条线时游戏自己放庆祝。 */
-#define GW_LINE_BEST  1u /* 个人最佳：金色，图标是星 */
-#define GW_LINE_WORLD 2u /* 全球纪录：冰蓝，图标是皇冠 */
-#define GW_LINE_RIVAL 3u /* 挑战房间里的目标，或 24 小时内超过你的人：珊瑚色，图标是他的像素头像 */
+/* ---- Records (ABI 2.8, records) ----
+ * Personal bests, the lines to chase, and achievements; the rules are in docs/records.md. The game declares its ranked
+ * modes and its achievements under records in game.json; mode and achievement are indexes into these declarations
+ * (counted from 0). The system stores personal bests and achievements on the card (slot 4 in the save directory) and,
+ * like save data, includes them in the input recording, so that a replay gives the same results. The game decides where
+ * and how a line is drawn, with the color and label given here; when the player passes a line, the game does its own
+ * celebration. */
+#define GW_LINE_BEST  1u /* Personal best: gold, the icon is a star */
+#define GW_LINE_WORLD 2u /* World record: ice blue, the icon is a crown */
+#define GW_LINE_RIVAL 3u /* The target in a challenge room, or someone who beat you within the last 24 hours: coral, the
+                          * icon is their pixel avatar */
 
-#define GW_RECORD_NEW_BEST 1u /* submit 的结果：刷新了个人最佳（这个模式第一次有成绩也算） */
+#define GW_RECORD_NEW_BEST 1u /* Result of submit: a new personal best (the first score in this mode counts too) */
 
 typedef struct gw_record_line {
     uint32_t kind;   /* GW_LINE_* */
-    int32_t value;   /* 成绩，和上报的是同一种数 */
-    gw_color color;  /* 线和标签的颜色 */
-    uint32_t avatar; /* GW_LINE_RIVAL：那个人的像素头像种子；其余为 0 */
-    char label[16];  /* 标签上的字，按清单的显示方式写好，只有 ASCII："58"、"182,400"、"1:02.33"、"S4 182" */
+    int32_t value;   /* The score, the same kind of number as the one submitted */
+    gw_color color;  /* Color of the line and its label */
+    uint32_t avatar; /* GW_LINE_RIVAL: the seed of that person's pixel avatar; 0 for the others */
+    char label[16];  /* Text of the label, written in the display format of the manifest, ASCII only: "58", "182,400",
+                      * "1:02.33", "S4 182" */
 } gw_record_line;
 
 typedef struct gw_records_api {
     uint32_t size;
-    /* 一局开始：这一局玩的是哪个模式。 */
+    /* A run starts: which mode is played in this run. */
     void (*begin)(uint32_t mode);
-    /* 一局结束，上报成绩：一个整数，越大越好还是越小越好、怎么显示由清单定。显示成时间的是帧数；
-     * 段位加数字的是 段位下标 × 65536 + 数字。每次 begin 之后只收一次，模式要和 begin 的相同。
-     * 返回 GW_RECORD_* 的位；模式不对、没有 begin、已经报过、成绩小于 0 或超过上限时返回 -1，不记。
-     * 练习、自定义规则这类比不出高下的局不要报。 */
+    /* A run ends, submit the score: one integer. Whether larger or smaller is better and how it is displayed is set in
+     * the manifest. A score displayed as time is a number of frames; a score of grade plus number is grade index *
+     * 65536 + number. Only one score is accepted after each begin, and mode must be the one given to begin.
+     * Returns the bits GW_RECORD_*; returns -1 and records nothing if mode is wrong, there was no begin, a score was
+     * already submitted, or the score is less than 0 or over the limit.
+     * Do not submit runs that cannot be compared, such as practice or custom rules. */
     int32_t (*submit)(uint32_t mode, int32_t score);
-    /* 这个模式现在的线：先是个人最佳，再是要追的那条，最多写 max 条进 out，返回写了几条。
-     * 还没有成绩时没有金线；离线时和 G&W 上没有要追的线。 */
+    /* The lines of this mode now: first the personal best, then the one to chase. Writes at most max entries to out and
+     * returns how many were written.
+     * Without a score yet there is no gold line; offline and on G&W there is no line to chase. */
     uint32_t (*lines)(uint32_t mode, gw_record_line *out, uint32_t max);
-    /* 解锁成就：这次解锁返回 1，之前已经解锁返回 0，下标不对返回 -1。 */
+    /* Unlock an achievement: returns 1 if this call unlocked it, 0 if it was already unlocked, -1 if the index is
+     * wrong. */
     int32_t (*unlock)(uint32_t achievement);
-    /* 成就解锁了没有：解锁了返回 1，没有返回 0，下标不对返回 -1。 */
+    /* Whether an achievement is unlocked: returns 1 if it is, 0 if not, -1 if the index is wrong. */
     int32_t (*unlocked)(uint32_t achievement);
-    /* ABI 2.11：今天（UTC）是 1970-01-01 起的第几天，每日一局（清单里 daily 的模式）拿它定种子，同一天全世界一样；
-     * 游戏开始时定下，玩到过了零点也不变，录进输入录制。不知道日期时（G&W，掌机的时钟没对过）返回 0，这时不要提供每日一局。 */
+    /* ABI 2.11: today (UTC) as the number of days since 1970-01-01. The daily run (a mode with daily in the manifest)
+     * takes its seed from it, so it is the same for the whole world on the same day. It is fixed when the game starts,
+     * does not change if play goes past midnight, and is stored in the input recording. Returns 0 if the date is not
+     * known (G&W, or a handheld whose clock was never set); do not offer the daily run then. */
     uint32_t (*today)(void);
 } gw_records_api;
 
-/* ---- 对局（ABI 2.13，match） ----
- * 多人对局：几个席位、各属哪队、真人还是 CPU，每帧读各席位的按键（input 的 seat_held 等）。规则见 docs/netplay.md 的
- * “多人输入的 ABI”。游戏看到的东西和联网无关；不是对局时 info 返回 0，游戏照旧自己安排席位。 */
+/* ---- Matches (ABI 2.13, match) ----
+ * Matches with several players: how many seats there are, which team each one is on, whether it is a human or the CPU;
+ * each frame, read the buttons of every seat (seat_held and so on in input). The rules are in docs/netplay.md. What the
+ * game sees does not depend on the network; if this is not a match, info returns 0 and the game arranges its seats
+ * itself, as usual. */
 #define GW_MAX_SEATS  8u
-#define GW_SEAT_DATA  16u /* 每个席位带进局的数据最多这么多字节 */
+#define GW_SEAT_DATA  16u /* Maximum number of bytes of data each seat brings into the match */
 #define GW_SEAT_HUMAN 0u
-#define GW_SEAT_CPU   1u  /* 没凑满由 CPU 补的席位：按键总是 0，由游戏的 AI 代打 */
-#define GW_SEAT_LEFT  2u  /* 真人断线或退出了（收到 GW_EVENT_SEAT_LEFT 之后），同样交给 CPU */
-#define GW_MATCH_ONLINE 1u /* gw_match.flags：联网对局（START 归系统，游戏不要提示“START 暂停”） */
+#define GW_SEAT_CPU   1u  /* A seat filled by the CPU because there were not enough players: its buttons are always 0,
+                           * and the AI of the game plays it */
+#define GW_SEAT_LEFT  2u  /* A human who disconnected or left (after GW_EVENT_SEAT_LEFT was received); also played by
+                           * the CPU */
+#define GW_MATCH_ONLINE 1u /* gw_match.flags: online match (START belongs to the system; the game must not show hints
+                            * such as "START: PAUSE") */
 #define GW_MAX_TEAMS  4u
 
 typedef struct gw_match {
-    uint32_t size;   /* 调用 info 之前填 sizeof(gw_match)；以后加的内容放在末尾 */
-    uint8_t mode;    /* game.json 里 netplay.modes 的下标 */
-    uint8_t seats;   /* 席位数，1–8 */
-    uint8_t me;      /* 本机的席位：只能用来决定画什么（镜头跟谁、状态栏显示谁），逻辑不得读它 */
+    uint32_t size;   /* Set to sizeof(gw_match) before calling info; later additions go at the end */
+    uint8_t mode;    /* Index into netplay.modes in game.json */
+    uint8_t seats;   /* Number of seats, 1-8 */
+    uint8_t me;      /* The seat of this device: only for deciding what to draw (whom the camera follows, whose status
+                      * is shown); the logic must not read it */
     uint8_t flags;   /* GW_MATCH_* */
-    uint8_t team[GW_MAX_SEATS];                 /* 每个席位属于哪一队，从 0 起 */
-    uint8_t kind[GW_MAX_SEATS];                 /* GW_SEAT_*；整局只会从 HUMAN 变成 LEFT */
-    uint8_t data[GW_MAX_SEATS][GW_SEAT_DATA];   /* 各席位带进局的数据（set_seat_data 写下的），不足的补 0 */
-    char name[GW_MAX_SEATS][24];                /* 玩家的名字，UTF-8，NUL 补齐；CPU 是空的。只用来显示 */
+    uint8_t team[GW_MAX_SEATS];                 /* Which team each seat is on, counted from 0 */
+    uint8_t kind[GW_MAX_SEATS];                 /* GW_SEAT_*; during a match it only ever changes from HUMAN to LEFT */
+    uint8_t data[GW_MAX_SEATS][GW_SEAT_DATA];   /* The data each seat brings into the match (as written by
+                                                 * set_seat_data), padded with 0 */
+    char name[GW_MAX_SEATS][24];                /* Names of the players, UTF-8, padded with NUL; empty for the CPU. For
+                                                 * display only */
 } gw_match;
 
 typedef struct gw_match_result {
     uint32_t size;   /* sizeof(gw_match_result) */
-    uint8_t place[GW_MAX_TEAMS]; /* 每队的名次，从 1 起；名次相同就是平（1 对 1 平局两队都是 1） */
-    uint32_t cleared; /* 合作模式：通关了是 1 */
-    int32_t score;    /* 合作模式：分数（一局连打几关时是总分） */
+    uint8_t place[GW_MAX_TEAMS]; /* Place of each team, counted from 1; the same place means a draw (in a 1-on-1 draw
+                                  * both teams are 1) */
+    uint32_t cleared; /* Co-op modes: 1 if the players cleared it */
+    int32_t score;    /* Co-op modes: the score (the total score if several levels are played in one match) */
 } gw_match_result;
 
 typedef struct gw_match_api {
     uint32_t size;
-    /* 这是一局对局时填好 out（out->size 先填 sizeof(gw_match)）并返回 1；普通的单机返回 0。 */
+    /* In a match, fills in out (first set out->size to sizeof(gw_match)) and returns 1; in ordinary single player
+     * returns 0. */
     uint32_t (*info)(gw_match *out);
-    /* 一局结束，报结果：分出胜负就调（之前最多演 3 秒结束画面，不等任何人按键），只认第一次；系统接着显示结果页
-     * （再来一局或离开），游戏不画自己的联网结果选项。 */
+    /* The match is over, report the result: call it once the winner is decided (at most 3 seconds of ending animation
+     * before it, without waiting for anyone to press a button). Only the first call counts. The system then shows the
+     * result page (play again or leave); the game does not draw its own options for the result of an online match. */
     void (*end)(const gw_match_result *result);
-    /* 单机时写下这位玩家要带进对局的数据（最多 GW_SEAT_DATA 字节，比如解锁到第几关）。系统存在存档目录的槽 5，
-     * 进对局时发给所有人。成功返回 0；太长、对局中调用返回 -1。 */
+    /* In single player, store the data this player will bring into matches (at most GW_SEAT_DATA bytes, for example the
+     * highest level unlocked). The system keeps it in slot 5 of the save directory and sends it to everyone when a
+     * match starts. Returns 0 on success, -1 if it is too long or if called during a match. */
     int32_t (*set_seat_data)(const void *data, uint32_t len);
-    /* 交出参与逻辑的状态：在 UPDATE 末尾调，一块连续内存，不放指针，填充字节也要确定（整块先清零再赋值）。
-     * 系统每 30 帧算一次哈希，各端比对；其余帧直接返回。不是对局时什么也不做。 */
+    /* Hand over the state that takes part in the logic: call it at the end of UPDATE with one contiguous block of
+     * memory that holds no pointers and whose padding bytes are deterministic too (clear the whole block to zero before
+     * assigning).
+     * The system computes a hash every 30 frames and the devices compare them; in other frames it returns at once.
+     * Outside a match it does nothing. */
     void (*check)(const void *state, uint32_t len);
-    /* ABI 2.15：单机时，玩家在游戏的开始菜单里选了“在线对战”：请系统为联网段的第 mode 个模式找人。返回 0 表示系统接下了：
-     * 这一帧之后游戏照常收到 EXIT_REQUESTED、SHUTDOWN 退出，系统显示匹配和房间的界面，打完（或者玩家不找了）再启动这款游戏，
-     * 回到它的开始菜单。现在不能在线（见 GW_INFO_ONLINE）、对局中调用或者 mode 不对时返回 -1，什么也不做。 */
+    /* ABI 2.15: in single player, the player chose online play in the start menu of the game: ask the system to find
+     * players for mode number mode (counted from 0) of the netplay section. Returns 0 if the system accepted: after
+     * this frame the game receives EXIT_REQUESTED and SHUTDOWN as usual and exits, the system shows its matchmaking and
+     * room screens, and after the match (or if the player stops searching) it starts this game again, at its start
+     * menu. If online play is not possible now (see GW_INFO_ONLINE), if called during a match, or if mode is wrong, it
+     * returns -1 and does nothing. */
     int32_t (*online)(uint32_t mode);
 } gw_match_api;
 
-/* ---- 顶层函数表 ---- */
+/* ---- Top-level function table ---- */
 
 typedef struct gw_api {
     uint16_t abi_major;
@@ -624,11 +795,11 @@ typedef struct gw_api {
     const gw_match_api *match;     /* ABI 2.13 */
 } gw_api;
 
-/* 游戏的唯一入口。返回 0 表示正常，非 0 表示出错。 */
+/* The only entry point of a game. Returns 0 for success, nonzero for an error. */
 typedef int32_t (*gw_main_fn)(const gw_api *api, gw_event ev, uint32_t arg);
 int32_t gw_main(const gw_api *api, gw_event ev, uint32_t arg);
 
-/* ---- 布局检查 ---- */
+/* ---- Layout checks ---- */
 
 GW_STATIC_ASSERT(sizeof(gw_rect) == 8, "gw_rect layout");
 GW_STATIC_ASSERT(sizeof(gw_image_info) == 8, "gw_image_info layout");

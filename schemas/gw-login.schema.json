@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/abxys-games/abxys-sdk/schemas/gw-login.schema.json",
   "title": "gw login --json",
-  "description": "Output of gw login --json. pending: show url and code to the player, who confirms the code on a phone; then run gw login again.",
+  "description": "Output of gw login --json. gw login opens url in the browser of this computer, where the player chooses Allow, and waits up to a minute. pending: tell the player what tell_player says; when they have done it, run gw login again.",
   "type": "object",
   "required": [
     "gw",
@@ -54,14 +54,18 @@
               "type": "string",
               "format": "uri"
             },
-            "code": {
-              "type": "string",
-              "pattern": "^[0-9]{6}$"
+            "opened": {
+              "type": "boolean",
+              "description": "gw opened url in the browser of this computer."
             },
             "expires_in": {
               "type": "integer",
               "minimum": 0,
-              "description": "Seconds until the code expires."
+              "description": "Seconds until url expires."
+            },
+            "tell_player": {
+              "type": "string",
+              "description": "pending: the one thing to tell the player now. Say it in the player's language and add nothing."
             }
           },
           "if": {
@@ -74,8 +78,8 @@
           "then": {
             "required": [
               "url",
-              "code",
-              "expires_in"
+              "expires_in",
+              "tell_player"
             ]
           }
         }

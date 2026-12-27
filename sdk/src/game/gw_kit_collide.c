@@ -1,4 +1,4 @@
-/* 工具库·碰撞（见 gw/kit/collide.h）。 */
+/* Kit: collision (see gw/kit/collide.h). */
 #include "gw/gw.h"
 
 int gw_overlap(int32_t ax, int32_t ay, int32_t aw, int32_t ah, int32_t bx, int32_t by, int32_t bw, int32_t bh)
@@ -39,7 +39,7 @@ int gw_tile_solid(const gw_tilemap *m, int32_t col, int32_t row)
     return v >= (m->solid_min != 0 ? m->solid_min : 1u) && (m->solid_max == 0 || v <= m->solid_max);
 }
 
-/* 向负无穷取整的除法，b > 0。 */
+/* Division rounded toward negative infinity, b > 0. */
 static int32_t floor_div(int64_t a, int32_t b)
 {
     return (int32_t)(a >= 0 ? a / b : -((-a + b - 1) / b));
@@ -62,9 +62,11 @@ int gw_box_hits(const gw_tilemap *m, int32_t x, int32_t y, int32_t w, int32_t h)
     return 0;
 }
 
-/* 沿一个方向移动：pos 是这个方向上的位置（16.16），size 是盒子在这个方向上的长度；
- * 另一个方向上盒子占 [other, other + other_size)。horizontal 非 0 表示在横向移动。返回是否被挡住。
- * 做法：盒子前沿每进入新的一列（行）瓦片，就检查这一列里盒子占到的那些瓦片；遇到实心的就贴着它停下。 */
+/* Moves along one axis: pos is the position on this axis (16.16) and size the length of the box on it; on the other
+ * axis the box covers [other, other + other_size). horizontal is non-zero for horizontal movement. Returns whether
+ * the box was blocked.
+ * How: each time the leading edge of the box enters a new column (row) of tiles, the tiles the box covers in that
+ * column are checked; at a solid one the box stops right against it. */
 static int move_axis(const gw_tilemap *m, gw_fixed *pos, int32_t size, int32_t other, int32_t other_size, gw_fixed d, int horizontal)
 {
     int32_t tile = horizontal ? m->tile_w : m->tile_h, origin = horizontal ? m->x : m->y;
@@ -75,11 +77,11 @@ static int move_axis(const gw_tilemap *m, gw_fixed *pos, int32_t size, int32_t o
     int32_t from = gw_fx_floor(*pos), to = (int32_t)(target >> 16);
     if (d > 0) {
         int32_t t0 = floor_div((int64_t)from + size - 1 - origin, tile), t1 = floor_div((int64_t)to + size - 1 - origin, tile);
-        /* 出发时前沿所在的那一列也要看：盒子可能已经在墙里。 */
+        /* The column the leading edge starts in is checked too: the box may already be inside a wall. */
         for (int32_t t = t0; t <= t1; t++) {
             for (int32_t o = o0; o <= o1; o++) {
                 if (horizontal ? gw_tile_solid(m, t, o) : gw_tile_solid(m, o, t)) {
-                    int32_t stop = origin + t * tile - size; /* 前沿贴在这块瓦片的近边 */
+                    int32_t stop = origin + t * tile - size; /* the leading edge touches the near side of this tile */
                     *pos = gw_fx_from_int(stop < from ? from : stop);
                     return 1;
                 }

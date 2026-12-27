@@ -1,17 +1,18 @@
-/* 游戏内部的函数和常量。单元测试（tests/<名字>_test.c）要调用的函数在这里声明，不能是 static。 */
+/* Functions and constants inside the game. Functions that unit tests (tests/<name>_test.c) call are declared here and
+ * cannot be static. */
 #ifndef GAME_H
 #define GAME_H
 
 #include <gw/gw.h>
 
-#define TOP 16    /* 上面 16 像素是状态栏，地图从这里开始 */
-#define LEVEL_W 320 /* 关卡的宽度（assets/level.txt 是 20 格，每格 16 像素）：左右两边是墙 */
-#define HERO_W 12 /* 碰撞框比 16×16 的图小一点，看起来更自然 */
+#define TOP 16    /* the top 16 pixels are the status bar, the map starts here */
+#define LEVEL_W 320 /* width of the level (20 cells of 16 pixels in assets/level.txt): walls on both sides */
+#define HERO_W 12 /* the collision box is a bit smaller than the 16x16 picture, which looks more natural */
 #define HERO_H 16
 
-/* 重新开始：按关卡布置地图、金币和主角。 */
+/* Starts over: sets up the map, the coins and the hero from the level. */
 void new_game(void);
-/* 左上角在 (px, py) 像素的主角碰撞框是否碰到实心的瓦片或画面左右边缘。 */
+/* Whether the hero's collision box with its top left corner at pixel (px, py) touches a solid tile or the left or right edge. */
 int hits(int32_t px, int32_t py);
 
 #endif

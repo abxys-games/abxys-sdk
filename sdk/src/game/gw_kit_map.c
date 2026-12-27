@@ -1,4 +1,4 @@
-/* 工具库·地图（见 gw/kit/map.h）。 */
+/* Kit: maps (see gw/kit/map.h). */
 #include "gw/gw.h"
 
 static int header(gw_handle map, gwa_map *h)

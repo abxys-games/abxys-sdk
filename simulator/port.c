@@ -1,7 +1,9 @@
-/* Host Runtime 的移植层：平台接口（hal/hal.h）在桌面上的实现，加上用系统 malloc 的游戏堆。
- * 时间是虚拟的（只在延时和显示一帧时前进），按键来自脚本，所以运行结果是确定的。 */
-#define _DEFAULT_SOURCE /* MAP_ANONYMOUS（glibc） */
-#define _DARWIN_C_SOURCE /* MAP_ANONYMOUS（macOS） */
+/* The port layer of the Host Runtime: the platform interface (hal/hal.h) implemented on the desktop, plus a
+ * game heap that uses the system malloc.
+ * Time is virtual (it only advances in delays and when a frame is shown) and keys come from a script, so
+ * results are deterministic. */
+#define _DEFAULT_SOURCE /* MAP_ANONYMOUS (glibc) */
+#define _DARWIN_C_SOURCE /* MAP_ANONYMOUS (macOS) */
 #define _POSIX_C_SOURCE 200809L
 
 #include "port.h"
@@ -24,13 +26,14 @@
 #include <unistd.h>
 
 #define FRAME_US 16667u /* 60Hz */
-#define KEY_US   60000u /* 脚本里每个键松开和按住各这么久 */
+#define KEY_US   60000u /* how long each key in the script is released and then held */
 
 static port_shared *sh;
 static const char *card_root, *saves_dir = ".";
 static int log_frames;
 static hal_audio_fill_fn audio_fill;
-static uint32_t *buffers[2]; /* 帧缓冲：0x00RRGGBB，现代档的画面不丢颜色；经典档的 RGB565 显示时展开 */
+static uint32_t *buffers[2]; /* framebuffers: 0x00RRGGBB, so modern-profile pictures lose no color; RGB565 of the
+                              * classic profile is expanded when shown */
 static const uint32_t *shown;
 static uint32_t show_count;
 static int audio_by_clock;
@@ -40,9 +43,11 @@ static uint32_t (*keys_from)(void);
 #define MOUNTS 2
 static const char *mount_prefix[MOUNTS], *mount_dir[MOUNTS];
 
-/* 设备参数：默认是 gnw-zelda 的值，gw 按设备描述文件用命令行选项改（port_option）。
- * 游戏区：游戏与系统静态链接时只给启动器放游戏库，游戏本身用系统的堆；从游戏包加载代码时
- * （HAL_STATIC_GAME 为 0）它要能执行，在 port_init 里用 mmap 申请。 */
+/* Device parameters: the defaults are those of gnw-zelda; gw changes them with command-line options from the device
+ * description file (port_option).
+ * The game area: when the game is statically linked with the system it only holds the launcher's game library, and
+ * the game itself uses the system heap. When code is loaded from the game package (HAL_STATIC_GAME is 0) it must be
+ * executable, and port_init allocates it with mmap. */
 #define GAME_AREA_SIZE 741376u
 #if !HAL_STATIC_GAME
 #include <sys/mman.h>
@@ -66,8 +71,9 @@ static hal_device device = {
     .backlight_levels = 10,
     .backlight_default = 6,
     .effects = 1,
-    .auto_sleep = 1, /* 预览设备上的样子；libretro 核心用 --auto-sleep off 交给 RetroArch */
-    .draw_budget = 1300000, /* 和 gnw-zelda 的设备描述文件一致 */
+    .auto_sleep = 1, /* as it looks on the previewed device; the libretro core uses --auto-sleep off to
+                      * leave it to RetroArch */
+    .draw_budget = 1300000, /* same as the device description file of gnw-zelda */
     .draw_costs = GWR_COSTS_GNW,
     .game_area_size = GAME_AREA_SIZE,
     .game_stack_max = 32u * 1024u,
@@ -76,16 +82,20 @@ static hal_device device = {
 };
 static char device_id[32];
 
-/* 电量：默认是充满的 100%（桌面上预览界面）；--battery none 表示没有电池（libretro 核心在 /sys 里找不到电池时），
- * --battery 百分比 表示用着电池、剩这么多（看电量低时的样子），脚本可以用 battery:N 改它，插着电到 100 时报充满。 */
+/* Battery: a full 100% by default (for previewing the UI on the desktop). --battery none means there is no
+ * battery (used by the libretro core when it finds none in /sys). --battery <percent> means running on battery
+ * with this much left (to see what a low battery looks like); a script can change it with battery:N, and when
+ * plugged in it reports full at 100. */
 static int no_battery, battery_percent = -1;
 static char sleep_command[512];
-static char host_name[32]; /* --host：运行 gwgo 的系统的名字 */
-static char handheld_name[64], host_version[64]; /* --handheld、--host-version：那个系统写的型号和它的版本 */
-/* 远程使用的租约：--remote-awake on 时一直有（gw launcher --awake），看没有自动休眠和待机。 */
+static char host_name[32]; /* --host: the name of the system gwgo runs on */
+static char handheld_name[64], host_version[64]; /* --handheld and --host-version: the model that system
+                                                  * reports, and its version */
+/* The lease for remote use: with --remote-awake on there always is one (gw launcher --awake), to see the system
+ * without auto sleep or standby. */
 static int remote_awake;
 
-/* 每日一局的日期（--today）：给了就用它 */
+/* The date of the daily run (--today): used when it is given */
 static uint32_t utc_day;
 static int utc_day_set;
 
@@ -123,11 +133,13 @@ int port_option(const char *name, const char *value)
         device.effects = (uint8_t)strtoul(value, NULL, 0);
         return 1;
     }
-    if (strcmp(name, "--language") == 0) { /* 平台给定的语言（BCP 47 短码）：设置里没有 Language；不认识的码按英文 */
+    if (strcmp(name, "--language") == 0) { /* the language given by the platform (a BCP 47 short code): there is no
+                                            * Language in the settings; unknown codes count as English */
         device.language = (uint8_t)(1u + (strcmp(value, "zh-Hans") == 0 ? GW_LANG_ZH_HANS : GW_LANG_EN));
         return 1;
     }
-    if (strcmp(name, "--today") == 0 && value[0] >= '0' && value[0] <= '9') { /* 每日一局的日期：1970-01-01 起的天数，0 是不知道 */
+    if (strcmp(name, "--today") == 0 && value[0] >= '0' && value[0] <= '9') { /* the date of the daily run: days since
+                                                                               * 1970-01-01, 0 means unknown */
         utc_day = (uint32_t)strtoul(value, NULL, 10);
         utc_day_set = 1;
         return 1;
@@ -136,11 +148,13 @@ int port_option(const char *name, const char *value)
         device.rumble = strcmp(value, "on") == 0 ? 1u : 2u;
         return 1;
     }
-    if (strcmp(name, "--tv-output") == 0 && strcmp(value, "on") == 0) { /* 能接电视：设置里有 TV output */
+    if (strcmp(name, "--tv-output") == 0 && strcmp(value, "on") == 0) { /* a TV can be connected: the
+                                                                         * settings have TV output */
         device.tv_output = 1;
         return 1;
     }
-    if (strcmp(name, "--stock-system") == 0 && strcmp(value, "on") == 0) { /* 还有原厂系统：设置里有 Original system */
+    if (strcmp(name, "--stock-system") == 0 && strcmp(value, "on") == 0) { /* the original system is also there: the
+                                                                            * settings have Original system */
         device.stock_system = 1;
         return 1;
     }
@@ -148,7 +162,8 @@ int port_option(const char *name, const char *value)
         device.auto_sleep = 0;
         return 1;
     }
-    if (strcmp(name, "--host") == 0) { /* 运行在别的系统里（libretro 核心）：设置里有 Back to <名字> */
+    if (strcmp(name, "--host") == 0) { /* running inside another system (the libretro core): the
+                                        * settings have Back to <name> */
         snprintf(host_name, sizeof(host_name), "%s", value);
         device.host = host_name[0] != '\0' ? host_name : NULL;
         return 1;
@@ -163,7 +178,8 @@ int port_option(const char *name, const char *value)
         device.host_version = host_version[0] != '\0' ? host_version : NULL;
         return 1;
     }
-    if (strcmp(name, "--sleep") == 0) { /* off：设置里没有 Sleep；别的是休眠时运行的命令（醒来后返回） */
+    if (strcmp(name, "--sleep") == 0) { /* off: there is no Sleep in the settings; anything else is a command to run
+                                         * for sleep (it returns after waking up) */
         device.no_sleep = strcmp(value, "off") == 0;
         snprintf(sleep_command, sizeof(sleep_command), "%s", device.no_sleep ? "" : value);
         return 1;
@@ -187,7 +203,8 @@ int port_option(const char *name, const char *value)
     return 0;
 }
 
-/* 日志：运行时写的每一行输出到标准错误；运行单个游戏时前面加帧号，并去掉设备日志里的 "game: " 前缀。 */
+/* Log: every line written at runtime goes to standard error. When running a single game, the frame number is put in
+ * front and the "game: " prefix of the device log is removed. */
 static void log_sink(const char *text, uint32_t len)
 {
     static char line[256];
@@ -220,7 +237,8 @@ void port_init(port_shared *shared, const char *card, const char *save_dir, int 
 #if HAL_STATIC_GAME
     device.game_area = calloc(device.game_area_size, 1);
 #else
-    /* 环境变量 GWGO_LOAD_OFFSET_PAGES 把游戏区往后挪若干页：测试用它验证游戏加载到不同地址结果相同。 */
+    /* The environment variable GWGO_LOAD_OFFSET_PAGES moves the game area back by that many pages: tests use it to
+     * verify that results are the same when the game is loaded at a different address. */
     const char *env = getenv("GWGO_LOAD_OFFSET_PAGES");
     size_t offset = (env != NULL ? strtoul(env, NULL, 0) : 0) * 4096u;
     uint8_t *mem = mmap(NULL, offset + device.game_area_size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -242,8 +260,8 @@ const uint32_t *port_shown(void) { return shown; }
 uint32_t port_show_count(void) { return show_count; }
 
 #if HAL_STATIC_GAME
-/* ---- 游戏堆（runtime/heap.h）：用系统 malloc，这样 ASan 能查越界；按设备的规则记账（HEAP_COST），
- * 所以两边的 heap_free 相同。 ---- */
+/* ---- The game heap (runtime/heap.h): uses the system malloc so that ASan can find out-of-bounds accesses, and
+ * counts by the device's rule (HEAP_COST), so gw->mem->heap_free is the same on both sides. ---- */
 
 typedef struct {
     uint64_t size;
@@ -298,12 +316,13 @@ uint32_t heap_peak(void)
 }
 #endif
 
-/* ---- 平台接口（hal/hal.h）：只实现可移植运行时用到的部分 ---- */
+/* ---- Platform interface (hal/hal.h): only the parts the portable runtime uses ---- */
 
 const hal_device *hal_device_info(void) { return &device; }
 uint32_t hal_cpu_hz(void) { return 0; }
 void hal_backlight(uint32_t level) { (void)level; }
-/* 震动：没有马达的设备什么都不做（和设备一样）；有的记下强度，开始和停下时写日志（gw run、gw test 的日志里看得到）。 */
+/* Rumble: does nothing on a device without a motor (same as the device); otherwise records the strength and logs when
+ * it starts and stops (visible in the logs of gw run and gw test). */
 void hal_rumble(uint32_t strength)
 {
     uint8_t s = (uint8_t)(strength > 255u ? 255u : strength);
@@ -315,7 +334,8 @@ void hal_rumble(uint32_t strength)
     }
     sh->rumble = s;
 }
-/* 接电视的设置：桌面上没有电视，能接电视的设备上设置变了写日志（默认的不写）。 */
+/* TV settings: the desktop has no TV; for devices that can connect one, changes of the setting are logged
+ * (the defaults are not). */
 void hal_tv_output(uint32_t mode, int screen_on)
 {
     static uint32_t last_mode;
@@ -328,7 +348,8 @@ void hal_tv_output(uint32_t mode, int screen_on)
 }
 uint32_t hal_cycles(void) { return 0; }
 
-/* 真实的单调时钟（不是虚拟时钟）：只用来报告桌面上每帧的耗时，不影响结果。 */
+/* The real monotonic clock (not the virtual one): only used to report the time per frame on the desktop; it
+ * does not affect results. */
 uint32_t hal_micros(void)
 {
     struct timespec t;
@@ -336,10 +357,11 @@ uint32_t hal_micros(void)
     return (uint32_t)((uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u);
 }
 
-/* 时间：虚拟时钟。 */
-/* 启动器：随虚拟时钟从混音器取声音（相当于设备的音频中断），有输出文件时写进去（gw launcher --audio）。 */
+/* Time: the virtual clock. */
+/* Launcher: takes audio from the mixer as the virtual clock advances (like the audio interrupt on the device), and
+ * writes it to the output file when there is one (gw launcher --audio). */
 static int audio_out = -1;
-static uint64_t audio_due; /* 还没取的时间，单位是 1/1000000 个采样 */
+static uint64_t audio_due; /* time not yet taken, in 1/1000000 of a sample */
 
 void port_audio_out(int fd)
 {
@@ -373,7 +395,7 @@ static void advance(uint32_t us)
 }
 uint32_t hal_millis(void) { return (uint32_t)(sh->clock_us / 1000u); }
 
-/* --today 给了就用它（gw test、gw replay），否则看电脑的时钟（gw run、libretro 核心）。 */
+/* Uses --today when given (gw test, gw replay); otherwise the computer's clock (gw run, the libretro core). */
 uint32_t hal_utc_day(void)
 {
     uint32_t day = utc_day_set ? utc_day : (uint32_t)(time(NULL) / 86400);
@@ -382,12 +404,12 @@ uint32_t hal_utc_day(void)
 void hal_delay_ms(uint32_t ms) { advance(ms * 1000u); }
 void hal_deadline(uint32_t ms, void (*fn)(void))
 {
-    (void)ms; /* 桌面上游戏不会卡住不返回，限时回调用不上 */
+    (void)ms; /* on the desktop a game never gets stuck without returning, so the deadline callback is not needed */
     (void)fn;
 }
 int hal_in_callback(void) { return 0; }
 
-/* 按键：运行单个游戏时按键直接交给 host_frame，这里只给启动器的脚本用。 */
+/* Keys: when running a single game, keys go straight to host_frame; this is only for the launcher's scripts. */
 void port_press(const uint32_t *keys, uint32_t n)
 {
     if (port_keys_done()) {
@@ -406,7 +428,7 @@ void port_hold(uint32_t keys, uint64_t us)
 {
     uint64_t from = port_keys_done() ? sh->clock_us : script_end();
     sh->hold_key = keys;
-    sh->hold_from = from + KEY_US; /* 和别的键一样先松开一会儿 */
+    sh->hold_from = from + KEY_US; /* released for a moment first, like the other keys */
     sh->hold_until = sh->hold_from + us;
 }
 int port_keys_done(void)
@@ -425,7 +447,7 @@ uint32_t hal_keys(void)
     return (slot < sh->script_len && t % (2u * KEY_US) >= KEY_US ? sh->script[slot] : 0) | held;
 }
 
-/* 显示：两块内存帧缓冲。显示一帧时虚拟时钟前进一帧。 */
+/* Display: two framebuffers in memory. Showing a frame advances the virtual clock by one frame. */
 void *hal_display_buffer(uint32_t i) { return i < 2u ? buffers[i] : NULL; }
 int hal_display_on(const void *fb)
 {
@@ -433,7 +455,8 @@ int hal_display_on(const void *fb)
     show_count++;
     return 0;
 }
-void hal_display_idle(int (*fn)(void)) { (void)fn; } /* 桌面上读文件不花时间，每帧的兜底就够 */
+void hal_display_idle(int (*fn)(void)) { (void)fn; } /* reading files takes no time on the desktop, so the
+                                                      * per-frame fallback is enough */
 
 void hal_display_show(const void *fb)
 {
@@ -442,7 +465,7 @@ void hal_display_show(const void *fb)
     advance(FRAME_US);
 }
 
-/* 音频输出：不实时播放，每运行一帧向混音器取这一帧的采样。 */
+/* Audio output: not played in real time; after each frame, that frame's samples are taken from the mixer. */
 int hal_audio_start(uint32_t rate_hz, hal_audio_fill_fn fill)
 {
     (void)rate_hz;
@@ -461,10 +484,12 @@ void port_audio(int16_t *out, uint32_t n)
     }
 }
 
-/* 文件：POSIX。有存储卡目录时，路径都在它下面；没有时路径原样使用，只有 "@saves/..." 换成存档目录。 */
-#define SAVES "@saves" /* host.c 用同一个名字调用 save_select_dir */
+/* Files: POSIX. With a card directory, all paths are under it; without one, paths are used as they are, except that
+ * "@saves/..." is replaced by the save directory. */
+#define SAVES "@saves" /* host.c calls save_select_dir with the same name */
 #define POWERCUT_EXIT 75
-static int powercut_percent = -1; /* 下一次存档在写到这个百分比时断电；-1 表示不断电 */
+static int powercut_percent = -1; /* the next save loses power when this percentage has been
+                                   * written; -1: no power cut */
 static int64_t write_budget = -1;
 
 void port_mount(const char *prefix, const char *dir)
@@ -512,7 +537,8 @@ static int os_error(void)
 }
 
 #if !HAL_STATIC_GAME
-static int hal_result(int r) /* 沙箱的返回值（负的 errno）换成平台接口的 */
+static int hal_result(int r) /* converts the sandbox's return value (a negative errno) to that of
+                              * the platform interface */
 {
     errno = r < 0 ? -r : 0;
     return r < 0 ? os_error() : 0;
@@ -575,8 +601,9 @@ int hal_file_read(hal_file *f, void *buf, uint32_t len, uint32_t *done)
     return ferror(fp) ? HAL_ERR_IO : 0;
 }
 
-/* 模拟断电（powercut 命令）：gw_save_store 先写文件头再写数据，从文件头算出这次存档的总字节数，
- * 写到指定的百分比时立即结束进程。 */
+/* Simulated power cut (the powercut command): gw_save_store writes the header first and then the data, so
+ * the total bytes of this save are computed from the header, and the process ends as soon as the given
+ * percentage has been written. */
 int hal_file_write(hal_file *f, const void *buf, uint32_t len, uint32_t *done)
 {
     FILE *fp = fp_of(f);
@@ -619,7 +646,8 @@ uint32_t hal_file_size(hal_file *f)
 {
     FILE *fp = fp_of(f);
     fflush(fp);
-    off_t at = lseek(fileno(fp), 0, SEEK_CUR), end = lseek(fileno(fp), 0, SEEK_END); /* 沙箱里不能用 fstat */
+    off_t at = lseek(fileno(fp), 0, SEEK_CUR), end = lseek(fileno(fp), 0, SEEK_END); /* fstat is not allowed in the
+                                                                                      * sandbox */
     lseek(fileno(fp), at, SEEK_SET);
     return at >= 0 && end >= 0 ? (uint32_t)end : 0;
 }
@@ -644,7 +672,7 @@ static DIR *dir_of(hal_dir *d)
 int hal_dir_open(hal_dir *d, const char *path)
 {
     char buf[1100];
-    if (sandbox_active()) { /* 沙箱里的游戏不看目录 */
+    if (sandbox_active()) { /* a game in the sandbox does not list directories */
         return HAL_ERR_NOT_FOUND;
     }
     DIR *p = opendir(resolve(path, buf, sizeof(buf)));
@@ -683,7 +711,8 @@ int hal_dir_close(hal_dir *d)
 int hal_fs_mount(void) { return 0; }
 int hal_fs_unmount(void) { return 1; }
 const char *hal_fs_type(void) { return "host"; }
-/* 桌面上的卡是一个目录，所在磁盘的容量没有意义，还会让 System info 页的截图每次不同：报一张固定的 32GB 卡。 */
+/* On the desktop the card is a directory. The capacity of the disk it is on means nothing and would make screenshots
+ * of the System info page differ every time, so a fixed 32 GB card is reported. */
 int hal_fs_usage(uint32_t *free_mb, uint32_t *total_mb)
 {
     *free_mb = 30000;
@@ -729,9 +758,10 @@ void port_powercut(int percent)
     powercut_percent = percent;
 }
 
-/* ---- 重启、崩溃现场、游戏代码、电源 ---- */
+/* ---- Restart, crash records, game code, power ---- */
 
-/* 重启：把启动参数留在共享的状态里，结束这个进程，由 launcher.c 的父进程再起一个（相当于软复位）。 */
+/* Restart: leaves the boot arguments in the shared state and ends this process; the parent process in launcher.c
+ * starts another one (like a soft reset). */
 void hal_restart(const void *args, uint32_t len)
 {
     sh->boot_len = len > sizeof(sh->boot_args) ? (uint32_t)sizeof(sh->boot_args) : len;
@@ -748,11 +778,11 @@ uint32_t hal_boot_args_take(void *out, uint32_t size)
     return len;
 }
 
-/* 桌面上的栈和设备上的不可比（64 位、ASan），不统计。 */
+/* The stack on the desktop cannot be compared with the device's (64-bit, ASan), so it is not measured. */
 void hal_stack_mark(void) {}
 uint32_t hal_stack_peak(void) { return 0; }
 
-/* 桌面上的崩溃由 ASan 和系统报告，不留崩溃现场。 */
+/* Crashes on the desktop are reported by ASan and the system; no crash record is kept. */
 void hal_crash_set_game(const char *id, uintptr_t base, uint32_t size)
 {
     (void)id;
@@ -778,8 +808,9 @@ int hal_code_ready(void *addr, uint32_t len, uint32_t text)
     return 0;
 }
 
-/* ---- 沙箱（docs/sandbox.md）：libretro 核心。运行时已经在 RetroArch 的一个子进程里，沙箱是它再分出来的一个；
- * 画面、声音和按键在共享内存里，不用打开设备。 ---- */
+/* ---- Sandbox (docs/sandbox.md): the libretro core. The runtime is already in a child process of RetroArch, and
+ * the sandbox is another process split off from it. Picture, sound and keys are in shared memory, so no devices
+ * need to be opened. ---- */
 #if HAL_STATIC_GAME
 int hal_sandbox_supported(void) { return 0; }
 int hal_sandbox_judge(int (*fn)(const char *path, char *reason, uint32_t cap), const char *path, char *reason, uint32_t cap)
@@ -811,15 +842,16 @@ static int32_t sandbox_do(uint32_t op, uint32_t arg)
     return -EACCES;
 }
 
-/* 沙箱里的游戏结束了。启动参数在共享内存里，是它写的，只留“回主菜单”和“重新打开自己”；没打招呼就结束的
- * （崩溃、用了不放行的系统调用）回主菜单。 */
+/* The game in the sandbox has ended. The boot arguments are in shared memory and were written by the game, so only
+ * "back to the main menu" and "open itself again" are accepted. A game that ended without notice (a crash, or a
+ * system call that is not allowed) goes back to the main menu. */
 __attribute__((noreturn)) static void sandbox_ended(int status, const void *shared)
 {
     (void)shared;
     int clean = WIFEXITED(status) && (WEXITSTATUS(status) == PORT_RESTART || WEXITSTATUS(status) == PORT_POWER_OFF || WEXITSTATUS(status) == PORT_EXIT);
     sh->boot_len = game_sandbox_ended(sandbox_path, sandbox_stop_clock(), clean, sh->boot_args, sizeof(sh->boot_args));
     if (clean) {
-        _exit(WEXITSTATUS(status)); /* 外壳等的是这个进程，这时才接着往下走 */
+        _exit(WEXITSTATUS(status)); /* the shell is waiting for this process and only continues now */
     }
     fprintf(stderr, "port: the game ended unexpectedly (status 0x%x)\n", (unsigned)status);
     on_exit_fn(PORT_RESTART);
@@ -838,7 +870,7 @@ int hal_sandbox_start(const char *path, const char *id)
     static const sandbox_host host = {sandbox_do, loader_trial_tick, sandbox_ended};
     static char file[1100];
     uint32_t bars;
-    (void)ui_net_link(&bars); /* 沙箱里读不到：先读好，进去以后用这时的 */
+    (void)ui_net_link(&bars); /* cannot be read inside the sandbox: read it first, and use this value once inside */
     snprintf(sandbox_path, sizeof(sandbox_path), "%s", path);
     const char *real = resolve(path, file, sizeof(file));
     const sandbox_game g = {card_root, sandbox_path, real, id};
@@ -846,7 +878,8 @@ int hal_sandbox_start(const char *path, const char *id)
 }
 int hal_sandbox_lock(void)
 {
-    /* 游戏区原来是可写可执行的：先去掉执行，装好代码后只有指令能执行（hal_code_ready）。 */
+    /* The game area was writable and executable: remove execute first; after the code is loaded only the instructions
+     * are executable (hal_code_ready). */
     return mprotect(device.game_area, device.game_area_size, PROT_READ | PROT_WRITE) == 0 ? sandbox_lock(NULL, 0, NULL, 0) : -1;
 }
 #endif
@@ -862,7 +895,8 @@ void hal_battery_read(hal_battery *out)
                                             : HAL_CHARGE_DISCHARGING;
 }
 
-/* 休眠：有 --sleep 给的命令时运行它（libretro 核心里是系统的休眠命令，醒来后才返回），没有时立刻“唤醒”。 */
+/* Sleep: runs the command given with --sleep if there is one (in the libretro core this is the system's sleep
+ * command, which returns only after waking up); without one, "wakes up" at once. */
 void hal_sleep(void)
 {
 #if !HAL_STATIC_GAME

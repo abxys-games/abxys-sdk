@@ -1,7 +1,8 @@
 package main
 
-// 给人和 AI 看的拼图：连续多帧拼成一张（gw run --sheet、测试脚本的 sheet 命令）和素材总览（gw assets）。
-// 文字用 SDK 的系统字体（sdk/src/core/gw_font.c，从嵌在 gw 里的源码读），和游戏里看到的字一样。
+// Pictures put together for people and AI to look at: several frames on one sheet (gw run --sheet and the sheet
+// command in test scripts) and the overview of the assets (gw assets). Text uses the system font of the SDK
+// (sdk/src/core/gw_font.c, read from the source embedded in gw), so it looks the same as in games.
 
 import (
 	"fmt"
@@ -15,22 +16,22 @@ import (
 )
 
 const (
-	sheetGap     = 4                // 格子之间的空隙
-	sheetLabel   = 11               // 每格上方写标签的高度
-	sheetBack    = uint32(0x212021) // 底色：深灰
-	sheetLabelBg = uint32(0x000084) // 标签的底：深蓝
-	sheetText    = uint32(0xFFFFFF) // 标签的字：白
-	maxSheet     = 64               // 一张拼图最多的格子数
-	sheetWidth   = 1300             // 拼图的宽度上限（按格子的宽度决定一行几格）
+	sheetGap     = 4                // gap between cells
+	sheetLabel   = 11               // height of the label above each cell
+	sheetBack    = uint32(0x212021) // background: dark gray
+	sheetLabelBg = uint32(0x000084) // background of labels: dark blue
+	sheetText    = uint32(0xFFFFFF) // text of labels: white
+	maxSheet     = 64               // most cells on one sheet
+	sheetWidth   = 1300             // maximum width of a sheet (the cell width determines how many cells fit in a row)
 )
 
 var (
 	fontOnce  sync.Once
-	fontRows  [][7]uint8 // ASCII 32..126 的字形，每行低 5 位
+	fontRows  [][7]uint8 // glyphs of ASCII 32..126, the low 5 bits of each row
 	fontRowRE = regexp.MustCompile(`R\(([_X]), ([_X]), ([_X]), ([_X]), ([_X])\)`)
 )
 
-// systemFont 解析 gw_font.c 里的字形表。
+// systemFont parses the glyph table in gw_font.c.
 func systemFont() [][7]uint8 {
 	fontOnce.Do(func() {
 		src, err := gwgo.Sources.ReadFile("sdk/src/core/gw_font.c")
@@ -53,7 +54,8 @@ func systemFont() [][7]uint8 {
 	return fontRows
 }
 
-// drawText 用系统字体在 f 上写一行字（每字 6×8），超出边界的部分不画。
+// drawText writes one line of text on f in the system font (6×8 per character). Parts outside the picture are
+// not drawn.
 func drawText(f *fb.Frame, x, y int, text string, color uint32) {
 	font := systemFont()
 	for _, ch := range text {
@@ -87,7 +89,7 @@ func fillRect(f *fb.Frame, x, y, w, h int, c uint32) {
 	}
 }
 
-// blitFrame 把 src 按 scale 倍放大画到 f 的 (x, y)。
+// blitFrame draws src at (x, y) on f, enlarged scale times.
 func blitFrame(f *fb.Frame, src *fb.Frame, x, y, scale int) {
 	for sy := 0; sy < src.H*scale; sy++ {
 		for sx := 0; sx < src.W*scale; sx++ {
@@ -96,10 +98,11 @@ func blitFrame(f *fb.Frame, src *fb.Frame, x, y, scale int) {
 	}
 }
 
-// sheetCell 是一格最宽多少：再宽的画面按整数倍缩小，不然原生 720 宽的一行只放得下一张，拼成一长条。
+// sheetCell is the maximum width of a cell. Wider pictures are reduced by a whole number; otherwise only one
+// native picture 720 wide would fit in a row and the sheet would be a long strip.
 const sheetCell = 430
 
-// shrink 把画面缩小到 1/k，每 k×k 个像素取平均。
+// shrink reduces a picture to 1/k, averaging each k×k block of pixels.
 func shrink(f *fb.Frame, k int) *fb.Frame {
 	out := &fb.Frame{W: f.W / k, H: f.H / k}
 	out.Pix = make([]uint32, out.W*out.H)
@@ -117,7 +120,8 @@ func shrink(f *fb.Frame, k int) *fb.Frame {
 	return out
 }
 
-// contactSheet 把同样大小的几帧拼成一张：从左到右、从上到下，每格上方写它的标签（帧号等）。
+// contactSheet puts frames of the same size on one sheet, left to right and top to bottom, with a label (such
+// as the frame number) above each cell.
 func contactSheet(frames []*fb.Frame, labels []string) *fb.Frame {
 	if len(frames) == 0 {
 		return &fb.Frame{W: 1, H: 1, Pix: []uint32{sheetBack}}
@@ -147,16 +151,17 @@ func contactSheet(frames []*fb.Frame, labels []string) *fb.Frame {
 	return out
 }
 
-// sheetSpec 是 gw run --sheet 的参数：从第 From 帧到第 To 帧，每 Every 帧取一张，拼成 Path。
+// sheetSpec is the argument of gw run --sheet: one picture every Every frames from frame From to frame To, put
+// together in Path.
 type sheetSpec struct {
 	From   int    `json:"from"`
 	To     int    `json:"to"`
 	Every  int    `json:"every"`
 	Path   string `json:"path"`
-	Frames []int  `json:"frames"` // 实际拼进去的帧（游戏提前退出时会少）
+	Frames []int  `json:"frames"` // frames actually on the sheet (fewer if the game exits early)
 }
 
-// parseSheet 解析 FROM-TO[/EVERY]:FILE.png。
+// parseSheet parses FROM-TO[/EVERY]:FILE.png.
 func parseSheet(v string) (*sheetSpec, error) {
 	bad := fmt.Errorf("--sheet wants FROM-TO[/EVERY]:FILE.png, for example 1-60/5:walk.png, got %q", v)
 	rng, path, ok := strings.Cut(v, ":")
@@ -184,7 +189,7 @@ func parseSheet(v string) (*sheetSpec, error) {
 	return s, nil
 }
 
-// frames 列出要拼进去的帧号。
+// want lists the numbers of the frames to put on the sheet.
 func (s *sheetSpec) want() []int {
 	var out []int
 	for f := s.From; f <= s.To; f += s.Every {

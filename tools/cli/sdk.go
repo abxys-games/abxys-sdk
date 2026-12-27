@@ -13,7 +13,8 @@ import (
 	"github.com/abxys-games/abxys-sdk/internal/toolchain"
 )
 
-// sdkRoot 把嵌在 gw 里的源码解到工具目录下（按内容哈希分目录，只解一次），返回该目录。
+// sdkRoot unpacks the source embedded in gw into the tools directory (one directory per content hash, unpacked
+// only once) and returns that directory.
 func sdkRoot() (string, error) {
 	h := sha256.New()
 	files := map[string][]byte{}
@@ -64,7 +65,7 @@ func sdkRoot() (string, error) {
 	}
 	if err := os.Rename(tmp, dir); err != nil {
 		os.RemoveAll(tmp)
-		// 另一个 gw 进程可能刚解好同一份。
+		// Another gw process may have just unpacked the same content.
 		if _, statErr := os.Stat(filepath.Join(dir, ".complete")); statErr != nil {
 			return "", err
 		}

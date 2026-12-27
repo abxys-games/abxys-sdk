@@ -15,7 +15,8 @@ import (
 	"github.com/abxys-games/abxys-sdk/internal/toolchain"
 )
 
-// check 是一项检查的结果。必需项不满足时 status 为 fail，可选项为 warn。
+// check is the result of one check. If the requirement is not met, status is fail for a required item and warn
+// for an optional one.
 type check struct {
 	Name     string `json:"name"`
 	Purpose  string `json:"purpose"`
@@ -74,7 +75,8 @@ func printDoctor(w io.Writer, res doctorResult) {
 	fmt.Fprintf(w, "%d ok, %d warning(s), %d failed\n", res.Summary.OK, res.Summary.Warn, res.Summary.Fail)
 }
 
-// runDoctor 检查做游戏要的；dev 为真时还有只有我们用的（做固件、gwemu）。
+// runDoctor checks what is needed to make games. If dev is true, it also checks what only the gwgo developers
+// use (building firmware, gwemu).
 func runDoctor(dev bool) doctorResult {
 	tools := toolchain.ToolsDir()
 	armBin := toolchain.ArmBin()
@@ -108,7 +110,7 @@ func runDoctor(dev bool) doctorResult {
 	return res
 }
 
-// checkDeviceGCC 检查一套交叉编译器：aarch64-none-elf 给 Linux 掌机，arm-none-eabi 给 G&W。
+// checkDeviceGCC checks one cross compiler: aarch64-none-elf for Linux handhelds, arm-none-eabi for the G&W.
 func checkDeviceGCC(triple string) check {
 	c := check{Name: "arm-gcc", Purpose: "compile games for the Game & Watch, and its firmware", Required: true, Want: toolchain.GCCVersion,
 		Fix: "run 'gw setup'"}
@@ -147,7 +149,7 @@ func checkHostCC() check {
 	return c
 }
 
-// checkVersioned 检查 PATH 里的程序；min 非空时要求版本不低于它。
+// checkVersioned checks a program in PATH. If min is not empty, its version must be at least min.
 func checkVersioned(name, purpose string, required bool, prog string, args []string, min, fix string) check {
 	c := check{Name: name, Purpose: purpose, Required: required, Fix: fix}
 	if min != "" {
@@ -224,7 +226,7 @@ func broken(c check, err error) check {
 	return c
 }
 
-// hint 按主机系统给出安装命令。
+// hint returns the install command for the host system.
 func hint(apt, brew string) string {
 	if runtime.GOOS == "darwin" {
 		return brew
@@ -232,7 +234,7 @@ func hint(apt, brew string) string {
 	return apt
 }
 
-// runTool 运行程序并返回输出，最多等 10 秒。
+// runTool runs a program and returns its output, waiting at most 10 seconds.
 func runTool(path string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -256,12 +258,12 @@ func firstLine(s string) string {
 
 var versionRe = regexp.MustCompile(`\d+\.\d+(?:\.\d+)?`)
 
-// firstVersion 取输出第一行里的第一个版本号。
+// firstVersion returns the first version number in the first line of the output.
 func firstVersion(out string) string {
 	return versionRe.FindString(firstLine(out))
 }
 
-// compareVersions 逐段比较点分的数字版本号，缺的段按 0 处理。
+// compareVersions compares dotted numeric versions part by part. Missing parts count as 0.
 func compareVersions(a, b string) int {
 	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
 	for i := 0; i < len(pa) || i < len(pb); i++ {

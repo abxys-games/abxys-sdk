@@ -8,31 +8,34 @@ import (
 	"sort"
 )
 
-// Tier 是游戏的档位（sdk/include/gw/gw_common.h 的 GW_TIER_*），决定图像自带调色板的颜色格式。
+// Tier is the profile of a game (GW_TIER_* in sdk/include/gw/gw_common.h). It determines the color format of
+// image palettes.
 type Tier int
 
 const (
-	Classic Tier = 0 // 经典档：颜色按 RGB565 存，每个 2 字节
-	Modern  Tier = 1 // 现代档：颜色按 0x00RRGGBB 存，每个 4 字节
+	Classic Tier = 0 // classic profile: colors are stored as RGB565, 2 bytes each
+	Modern  Tier = 1 // modern profile: colors are stored as 0x00RRGGBB, 4 bytes each
 )
 
-// RGB 是颜色 0x00RRGGBB，与 gw.h 的 GW_RGB 一致。
+// RGB is the color 0x00RRGGBB, the same as GW_RGB in gw.h.
 func RGB(r, g, b uint8) uint32 {
 	return uint32(r)<<16 | uint32(g)<<8 | uint32(b)
 }
 
-// RGB565 把颜色截成 RGB565（每个分量取高位）。
+// RGB565 truncates a color to RGB565 (keeps the high bits of each component).
 func RGB565(c uint32) uint16 {
 	return uint16(c>>8&0xF800 | c>>5&0x07E0 | c>>3&0x001F)
 }
 
-// Expand565 把 RGB565 展开成 0x00RRGGBB：高位复制到低位，与设备显示时一致。
+// Expand565 expands RGB565 to 0x00RRGGBB by copying the high bits into the low bits, as the device does when it
+// displays them.
 func Expand565(v uint16) uint32 {
 	r, g, b := uint32(v>>11), uint32(v>>5&63), uint32(v&31)
 	return (r<<3|r>>2)<<16 | (g<<2|g>>4)<<8 | (b<<3 | b>>2)
 }
 
-// quantize 把颜色变成这个档位能显示的样子：经典档截成 RGB565 再展开，现代档不变。
+// quantize converts a color to what this profile can show: classic truncates to RGB565 and expands again,
+// modern leaves it unchanged.
 func (t Tier) quantize(c uint32) uint32 {
 	if t == Classic {
 		return Expand565(RGB565(c))
@@ -40,7 +43,7 @@ func (t Tier) quantize(c uint32) uint32 {
 	return c
 }
 
-// 默认调色板里有名字的 15 种颜色（索引 1–15），与 sdk/src/core/gw_render.c、gw.h 一致。
+// The 15 named colors of the default palette (indexes 1–15), the same as in sdk/src/core/gw_render.c and gw.h.
 var namedColors = [15]struct {
 	char    byte
 	r, g, b uint8
@@ -51,7 +54,8 @@ var namedColors = [15]struct {
 	{'p', 0x90, 0x48, 0xC8}, {'m', 0xF0, 0x70, 0xB8}, {'t', 0xA0, 0x68, 0x30},
 }
 
-// DefaultPalette 返回默认调色板的 8 位颜色：0 透明，1–15 有名字，16–231 是 6×6×6 立方体，232–255 是灰阶。
+// DefaultPalette returns the 8-bit colors of the default palette: 0 is transparent, 1–15 are named, 16–231 are
+// a 6×6×6 cube and 232–255 are grays.
 func DefaultPalette() [256]color.NRGBA {
 	var p [256]color.NRGBA
 	for i, c := range namedColors {
@@ -67,7 +71,8 @@ func DefaultPalette() [256]color.NRGBA {
 	return p
 }
 
-// defaultChars 是文本像素图里默认调色板的字符：'.' 透明，字母对应有名字的颜色。
+// defaultChars maps the characters of text pixel art to the default palette: '.' is transparent, letters are
+// the named colors.
 func defaultChars() map[byte]byte {
 	m := map[byte]byte{'.': 0}
 	for i, c := range namedColors {
@@ -76,7 +81,7 @@ func defaultChars() map[byte]byte {
 	return m
 }
 
-// Palette 编码 GWPL 调色板：颜色（0x00RRGGBB，每个 4 字节）对应索引 first 起的连续条目。
+// Palette encodes a GWPL palette: colors (0x00RRGGBB, 4 bytes each) for consecutive entries from index first.
 func Palette(first int, colors []uint32) ([]byte, error) {
 	if first < 0 || first+len(colors) > 256 || len(colors) == 0 {
 		return nil, fmt.Errorf("palette with %d colors starting at %d does not fit in 256 entries", len(colors), first)
@@ -88,13 +93,15 @@ func Palette(first int, colors []uint32) ([]byte, error) {
 	return out, nil
 }
 
-// ownPalette 把图像编成自带调色板的索引图：alpha 小于 128 的像素透明（索引 0），其余按档位取色（quantize），
-// 颜色按数值从小到大排在索引 1 起。不超过 255 种颜色时与原图相同；超过时用中位切分减到 255 种，
-// 每个像素取所在那一组的平均色。只用整数运算，结果只取决于像素。
+// ownPalette converts an image to an indexed image with its own palette. Pixels with alpha below 128 are
+// transparent (index 0); the others take their color according to the profile (quantize). Colors are sorted by
+// value from index 1 up. With at most 255 colors the result equals the original; with more, a median cut
+// reduces them to 255 and each pixel takes the average color of its group. Only integer arithmetic is used, and
+// the result depends only on the pixels.
 func ownPalette(img image.Image, tier Tier) (pixels []byte, colors []uint32) {
 	b := img.Bounds()
 	count := map[uint32]int{}
-	raw := make([]int64, 0, b.Dx()*b.Dy()) // 0x00RRGGBB，透明是 -1
+	raw := make([]int64, 0, b.Dx()*b.Dy()) // 0x00RRGGBB, -1 is transparent
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
 			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
@@ -135,7 +142,7 @@ func ownPalette(img image.Image, tier Tier) (pixels []byte, colors []uint32) {
 		}
 	}
 	if len(colors) == 0 {
-		colors = []uint32{0} // 整张透明的图也要有一种颜色
+		colors = []uint32{0} // a fully transparent image needs one color too
 	}
 	pixels = make([]byte, len(raw))
 	for i, v := range raw {
@@ -146,12 +153,14 @@ func ownPalette(img image.Image, tier Tier) (pixels []byte, colors []uint32) {
 	return pixels, colors
 }
 
-// medianCut 把颜色分成 n 组：每次取像素最多的一组，沿它跨度最大的分量、在像素数的中位处切开。
+// medianCut divides the colors into n groups. Each step takes the group with the most pixels and cuts it along
+// its widest component, at the median of the pixel count.
 func medianCut(all []uint32, count map[uint32]int, n int) [][]uint32 {
 	comp := func(v uint32, c int) int { return int(v >> (16 - 8*c) & 255) }
 	boxes := [][]uint32{append([]uint32(nil), all...)}
 	for len(boxes) < n {
-		// 选能再切的（至少两种颜色）、像素最多的一组；平局取靠前的。
+		// Take the group with the most pixels that can still be cut (at least two colors); on a tie, the first
+		// one.
 		best, bestN := -1, -1
 		for i, box := range boxes {
 			if len(box) < 2 {

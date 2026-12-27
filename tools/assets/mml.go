@@ -6,39 +6,42 @@ import (
 	"strings"
 )
 
-// MML 音乐（assets/*.mml），由芯片风格的合成器渲染。示例：
+// MML music (assets/*.mml), rendered by a chip-style synthesizer. Example:
 //
-//	// 注释
+//	// comment
 //	t140
 //	A @0 v12 o4 l8 cdefgab>c
 //	B @2 v10 o3 l4 [c g]4
 //
-// 以大写字母 A–H 开头的行属于对应的声部，同一声部可以写多行。命令：
+// A line that starts with an upper case letter A–H belongs to that voice. A voice can have several lines.
+// Commands:
 //
-//	c d e f g a b   音符，后面可跟 + 或 #（升）、-（降）、长度（1 2 4 8 16 32 64 及三连音 3 6 12 24 48）和 .（附点）
-//	r               休止符，可跟长度和附点
-//	o<n>  < >       八度（0–8，默认 4）、降一个八度、升一个八度
-//	l<n>            默认长度（默认 4）
-//	v<n>            音量 0–15（默认 12）
-//	@<n>            波形：0 方波 50%，1 方波 25%，2 三角波，3 锯齿波，4 噪声，5 正弦波
-//	k<n>            衰减：发声后在 n/100 秒内先快后慢地淡下去（像拨弦、钢琴），0 是一直响到松开（默认）
-//	q<n>            发声时长占音符的 n/8（默认 7）
-//	t<n>            速度（每分钟四分音符数，默认 120，整首曲子只能有一个速度）
-//	[ ... ]<n>      重复 n 次（默认 2），可以嵌套
-//	L               循环点：循环播放时，播完后回到这里而不是开头（前面的是只播一次的前奏）。
-//	                几个声部都写时必须在同一时刻
+//	c d e f g a b   notes, optionally followed by + or # (sharp), - (flat), a length (1 2 4 8 16 32 64, and 3 6 12 24 48
+//	                for triplets) and . (dotted)
+//	r               rest, optionally followed by a length and a dot
+//	o<n>  < >       octave (0–8, default 4), one octave down, one octave up
+//	l<n>            default length (default 4)
+//	v<n>            volume 0–15 (default 12)
+//	@<n>            wave: 0 square 50%, 1 square 25%, 2 triangle, 3 sawtooth, 4 noise, 5 sine
+//	k<n>            decay: the note fades out within n/100 seconds, fast at first and then slowly (like a plucked string
+//	                or a piano); 0 sounds until the note is released (default)
+//	q<n>            the note sounds for n/8 of its length (default 7)
+//	t<n>            tempo (quarter notes per minute, default 120; a piece can have only one tempo)
+//	[ ... ]<n>      repeat n times (default 2), can be nested
+//	L               loop point: when looping, playback returns here instead of to the beginning (the part before it is
+//	                an intro that plays once). If several voices have it, it must be at the same time in all of them
 
 const ticksPerWhole = 192
 
-// 第 4 八度 C..B 的频率（毫赫兹），其他八度按 2 的幂换算。
+// Frequencies of C..B in octave 4 (in millihertz). Other octaves are scaled by powers of 2.
 var octave4 = [12]int64{261626, 277183, 293665, 311127, 329628, 349228, 369994, 391995, 415305, 440000, 466164, 493883}
 
 type mmlNote struct {
-	start, dur int64 // 以 tick 计
-	freq       int64 // 毫赫兹，0 表示休止
+	start, dur int64 // in ticks
+	freq       int64 // millihertz, 0 is a rest
 	vol, wave  int
 	gate       int
-	decay      int // 衰减时间（采样数），0 表示不衰减
+	decay      int // decay time (in samples), 0 means no decay
 }
 
 type mmlParser struct {
@@ -69,7 +72,7 @@ type mmlState struct {
 	octave, length, vol, wave, gate, decay int
 	tick                                   int64
 	notes                                  []mmlNote
-	loopTick                               int64 // L 标的循环点；-1 表示没标
+	loopTick                               int64 // loop point set by L; -1 if not set
 	loopLine                               int
 }
 
@@ -92,7 +95,7 @@ func (p *mmlParser) length(st *mmlState) (int64, error) {
 	return t, nil
 }
 
-// parseSeq 解析到行尾或遇到 ']' 为止。
+// parseSeq parses to the end of the line or to a ']'.
 func (p *mmlParser) parseSeq(st *mmlState, depth int) error {
 	for p.pos < len(p.text) {
 		c := p.text[p.pos]
@@ -106,7 +109,7 @@ func (p *mmlParser) parseSeq(st *mmlState, depth int) error {
 			p.pos--
 			return nil
 		case c == '[':
-			// 记下循环体的起点，解析一遍后按次数重复它产生的音符。
+			// Remember where the loop body starts, parse it once, then repeat the notes it produced.
 			before := len(st.notes)
 			t0 := st.tick
 			if err := p.parseSeq(st, depth+1); err != nil {
@@ -229,9 +232,11 @@ func (p *mmlParser) parseSeq(st *mmlState, depth int) error {
 	return nil
 }
 
-// compileMML 把 MML 渲染成 22050Hz 单声道采样。loopBlock 是循环点所在的数据块（没标 L 时是 0，从头循环）：
-// 循环点必须落在块的边界上，所以在开头补一小段静音（不到一块，约 23 毫秒）把它对齐。
-// note 是要告诉作者的话（不是错误）：循环的曲子各声部长短不一，多半是写漏或多写了，短的那个声部每一遍末尾会空着。
+// compileMML renders MML to 22050 Hz mono samples. loopBlock is the data block of the loop point (0 if there is
+// no L, to loop from the beginning). A loop point must lie on a block boundary, so a short silence is added at
+// the beginning to align it (less than one block, about 23 ms). note is a message for the author (not an
+// error): if the voices of a looping piece differ in length, some notes are probably missing or extra, and the
+// short voice is silent at the end of every pass.
 func compileMML(file string, data []byte) (samples []int16, loopBlock int, note string, err error) {
 	voices := map[byte]*mmlState{}
 	var order []byte
@@ -256,7 +261,7 @@ func compileMML(file string, data []byte) (samples []int16, loopBlock int, note 
 			}
 			p.text = line[1:]
 		} else {
-			// 声部之外只允许全局的速度设置。
+			// Outside the voices only the global tempo is allowed.
 			st = &mmlState{octave: 4, length: 4, vol: 12, gate: 7, loopTick: -1}
 			p.text = line
 		}
@@ -273,7 +278,7 @@ func compileMML(file string, data []byte) (samples []int16, loopBlock int, note 
 	if len(voices) == 0 {
 		return nil, 0, "", &Error{file, 0, "no voices (lines starting with A..H)"}
 	}
-	// 循环点：标了 L 的声部必须标在同一时刻。
+	// Loop point: all voices with an L must have it at the same time.
 	loopTick := int64(-1)
 	for _, c := range order {
 		st := voices[c]
@@ -289,7 +294,7 @@ func compileMML(file string, data []byte) (samples []int16, loopBlock int, note 
 	if tempo == 0 {
 		tempo = 120
 	}
-	// tick 到采样：一个全音符是 4 拍。
+	// From ticks to samples: a whole note is 4 beats.
 	toSample := func(t int64) int64 { return t * SoundRate * 240 / (tempo * ticksPerWhole) }
 	first, last := order[0], order[0]
 	for _, c := range order {
@@ -350,7 +355,7 @@ func compileMML(file string, data []byte) (samples []int16, loopBlock int, note 
 				} else if i >= on {
 					env = (on + release - i) * 65536 / release
 				}
-				if n.decay > 0 { // 衰减：(1 - t/decay)³，到 decay 后静音
+				if n.decay > 0 { // decay: (1 - t/decay)³, silent after decay
 					u := max(int64(n.decay)-i, 0) * 65536 / int64(n.decay)
 					env = env * (u * u >> 16 * u >> 16) >> 16
 				}

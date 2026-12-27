@@ -13,6 +13,6 @@ These are not in this repository but end up in what you build:
 
 | Component | Where it goes | License |
 |---|---|---|
-| newlib (from the Arm GNU Toolchain 14.3.rel1) | C library functions used by a game, in its package | several BSD-style licenses, see `license.txt` in the toolchain |
+| newlib (from the Arm GNU Toolchain 14.3.rel1; 14.2.rel1 on Macs with an Intel chip) | C library functions used by a game, in its package | several BSD-style licenses, see `license.txt` in the toolchain |
 | libgcc (same toolchain) | compiler helper functions, in the game's package | GPL-3.0 with the GCC Runtime Library Exception, which allows distributing the result under any terms |
 | Go standard library | the `gw` program | [BSD-3-Clause](https://go.dev/LICENSE) |

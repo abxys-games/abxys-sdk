@@ -9,43 +9,51 @@ import (
 	"sync"
 )
 
-// 高清模式的平滑字（docs/roadmap.md 的 H-2）：TrueType 轮廓按“字号 × 密度”画成 8 位覆盖率的字形，度量不经 hinting。
+// Smooth text for hd mode: TrueType outlines drawn as glyphs with 8-bit coverage at size × density. Metrics are
+// not hinted.
 //
-// 字号是每 em 的逻辑像素数（和 CSS 的 font-size 一样），至少 6，字号 × 密度（em 的物理像素数）不超过 256。原生模式的
-// 坐标就是物理像素，按密度 1 画，字号也就是物理像素：大屏上的标题要 100 号以上。行高是 hhea 的 ascender − descender + lineGap，
-// 基线到行顶的距离是 ascender，都按字号换算后四舍五入成整数逻辑像素。原因：AI 熟悉 CSS 的字号；行在逻辑坐标里排，
-// 各密度下的排布相同。密度 d 下按 em = 字号 × d 个物理像素画，基线在行顶下“基线 × d”个物理像素处；字形的位图、
-// 位图左上角相对笔的位置和行顶的偏移都是物理像素。前进宽度是 16.16 的逻辑像素，只和字号有关，所以量出的宽度
-// 在各密度下相同。
+// The size is in logical pixels per em (like font-size in CSS), at least 6, and size × density (the physical
+// pixels per em) is at most 256. Coordinates in native mode are physical pixels: text is drawn at density 1 and
+// the size is in physical pixels too, so a title on a large screen needs a size of 100 or more. The line height
+// is ascender − descender + lineGap from hhea and the baseline is ascender below the top of the line, both
+// scaled to the size and rounded to whole logical pixels. Reason: AI knows font sizes from CSS, and lines are
+// laid out in logical coordinates, so the layout is the same at every density. At density d a glyph is drawn
+// with em = size × d physical pixels and its baseline is baseline × d physical pixels below the top of the
+// line. The bitmap, and the offsets of its top left corner from the pen and from the top of the line, are in
+// physical pixels. The advance is in 16.16 logical pixels and depends only on the size, so measured widths are
+// the same at every density.
 //
-// 栅格化：二次曲线均分成线段，段数按曲线偏离弦的程度定，偏差不超过 1/64 像素；每条线段按带符号的面积累加到它
-// 经过的像素上（每个像素记下边穿过的高度，以及高度乘边在像素里的横向位置），再逐行从左到右累加出覆盖率，取绝对值、
-// 截到 1 后换成 0–255。同向重叠的轮廓截成全覆盖，反向的（字里的洞）相互抵消。全部是整数运算，同一个字体文件
-// 在任何机器上画出的字形逐字节相同。
+// Rasterizing: a quadratic curve is split evenly into line segments. The number of segments depends on how far
+// the curve is from its chord, for an error of at most 1/64 pixel. Each segment adds its signed area to the
+// pixels it crosses (each pixel records the height the edge covers, and that height times the horizontal
+// position of the edge in the pixel). Coverage is then summed along each row from left to right, its absolute
+// value is limited to 1, and the result is scaled to 0–255. Contours that overlap in the same direction are
+// limited to full coverage; contours in the opposite direction (holes in a glyph) cancel out. All arithmetic is
+// on integers, so the same font file gives byte-identical glyphs on every machine.
 
 const (
-	aaSub     = 256               // 每个物理像素的定点单位
-	aaFull    = 2 * aaSub * aaSub // 一个像素全覆盖时累加出的值
+	aaSub     = 256               // fixed-point units per physical pixel
+	aaFull    = 2 * aaSub * aaSub // accumulated value of a fully covered pixel
 	aaMinSize = 6
-	aaMaxEm   = 256 // em 最多这么多物理像素
+	aaMaxEm   = 256 // at most this many physical pixels per em
 	aaMaxDens = 4
 )
 
-// aaMetrics 是一种字号的行：都是逻辑像素。
+// aaMetrics describes a line of one size, in logical pixels.
 type aaMetrics struct {
 	size, line, baseline int
 }
 
-// aaGlyph 是一个字形在某个密度下的样子。
+// aaGlyph is one glyph at one density.
 type aaGlyph struct {
 	code    rune
-	advance int32 // 前进宽度，16.16 的逻辑像素
-	w, h    int   // 位图大小，物理像素
-	x, y    int   // 位图左上角：相对笔的位置、相对行顶，物理像素
+	advance int32 // advance in 16.16 logical pixels
+	w, h    int   // size of the bitmap in physical pixels
+	x, y    int   // top left corner of the bitmap relative to the pen and to the top of the line, in physical pixels
 	alpha   []byte
 }
 
-// roundDiv 是 a / b 四舍五入（b > 0）。
+// roundDiv is a / b rounded to the nearest integer (b > 0).
 func roundDiv(a, b int64) int64 { return floorDiv(2*a+b, 2*b) }
 
 func (f *ttFont) aaMetrics(size int) aaMetrics {
@@ -57,25 +65,28 @@ func (f *ttFont) aaMetrics(size int) aaMetrics {
 	}
 }
 
-// aaAdvance 是字形 g 在字号 size 下的前进宽度（16.16 的逻辑像素）。
+// aaAdvance is the advance of glyph g at the given size, in 16.16 logical pixels.
 func (f *ttFont) aaAdvance(g, size int) int32 {
 	return int32(roundDiv(int64(f.advance[g])*int64(size)<<16, int64(f.upem)))
 }
 
-// aaRaster 是一个字形的累加表：每行 w+1 格（边正好在右边界上时落在第 w 格）。
+// aaRaster is the accumulation table of one glyph: w+1 cells per row (an edge exactly on the right border falls
+// in cell w).
 type aaRaster struct {
 	w, h        int
 	cover, area []int64
 }
 
-// cell 把一段不跨列的边（行内坐标，ya < yb）加到第 row 行第 col 格。fx 是边两端在格里的横向位置（0..aaSub）。
+// cell adds a piece of an edge that stays within one column (coordinates within the row, ya < yb) to the cell
+// at row, col. fxa and fxb are the horizontal positions of the two ends within the cell (0..aaSub).
 func (r *aaRaster) cell(row int, col int64, fxa, fxb, dy, dir int64) {
 	i := row*(r.w+1) + int(col)
 	r.cover[i] += dir * dy
 	r.area[i] += dir * dy * (fxa + fxb)
 }
 
-// rowSegment 加一段在第 row 行里的边：(xa, ya) 到 (xb, yb)，y 是行内坐标，0 ≤ ya < yb ≤ aaSub。在列的边界上切开。
+// rowSegment adds a piece of an edge that lies in one row: from (xa, ya) to (xb, yb), with y relative to the
+// row and 0 ≤ ya < yb ≤ aaSub. It is split at column borders.
 func (r *aaRaster) rowSegment(row int, xa, ya, xb, yb, dir int64) {
 	step := int64(1)
 	if xb < xa {
@@ -83,7 +94,8 @@ func (r *aaRaster) rowSegment(row int, xa, ya, xb, yb, dir int64) {
 	}
 	px, py := xa, ya
 	for {
-		// 下一个列边界：往右是 px 之后的第一个，往左是 px 之前的第一个。
+		// The next column border: the first one after px when going right, the first one before px when going
+		// left.
 		var k int64
 		if step > 0 {
 			k = floorDiv(px, aaSub)*aaSub + aaSub
@@ -102,7 +114,7 @@ func (r *aaRaster) rowSegment(row int, xa, ya, xb, yb, dir int64) {
 	}
 }
 
-// line 加一条边（局部坐标，单位 1/aaSub 物理像素，y 向下）。
+// line adds an edge (local coordinates in units of 1/aaSub physical pixel, y pointing down).
 func (r *aaRaster) line(x0, y0, x1, y1 int64) {
 	if y0 == y1 {
 		return
@@ -122,7 +134,7 @@ func (r *aaRaster) line(x0, y0, x1, y1 int64) {
 	}
 }
 
-// aaRasterize 把字形 g 按字号 size、密度 density 画成 8 位覆盖率的位图。
+// aaRasterize draws glyph g at the given size and density as a bitmap with 8-bit coverage.
 func (f *ttFont) aaRasterize(g, size, density int) (aaGlyph, error) {
 	if size < aaMinSize || density < 1 || density > aaMaxDens || size*density > aaMaxEm {
 		return aaGlyph{}, fmt.Errorf("font size %d at density %d is out of range (size at least %d, densities 1..%d, size × density at most %d)", size, density, aaMinSize, aaMaxDens, aaMaxEm)
@@ -134,7 +146,7 @@ func (f *ttFont) aaRasterize(g, size, density int) (aaGlyph, error) {
 	out := aaGlyph{advance: f.aaAdvance(g, size)}
 	em := int64(size * density)
 	base := int64(f.aaMetrics(size).baseline*density) * aaSub
-	// quadPath 的坐标是字体单位的 2 倍
+	// coordinates from quadPath are 2 × the font units
 	tx := func(v int64) int64 { return roundDiv(v*em*aaSub, 2*int64(f.upem)) }
 	ty := func(v int64) int64 { return base - roundDiv(v*em*aaSub, 2*int64(f.upem)) }
 	type edge struct{ x0, y0, x1, y1 int64 }
@@ -152,7 +164,8 @@ func (f *ttFont) aaRasterize(g, size, density int) (aaGlyph, error) {
 			}
 			c, b := seq[i+1], seq[i+2]
 			cx, cy, bx, by := tx(c.x), ty(c.y), tx(b.x), ty(b.y)
-			// 均分成 m 段时，弦离曲线最远 |a − 2c + b| / (4m²)；取 m 让它不超过 1/64 像素。
+			// Split evenly into m segments, the chord is at most |a − 2c + b| / (4m²) from the curve. Choose m
+			// so that this is no more than 1/64 pixel.
 			dev := abs64(ax-2*cx+bx) + abs64(ay-2*cy+by)
 			m := int64(1)
 			for m < 64 && m*m*aaSub < 16*dev {
@@ -202,7 +215,7 @@ func (f *ttFont) aaRasterize(g, size, density int) (aaGlyph, error) {
 	return out, nil
 }
 
-// trimAlpha 是位图里不为 0 的像素的外框；全是 0 时宽高为 0。
+// trimAlpha returns the bounding box of the pixels that are not 0. If all are 0, its width and height are 0.
 func trimAlpha(alpha []byte, w, h int) (x0, y0, tw, th int) {
 	x0, y0 = w, h
 	x1, y1 := -1, -1
@@ -219,7 +232,8 @@ func trimAlpha(alpha []byte, w, h int) (x0, y0, tw, th int) {
 	return x0, y0, x1 - x0 + 1, y1 - y0 + 1
 }
 
-// aaFont 把字体 f 里 chars 的字形按字号 size、密度 density 画出来，按码位排序；字体里没有的字符不画（运行时画方框）。
+// aaFont draws the glyphs of chars from font f at the given size and density, sorted by code point. Characters
+// that the font does not have are left out (the runtime draws a box for them).
 func aaFont(f *ttFont, chars []rune, size, density int) (aaMetrics, []aaGlyph, error) {
 	cs := append([]rune(nil), chars...)
 	sort.Slice(cs, func(i, j int) bool { return cs[i] < cs[j] })
@@ -243,7 +257,8 @@ func aaFont(f *ttFont, chars []rune, size, density int) (aaMetrics, []aaGlyph, e
 	return f.aaMetrics(size), glyphs, nil
 }
 
-// parallel 在几个协程里对 0..n-1 各调用一次 fn。各次互不相关，结果由 fn 按下标放好，所以和单线程时一样。
+// parallel calls fn once for each of 0..n-1 in several goroutines. The calls are independent and fn stores its
+// result by index, so the outcome is the same as with a single thread.
 func parallel(n int, fn func(i int)) {
 	var wg sync.WaitGroup
 	next := make(chan int)
@@ -263,9 +278,9 @@ func parallel(n int, fn func(i int)) {
 	wg.Wait()
 }
 
-// 平滑字资源（GWTF，格式见 sdk/include/gw/gwa.h 的 gwa_tfont）。
+// Smooth font asset (GWTF, see gwa_tfont in sdk/include/gw/gwa.h for the format).
 const (
-	tfMagic   = 0x32545747 // "GWT2"（ABI 2.6 起的格式；旧的 "GWTF" 不再用）
+	tfMagic   = 0x32545747 // "GWT2" (the format since ABI 2.6; the old "GWTF" is no longer used)
 	tfHeader  = 32
 	tfChar    = 8
 	tfGlyph   = 12
@@ -273,9 +288,10 @@ const (
 	tfMaxDens = 4
 )
 
-// encodeTFont 把字体 f 里 chars 的字形按字号 size 画成 1 倍，编成 GWTF；字体里没有的字符不编。densities 大于 1
-// （游戏做了高清）时另外存字形的轮廓，高清模式下系统按本机的倍数现画（gwa.h 的 gwa_tfont_outline）。
-// 没有的字符往右走半个字号。
+// encodeTFont draws the glyphs of chars from font f at the given size and 1x and encodes them as GWTF.
+// Characters that the font does not have are left out. If densities is greater than 1 (the game supports hd),
+// the glyph outlines are stored too, and in hd mode the system draws them at the scale of the device
+// (gwa_tfont_outline in gwa.h). A missing character advances the pen by half the font size.
 func encodeTFont(f *ttFont, chars []rune, size, densities int) ([]byte, aaMetrics, int, error) {
 	if densities < 1 || densities > tfMaxDens {
 		return nil, aaMetrics{}, 0, fmt.Errorf("densities must be 1..%d", tfMaxDens)
@@ -284,7 +300,8 @@ func encodeTFont(f *ttFont, chars []rune, size, densities int) ([]byte, aaMetric
 	if err != nil {
 		return nil, aaMetrics{}, 0, err
 	}
-	// 高清模式下最大的倍数按 6 算（docs/sdk-and-abi.md）：字号乘它也要在栅格化的范围里
+	// The largest scale in hd mode is taken as 6 (docs/sdk-and-abi.md): the size times 6 must also be in the
+	// range of the rasterizer
 	if densities > 1 && size*6 > aaMaxEm*2 {
 		return nil, aaMetrics{}, 0, fmt.Errorf("font size %d is out of range for HD (at most %d)", size, aaMaxEm*2/6)
 	}
@@ -326,7 +343,8 @@ func encodeTFont(f *ttFont, chars []rune, size, densities int) ([]byte, aaMetric
 	}
 	align()
 	if densities > 1 {
-		// 轮廓：每个字形一条 gwa_tfont_outline，后面是点；点是 quadPath 的结果（字体单位的 2 倍，隐含的点已插好）
+		// Outlines: one gwa_tfont_outline per glyph, followed by the points from quadPath (2 × the font units,
+		// with the implied points inserted)
 		ot := len(out)
 		binary.LittleEndian.PutUint32(out[20:], uint32(ot))
 		binary.LittleEndian.PutUint16(out[24:], uint16(f.upem))
@@ -360,15 +378,17 @@ func encodeTFont(f *ttFont, chars []rune, size, densities int) ([]byte, aaMetric
 			if points > 0xFFFF {
 				return nil, aaMetrics{}, 0, fmt.Errorf("%q has too many points", g.code)
 			}
-			binary.LittleEndian.PutUint16(out[ot+tfOutline*i+4:], uint16(points)) // 追加过点，r 可能已经不是 out 的了
+			binary.LittleEndian.PutUint16(out[ot+tfOutline*i+4:], uint16(points)) // points have been appended, so r may no longer point into out
 		}
 		align()
 	}
 	return out, m, n, nil
 }
 
-// compileTTF 编译一个平滑字：data 是 TrueType 字体，按字号 size 画 1 到 densities 倍的字形。
-// 只留用到的字符，规则和 NAME.bdf 相同（ASCII、src/ 下字符串常量里的字符、NAME.chars 里的字符）。
+// compileTTF compiles a smooth font: data is a TrueType font, drawn at the given size and 1x. If densities is
+// greater than 1 the glyph outlines are stored too (see encodeTFont).
+// Only the characters in use are kept, by the same rules as for NAME.bdf (ASCII, characters in string literals
+// under src/, and characters in NAME.chars).
 func compileTTF(rel, name, dir string, data, chars []byte, size, densities int) (Asset, error) {
 	f, err := parseTTF(data)
 	if err != nil {

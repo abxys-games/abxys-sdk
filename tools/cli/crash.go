@@ -1,10 +1,13 @@
 package main
 
-// gw crash：把设备写在 /system/crash/ 下的崩溃报告（格式见 platforms/gnw-zelda/port/crash.c）符号化。
-// 游戏里的地址减去加载基址，用游戏的 ELF（build/arm/game.elf）查函数和行号；给了 --firmware 时，
-// 固件里的地址用固件 ELF 查。栈里指向代码的字当作可能的调用者列出。
-// gwgo 系统（platforms/rg34xx/port/system.c）的报告是 AArch64 的：异常是信号名或 watchdog，寄存器有 x0–x3 和 fault，
-// 地址是 64 位，用 build/aarch64/game.elf 查。
+// gw crash symbolizes a crash report that a device wrote under /system/crash/ (see
+// platforms/gnw-zelda/port/crash.c for the format). An address in the game has the load address subtracted and
+// is looked up in the ELF file of the game (build/arm/game.elf) for its function and line. With --firmware,
+// addresses in the firmware are looked up in the firmware ELF. Words on the stack that point into code are
+// listed as possible callers.
+// Reports from the gwgo system (platforms/rg34xx/port/system.c) are for AArch64: the exception is the name of a
+// signal or watchdog, the registers include x0–x3 and fault, addresses are 64-bit, and build/aarch64/game.elf
+// is used for the lookup.
 
 import (
 	"bufio"
@@ -22,24 +25,24 @@ import (
 
 type crashFrame struct {
 	Addr     string `json:"addr"`
-	In       string `json:"in"`               // game、firmware 或 unknown
-	Offset   string `json:"offset,omitempty"` // 游戏里的地址：相对加载基址的偏移，就是 game.elf 里的地址
+	In       string `json:"in"`               // game, firmware or unknown
+	Offset   string `json:"offset,omitempty"` // for an address in the game: the offset from the load address, which is the address in game.elf
 	Function string `json:"function,omitempty"`
-	Location string `json:"location,omitempty"` // 文件:行号
+	Location string `json:"location,omitempty"` // file:line
 }
 
 type crashResult struct {
 	File      string            `json:"file"`
 	Game      string            `json:"game"`
 	Exception string            `json:"exception"`
-	Causes    []string          `json:"causes"` // 从 CFSR、HFSR 解读出的原因
+	Causes    []string          `json:"causes"` // causes decoded from CFSR and HFSR
 	PC        crashFrame        `json:"pc"`
 	LR        crashFrame        `json:"lr"`
-	Calls     []crashFrame      `json:"calls"` // 栈里指向代码的字，最近的在前
+	Calls     []crashFrame      `json:"calls"` // words on the stack that point into code, most recent first
 	Registers map[string]string `json:"registers"`
 }
 
-// CFSR 各位的含义（ARMv7-M 架构手册 B3.2.15）。
+// Meaning of the bits in CFSR (ARMv7-M Architecture Reference Manual, B3.2.15).
 var cfsrBits = []struct {
 	bit  uint
 	text string
@@ -97,7 +100,7 @@ func hexField(fields map[string]string, k string) uint32 {
 	return uint32(n)
 }
 
-// addr2line 一次查一批地址，返回每个地址的函数名和位置。
+// addr2line looks up a list of addresses at once and returns the function name and location of each.
 func addr2line(elf string, addrs []uint32) ([][2]string, error) {
 	if len(addrs) == 0 {
 		return nil, nil
@@ -192,9 +195,9 @@ func cmdCrash(args []string, stdout, stderr io.Writer) int {
 	base, size := hexField(fields, "base"), hexField(fields, "size")
 	inGame := func(a uint32) bool { return res.Game != "-" && size != 0 && a >= base && a-base < size }
 	inFirmware := func(a uint32) bool {
-		return (a >= 0x08100000 && a < 0x08140000) || (a >= 0x400 && a < 0x10000) // bank2 或 ITCM
+		return (a >= 0x08100000 && a < 0x08140000) || (a >= 0x400 && a < 0x10000) // bank2 or ITCM
 	}
-	// 栈里像返回地址的字：Thumb 代码的地址最低位是 1。
+	// Words on the stack that look like return addresses: Thumb code addresses have the lowest bit set.
 	pc, lr := hexField(fields, "pc"), hexField(fields, "lr")
 	addrs := []uint32{pc, lr}
 	for _, w := range stack {
@@ -274,7 +277,8 @@ func hexField64(fields map[string]string, k string) uint64 {
 	return n
 }
 
-// crashAarch64 符号化 gwgo 系统的报告：pc 和 lr 在游戏里时，减去加载基址，用游戏的 aarch64 ELF 查。
+// crashAarch64 symbolizes a report from the gwgo system: if pc and lr are in the game, the load address is
+// subtracted and they are looked up in the aarch64 ELF of the game.
 func crashAarch64(dir string, fields map[string]string, res *crashResult, out *output) {
 	switch {
 	case res.Exception == "watchdog":

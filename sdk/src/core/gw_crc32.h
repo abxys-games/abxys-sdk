@@ -1,10 +1,10 @@
-/* CRC-32，用于存档、游戏包和固件镜像的校验。 */
+/* CRC-32, used to check save data, game packages and firmware images. */
 #ifndef GW_CRC32_H
 #define GW_CRC32_H
 
 #include <stdint.h>
 
-/* 从 crc（第一次传 0）继续累加 data 的 CRC-32，可以分段调用。 */
+/* Continues the CRC-32 of data from crc (pass 0 the first time); can be called piece by piece. */
 uint32_t gw_crc32_update(uint32_t crc, const void *data, uint32_t len);
 
 #endif

@@ -18,7 +18,8 @@ int gwm_sound_open(gwm_sound *sound, gwm_read_fn read, void *ctx, uint32_t offse
     sound->ctx = ctx;
     sound->offset = offset;
     sound->sample_count = h.sample_count;
-    /* 循环点按块存放（见 gwa.h）；超出声音长度的当作从头循环。 */
+    /* Loop points are stored in blocks (see gwa.h); a loop point past the end of the sound means
+     * looping from the start. */
     sound->loop_start = (uint32_t)h.loop_block * GWA_SOUND_BLOCK_SAMPLES(h.block_size);
     if (sound->loop_start >= h.sample_count) {
         sound->loop_start = 0;
@@ -70,7 +71,7 @@ void gwm_set_rate(gw_mixer *m, uint32_t voice, uint32_t rate)
         gwm_voice *v = &m->voice[voice];
         rate = clamp_rate(rate);
         if (v->rate == GWM_RATE_ONE && rate != GWM_RATE_ONE) {
-            v->primed = 0; /* 从原速换到变速：重新取插值用的两个采样 */
+            v->primed = 0; /* from original speed to a changed speed: fetch the two samples for interpolation again */
             v->phase = 0;
         }
         v->rate = rate;
@@ -114,7 +115,8 @@ int gwm_playing(const gw_mixer *m, uint32_t voice)
     return voice < GWM_VOICES && m->voice[voice].active;
 }
 
-/* 取下一个采样；读块失败或播完（不循环）时停止并返回 0。 */
+/* Gets the next sample; when a block cannot be read, or at the end of a sound that does not
+ * loop, stops and returns 0. */
 static int32_t next_sample(gwm_voice *v)
 {
     if (v->pos >= v->sound.sample_count) {
@@ -148,7 +150,8 @@ static int32_t next_sample(gwm_voice *v)
     return s;
 }
 
-/* 一路的下一个输出采样。原速时就是解码出的下一个采样；变速时在 s0、s1 之间按 phase 插值，再前进 rate。 */
+/* The next output sample of a voice. At original speed it is the next decoded sample; at a changed speed it
+ * interpolates between s0 and s1 by phase and then advances by rate. */
 static int32_t voice_sample(gwm_voice *v)
 {
     if (v->rate == GWM_RATE_ONE) {
@@ -159,21 +162,23 @@ static int32_t voice_sample(gwm_voice *v)
         v->s1 = v->active ? (int16_t)next_sample(v) : 0;
         v->primed = 1;
     }
-    /* 相邻采样最多差 65535，再乘 16 位的相位会超出 32 位：按 64 位乘（Cortex-M7 上是一条 SMULL），
-     * 没溢出时的结果和 32 位算的完全相同。 */
+    /* Neighboring samples differ by at most 65535, and multiplying by the 16-bit phase would overflow 32 bits, so
+     * multiply in 64 bits (one SMULL on Cortex-M7). Where 32 bits do not overflow the result is exactly the same. */
     int32_t out = v->s0 + (int32_t)(((int64_t)(v->s1 - v->s0) * (int64_t)(v->phase & 0xFFFFu)) >> 16);
     v->phase += v->rate;
     while (v->phase >= 0x10000u && v->active) {
         v->phase -= 0x10000u;
         v->s0 = v->s1;
-        v->s1 = (int16_t)next_sample(v); /* 播完时 next_sample 把这一路停掉并返回 0 */
+        v->s1 = (int16_t)next_sample(v); /* at the end of the sound next_sample stops the voice and returns 0 */
     }
     return out;
 }
 
-/* 软限幅：|x| 不超过 MIX_KNEE（满幅的 75%）时原样输出；超出的部分 e 压成 MIX_KNEE + e·R / (e + R)
- * （R 是到满幅的余量），越接近满幅压得越狠、永远到不了满幅。原因：几路声音叠在一起超过满幅时，硬削顶会把波形
- * 截成方角，听起来是刺耳的破音；这样压出来的是圆滑的饱和。只用无符号的乘除（G&W 在音频中断里算）。 */
+/* Soft limiter: output is unchanged while |x| is at most MIX_KNEE (75% of full scale). The excess e is compressed to
+ * MIX_KNEE + e*R / (e + R), where R is the room left to full scale: the closer to full scale, the stronger the
+ * compression, and full scale is never reached. Reason: when several sounds add up past full scale, hard clipping
+ * cuts the waveform into square corners, which sounds like harsh crackling; this gives a smooth saturation instead.
+ * It only uses unsigned multiplication and division (the G&W computes it in the audio interrupt). */
 #define MIX_KNEE 24576
 static int16_t mix_limit(int32_t x)
 {
@@ -182,7 +187,7 @@ static int16_t mix_limit(int32_t x)
         return (int16_t)x;
     }
     uint32_t e = a - MIX_KNEE, r = 32767u - MIX_KNEE;
-    e = e > 400000u ? 400000u : e; /* 乘积不超过 32 位 */
+    e = e > 400000u ? 400000u : e; /* the product stays within 32 bits */
     int32_t y = (int32_t)(MIX_KNEE + e * r / (e + r));
     return (int16_t)(x < 0 ? -y : y);
 }

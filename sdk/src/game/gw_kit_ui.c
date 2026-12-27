@@ -1,4 +1,4 @@
-/* 工具库·界面（见 gw/kit/ui.h）。 */
+/* Kit: UI (see gw/kit/ui.h). */
 #include "gw/gw.h"
 
 void gw_panel(int32_t x, int32_t y, int32_t w, int32_t h, gw_color fill, gw_color border)

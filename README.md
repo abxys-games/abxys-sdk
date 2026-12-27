@@ -1,14 +1,12 @@
 # ABXYS SDK
 
-[简体中文](README.zh-CN.md)
-
 Everything you need to make games for open-source handhelds and publish them on [ABXYS](https://abxys.com): the C SDK, the `gw` command, a desktop runtime for running and testing games without a handheld, and project templates.
 
 The usual way to use it is through an AI coding tool that can run commands on your computer. `gw new` creates a project with an `AGENTS.md` and a `guide/` folder that tell the AI the whole API, the asset formats, the test scripts and the device limits; you say what game you want and play the result.
 
 ## Set up
 
-On macOS (Apple chips) or Linux; on Windows, inside WSL2:
+On macOS or Linux; on Windows, inside WSL2:
 
 ```sh
 curl -fsSL https://abxys.com/download/gw.sh | sh
@@ -31,7 +29,7 @@ cd my-game
 gw run                                      # play it in a window
 gw test                                     # unit tests, scripted play-throughs, reference screenshots
 gw pack                                     # build/my-game.gwp, the file a handheld runs
-gw login                                    # bind this computer to your ABXYS account, once
+gw login                                    # opens your browser: allow this computer to send games, once
 gw preview                                  # test, pack and send the game to your own handhelds
 gw cards                                    # no network on the handheld: tell which handheld the card in this computer is from
 gw preview --card <number>                  # test, pack and copy the game to that card
@@ -57,4 +55,4 @@ The source is available under the [PolyForm Shield License 1.0.0](LICENSE.md) wi
 
 ## Contributing
 
-This repository is exported from our internal one, so pull requests cannot be merged here; please open an issue instead. Comments in the code are in Chinese, and the `docs/*.md` files they mention are internal design notes that are not part of this repository.
+This repository is exported from our internal one, so pull requests cannot be merged here; please open an issue instead. The `docs/*.md` files mentioned in code comments are internal design notes that are not part of this repository.

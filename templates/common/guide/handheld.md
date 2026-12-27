@@ -1,14 +1,28 @@
-# 在自己的掌机上试玩
+# Trying the game on your own handheld
 
-掌机能联网时走网络（`gw login`、`gw preview`），以后每改一版掌机自己换；不能联网（G&W、没有 Wi-Fi 的掌机），或者玩家想直接拷，就拷卡（`gw cards`、`gw preview --card`）。
+**Talk to the player in one or two short sentences.** Give the one thing to do now, the fastest way. When a result has `tell_player`, say that in the player's language and add nothing. No list of what might happen, no explanations they didn't ask for, no commands, no error texts. Do everything else yourself.
 
-- `gw login`：把这台电脑绑定到玩家的 ABXYS 账号，只要做一次。它给出一个地址和绑定码：**把两样都告诉玩家**，请他在手机上打开地址、登录、确认绑定码，等他说好了再运行一次 `gw login`，看到 `logged_in` 才算完成。不要替玩家登录，也不要向他要邮箱和验证码。
-- `gw preview`：先跑 `gw test` 和 `gw pack`，都通过了才上传。只有玩家自己看得到，他的掌机开着并连着网时几秒内就会出现在“我的游戏”里。结果里的 `handhelds` 是会收到它的掌机，`cannot_play` 是玩不了这一版的和原因，都告诉玩家；两个都是空的就说：在掌机上打开 ABXYS，用手机扫码，登录同一个账号。
-- 每次预览的版本号都要比上次大。忘了改也没关系，`gw preview` 会把 `game.json` 的 `version` 加一个修订号。
-- 玩家试玩后说哪里不满意，改完再运行 `gw preview`，掌机会自动换成新的一版，存档保留。
-- 拷卡先认后拷，不用登录：
-  1. 请玩家关掉掌机，把卡插到这台电脑上，运行 `gw cards`。它说出每张卡是哪台掌机、什么系统、这款游戏能不能拷；不能拷时照 `fix` 做。
-  2. **把认出的掌机和系统告诉玩家**（“找到一张 RG34XX 的卡，系统是 Knulli，要拷进去吗？”），他说是才往下做；有几张卡就让他选。`source` 是 `files` 的是推断的，更要问清楚。
-  3. `gw preview --card <编号>`：测试、打包、拷进这张卡。`ejected` 是 `true` 就请玩家拔卡、插回掌机开机；不是就请他先在电脑上弹出。除了 G&W，第一次打开时掌机会提醒“这个游戏包没有平台签名”、问要不要继续运行：告诉玩家这是正常的，按 A 继续运行，以后不再问。
-  - 不要自己往卡上拷文件，也不要猜文件夹：各种掌机放游戏的位置和要的包都不一样，放错了掌机里看不到。
-- `game.json` 的 `id` 第一次上传时就归这个账号。换成带有玩家自己名字的反向域名再上传，`gw new` 默认的 `com.example.` 开头的传不上去。
+## Over the network
+
+1. `gw login --json`, once per computer. Before it, say: "Your browser will open an ABXYS page. Choose Allow." It waits up to a minute, so give it a time limit of 90 seconds; if it gets cut off, run it again. On `pending`, say `tell_player`, and run it again when the player is done. Never sign in for the player or ask for their sign-in code.
+2. `gw preview --json`, for every version. It tests, packs and uploads, and only the player can see the result. Don't ask beforehand whether the handheld is ready. Then say `tell_player`.
+3. When the player wants something changed, change it and run `gw preview` again. The handheld fetches the new version by itself and keeps the save data.
+
+- `cannot_play` with the reason `code` is yours to fix: add that kind of handheld to `targets` in `game.json` and send it again.
+- If ABXYS isn't on the handheld yet: https://abxys.com/install.
+- The `id` in `game.json` belongs to this account from the first upload on. Change it to a reverse domain name with the player's own name before that; the `com.example.` ids that `gw new` starts with are refused.
+- Every preview needs a higher version than the last; if you forget, `gw preview` raises it in `game.json`.
+
+## By card: a G&W, a handheld without Wi-Fi, or if the player prefers it
+
+No login needed.
+
+1. Say: "Turn the handheld off and put its card into this computer." Then run `gw cards --json`. If the game can't be copied to the card, follow `fix`.
+2. **Ask the player to confirm what was found**: "This is the card of an RG34XX with Knulli. Copy the game there?" Go on only when they say yes.
+3. `gw preview --card <number> --json`, then say `tell_player`.
+
+Never copy files to the card yourself: every handheld keeps games in a different place and needs a different package.
+
+## In a cloud environment
+
+You run on a remote machine, not on the player's computer. Sending over the network works; cards and windows don't, so the player tries the game on the handheld, or looks at your screenshots if there is none. If abxys.com can't be reached, say: "Turn on internet access for abxys.com in the settings of this environment." These environments get deleted: after every version, save the project where the player keeps it (their repository, or an archive they download).

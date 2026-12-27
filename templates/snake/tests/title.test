@@ -1,4 +1,4 @@
-# 标题画面，按 START 开始
+# The title screen, START begins
 wait 30
 snapshot title
 expect state == 0

@@ -1,7 +1,9 @@
-/* Host Runtime 的窗口模式：用 SDL3 显示画面、读键盘、播放声音。只在 gw run（不加 --headless）时编译进来。
+/* Window mode of the Host Runtime: shows the picture, reads the keyboard and plays sound with SDL3.
+ * Only compiled in for gw run (without --headless).
  *
- * 按键见下面的 keys（docs/dev-platform.md 的“窗口按键”），掌机上没有的键按了不算；Esc 退出。 */
-#define _POSIX_C_SOURCE 200809L /* fdopen、dup（联网对局的回复） */
+ * For the keys see keys below (docs/dev-platform.md). Keys for buttons the handheld does not have
+ * are ignored; Esc exits. */
+#define _POSIX_C_SOURCE 200809L /* fdopen, dup (replies in online play) */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
 #endif
@@ -19,7 +21,8 @@
 #include <string.h>
 #include <unistd.h>
 
-/* Z、X、A、S 的位置和掌机右手的四个键一样（下、右、左、上），J、K、U、I 是右手的另一套。 */
+/* Z, X, A and S are placed like the four buttons under the right hand on the handheld (bottom, right, left, top); J,
+ * K, U and I are a second set for the right hand. */
 static const struct {
     SDL_Scancode key, also;
     uint32_t button;
@@ -50,17 +53,20 @@ static uint32_t read_buttons(void)
     return b & hal_device_info()->buttons;
 }
 
-/* 联网对局（gw run --online，tools/cli/online.go）：网络在 gw 里，这里只跑 gw 给的帧。
- * 标准输入，一行一条：  f <席位 0 的按键> <席位 1 的按键> ...（十六进制）  运行一帧
- *                       q                                                 结束
- * 标准输出，一行一条：  k <本机的按键>       每个显示帧一次
- *                       c <次数> <哈希链>    状态哈希变了时（gw_match_check）
- *                       r <gw_match_result 的十六进制>  游戏报了结果以后，每个显示帧一次
- *                       x                    关了窗口（gw 当作退出这局） */
+/* Online play (gw run --online, tools/cli/online.go): the network is in gw; this only runs the frames gw sends.
+ * Standard input, one item per line:
+ *   f <buttons of seat 0> <buttons of seat 1> ... (hexadecimal)    run one frame
+ *   q                                                              end
+ * Standard output, one item per line:
+ *   k <buttons of this machine>             once per display frame
+ *   c <count> <hash chain>                  when the state hash has changed (gw_match_check)
+ *   r <gw_match_result in hexadecimal>      once per display frame after the game has reported a result
+ *   x                                       the window was closed (gw treats it as leaving the match) */
 static int online_loop(SDL_Window *win, SDL_Renderer *ren, SDL_Texture *tex, SDL_AudioStream *stream, int w, int h, const host_config *cfg)
 {
     fcntl(0, F_SETFL, fcntl(0, F_GETFL, 0) | O_NONBLOCK);
-    /* 回复走原来的标准输出；游戏的 printf 改到标准错误，不会混进回复。 */
+    /* Replies go to the original standard output; the game's printf is redirected to standard error, so it
+     * does not mix with them. */
     FILE *reply = fdopen(dup(1), "w");
     if (reply == NULL || dup2(2, 1) < 0) {
         return 3;
@@ -82,7 +88,7 @@ static int online_loop(SDL_Window *win, SDL_Renderer *ren, SDL_Texture *tex, SDL
         }
         ssize_t n = read(0, in + used, sizeof in - 1 - used);
         if (n == 0) {
-            running = 0; /* gw 关了管道 */
+            running = 0; /* gw closed the pipe */
         } else if (n > 0) {
             used += (size_t)n;
         }
@@ -104,7 +110,7 @@ static int online_loop(SDL_Window *win, SDL_Renderer *ren, SDL_Texture *tex, SDL
         used -= (size_t)(line - in);
         memmove(in, line, used);
         int ran = 0;
-        for (; head != tail && ran < 8; head++, ran++) { /* 落后时一次追几帧 */
+        for (; head != tail && ran < 8; head++, ran++) { /* when behind, catch up several frames at once */
             host_frame_seats(queue[head % 256u]);
             uint32_t f = host_frames() - 1, k = (f + 1) * 22050 / fps - f * 22050 / fps;
             host_audio(samples, k);
@@ -121,7 +127,8 @@ static int online_loop(SDL_Window *win, SDL_Renderer *ren, SDL_Texture *tex, SDL
             SDL_RenderTexture(ren, tex, NULL, NULL);
         }
         SDL_RenderPresent(ren);
-        SDL_DelayNS(1000000000u / 120u); /* 显示帧比节点的帧勤一点，按键早一点发出去 */
+        SDL_DelayNS(1000000000u / 120u); /* display frames come a little more often than the match node's frames, so
+                                          * keys are sent out earlier */
     }
     fprintf(reply, "x\n");
     fflush(reply);
@@ -143,7 +150,7 @@ int host_window_main(const host_config *cfg, uint32_t max_frames, uint32_t shot_
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
-    /* 屏幕的像素数来自设备描述文件；小屏幕的窗口放大 2 倍。 */
+    /* The size of the screen comes from the device description file; windows for small screens are enlarged 2x. */
     int w = (int)host_width(), h = (int)host_height(), zoom = w <= 400 ? 2 : 1;
     SDL_Window *win = SDL_CreateWindow("gwgo", w * zoom, h * zoom, SDL_WINDOW_RESIZABLE);
     SDL_Renderer *ren = win != NULL ? SDL_CreateRenderer(win, NULL) : NULL;
@@ -158,7 +165,7 @@ int host_window_main(const host_config *cfg, uint32_t max_frames, uint32_t shot_
     SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
     SDL_SetRenderLogicalPresentation(ren, w, h, SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
 
-    /* 没有声音设备时照常运行，只是没有声音。 */
+    /* Without an audio device it runs as usual, just without sound. */
     SDL_AudioStream *stream = NULL;
     if (SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         SDL_AudioSpec spec = {SDL_AUDIO_S16, 1, 22050};
@@ -196,7 +203,8 @@ int host_window_main(const host_config *cfg, uint32_t max_frames, uint32_t shot_
         }
         uint32_t n = (f + 1) * 22050 / fps - f * 22050 / fps;
         host_audio(samples, n);
-        /* 声音积压超过 0.1 秒时丢掉这一帧的声音，避免越来越滞后。 */
+        /* When more than 0.1 seconds of audio is queued, drop this frame's audio so that the delay
+         * does not keep growing. */
         if (stream != NULL && SDL_GetAudioStreamQueued(stream) < 22050 * 2 / 10) {
             SDL_PutAudioStreamData(stream, samples, (int)(n * sizeof(int16_t)));
         }

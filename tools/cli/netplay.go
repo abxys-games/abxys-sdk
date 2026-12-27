@@ -6,21 +6,22 @@ import (
 	"fmt"
 )
 
-// netplay 是 game.json 的 "netplay"：联网模式（规则见 docs/netplay.md 的“游戏的声明”）。
-// gw pack 把它写成游戏包的联网段（gwp.h 的 gwp_netplay）；gw test 的 match 命令按它开对局。
+// netplay is "netplay" in game.json: the online modes (see docs/netplay.md for the rules). gw pack writes it as
+// the online section of the game package (gwp_netplay in gwp.h), and the match command of gw test starts
+// matches from it.
 type netplay struct {
 	Modes []netMode `json:"modes"`
 }
 
 type netMode struct {
 	ID        string            `json:"id"`
-	Name      map[string]string `json:"name"`       // "en"、"zh"
-	Teams     int               `json:"teams"`      // 几个队，1–4（合作就是 1 个队）
-	TeamSize  []int             `json:"team_size"`  // 每队最少、最多几个席位
-	MinHumans int               `json:"min_humans"` // 至少几个真人，其余由 CPU 补
+	Name      map[string]string `json:"name"`       // "en" and "zh"
+	Teams     int               `json:"teams"`      // number of teams, 1–4 (co-op is 1 team)
+	TeamSize  []int             `json:"team_size"`  // least and most seats per team
+	MinHumans int               `json:"min_humans"` // least number of human players; the CPU fills the rest
 }
 
-// 与 sdk/include/gw/gwp.h、gw_api.h 一致。
+// Same as in sdk/include/gw/gwp.h and gw_api.h.
 const (
 	netModesMax    = 4
 	netTeamsMax    = 4
@@ -71,7 +72,7 @@ func (n *netplay) check() string {
 	return ""
 }
 
-// bytes 是联网段：gwp_netplay 加每个模式一个 gwp_net_mode。
+// bytes is the online section: gwp_netplay plus one gwp_net_mode for each mode.
 func (n *netplay) bytes() []byte {
 	var b bytes.Buffer
 	_ = binary.Write(&b, binary.LittleEndian, uint32(len(n.Modes)))
@@ -87,7 +88,7 @@ func (n *netplay) bytes() []byte {
 	return b.Bytes()
 }
 
-// mode 按 id 找模式，返回下标。
+// mode finds a mode by id and returns its index.
 func (n *netplay) mode(id string) (int, *netMode) {
 	if n == nil {
 		return -1, nil
@@ -100,7 +101,8 @@ func (n *netplay) mode(id string) (int, *netMode) {
 	return -1, nil
 }
 
-// seatsFit 检查 seats 个席位能不能按这个模式分队：每队一样多，在 team_size 之内。
+// seatsFit checks whether this many seats can be split into teams for this mode: teams of equal size, within
+// team_size.
 func (m *netMode) seatsFit(seats int) (perTeam int, ok bool) {
 	if seats%m.Teams != 0 {
 		return 0, false
@@ -109,7 +111,8 @@ func (m *netMode) seatsFit(seats int) (perTeam int, ok bool) {
 	return perTeam, perTeam >= m.TeamSize[0] && perTeam <= m.TeamSize[1]
 }
 
-// matchBytes 是 gw_match 的字节（Host Runtime 的 --match）。队伍按席位顺序连着分：前 perTeam 个是 0 队。
+// matchBytes returns the bytes of gw_match (--match of the Host Runtime). Teams take consecutive seats: the
+// first perTeam seats are team 0.
 func matchBytes(mode, seats, perTeam, me int, cpu []bool, data [][]byte) []byte {
 	b := make([]byte, 344)
 	binary.LittleEndian.PutUint32(b, 344)

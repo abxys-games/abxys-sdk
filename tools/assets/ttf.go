@@ -6,20 +6,21 @@ import (
 	"sort"
 )
 
-// TrueType 字体：只支持静态字体的 glyf 轮廓（二次曲线，含复合字形），不支持 CFF 轮廓（.otf）、字体集（.ttc）
-// 和可变字体。用途：系统界面的平滑字（uifont.go）和高清模式的平滑字（aafont.go）。全部用整数运算，
-// 所以同一个字体文件在任何机器上生成的字形逐字节相同（基准图依赖这一点）。
+// TrueType fonts: only static fonts with glyf outlines (quadratic curves, including composite glyphs) are
+// supported, not CFF outlines (.otf), font collections (.ttc) or variable fonts. Used for the smooth text of
+// the system UI (uifont.go) and for smooth text in hd mode (aafont.go). All arithmetic is on integers, so the
+// same font file gives byte-identical glyphs on every machine (the reference images depend on this).
 
 type ttFont struct {
 	tables   map[string][]byte
 	upem     int
-	ascent   int // hhea 的 ascender、descender、lineGap（字体单位，descender 是负数）
+	ascent   int // ascender, descender and lineGap from hhea (font units, descender is negative)
 	descent  int
 	lineGap  int
 	glyphs   int
 	locaLong bool
 	cmap     map[rune]int
-	advance  []int // 每个字形的前进宽度（字体单位）
+	advance  []int // advance of each glyph (font units)
 }
 
 type ttPoint struct {
@@ -33,12 +34,12 @@ func be32(b []byte, o int) int  { return int(binary.BigEndian.Uint32(b[o:])) }
 
 func parseTTF(data []byte) (f *ttFont, err error) {
 	defer func() {
-		if r := recover(); r != nil { // 越界：文件不完整或格式不对
+		if r := recover(); r != nil { // out of range: the file is truncated or malformed
 			f, err = nil, fmt.Errorf("malformed TrueType font: %v", r)
 		}
 	}()
 	switch v := be32(data, 0); v {
-	case 0x00010000, 0x74727565: // 'true' 是苹果的写法
+	case 0x00010000, 0x74727565: // 'true' is used by Apple
 	case 0x4F54544F: // 'OTTO'
 		return nil, fmt.Errorf("the font has CFF outlines (OpenType .otf), which are not supported; use a TrueType font with glyf outlines (.ttf)")
 	case 0x74746366: // 'ttcf'
@@ -77,7 +78,8 @@ func parseTTF(data []byte) (f *ttFont, err error) {
 	return f, nil
 }
 
-// parseCmap 读 Unicode 的映射：优先格式 12（全部码位），否则格式 4（基本多文种平面）。
+// parseCmap reads a Unicode mapping: preferably format 12 (all code points), otherwise format 4 (Basic
+// Multilingual Plane).
 func (f *ttFont) parseCmap() error {
 	cm := f.tables["cmap"]
 	var sub4, sub12 []byte
@@ -126,7 +128,7 @@ func (f *ttFont) parseCmap() error {
 	return nil
 }
 
-// glyph 是字形 g 在 glyf 表里的数据（空字形是 nil）。
+// glyph is the data of glyph g in the glyf table (nil for an empty glyph).
 func (f *ttFont) glyph(g int) []byte {
 	loca := f.tables["loca"]
 	var a, b int
@@ -141,7 +143,8 @@ func (f *ttFont) glyph(g int) []byte {
 	return f.tables["glyf"][a:b]
 }
 
-// contours 是字形 g 的轮廓（字体单位，y 向上）。复合字形展开成各部件变换后的轮廓。
+// contours returns the contours of glyph g (font units, y pointing up). A composite glyph is expanded into the
+// transformed contours of its components.
 func (f *ttFont) contours(g int) (out [][]ttPoint, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -151,7 +154,7 @@ func (f *ttFont) contours(g int) (out [][]ttPoint, err error) {
 	return f.outline(g, 0)
 }
 
-// 复合字形的部件标志
+// Component flags of composite glyphs
 const (
 	ttArgWords       = 0x0001
 	ttArgsXY         = 0x0002
@@ -177,8 +180,9 @@ func (f *ttFont) outline(g, depth int) ([][]ttPoint, error) {
 	return simpleOutline(d), nil
 }
 
-// composite 展开复合字形：每个部件按 2×2 矩阵（F2Dot14）变换再平移。平移量是坐标，或者是“已有的第 a 个点对齐
-// 部件的第 b 个点”。不做 hinting，ROUND_XY_TO_GRID 不管。变换后四舍五入到字体单位。
+// composite expands a composite glyph: each component is transformed by a 2×2 matrix (F2Dot14) and then moved.
+// The offset is either a pair of coordinates or "align point b of the component with existing point a". There
+// is no hinting, and ROUND_XY_TO_GRID is ignored. Results are rounded to font units.
 func (f *ttFont) composite(g int, d []byte, depth int) ([][]ttPoint, error) {
 	if depth >= 8 {
 		return nil, fmt.Errorf("glyph %d: composite glyphs are nested too deeply", g)
@@ -203,7 +207,7 @@ func (f *ttFont) composite(g int, d []byte, depth int) ([][]ttPoint, error) {
 			a1, a2 = int(d[p]), int(d[p+1])
 			p += 2
 		}
-		// x' = a·x + c·y，y' = b·x + d·y（OpenType 的 glyf 表）
+		// x' = a·x + c·y, y' = b·x + d·y (the glyf table in OpenType)
 		a, b, c, dd := 1<<14, 0, 0, 1<<14
 		switch {
 		case flags&ttScale != 0:
@@ -257,14 +261,17 @@ func (f *ttFont) composite(g int, d []byte, depth int) ([][]ttPoint, error) {
 	}
 }
 
-// ttPathPoint 是 quadPath 的点：坐标是字体单位的 2 倍，on 为假的是二次曲线的控制点。
+// ttPathPoint is a point from quadPath. Its coordinates are 2 × the font units; if on is false it is the
+// control point of a quadratic curve.
 type ttPathPoint struct {
 	x, y int64
 	on   bool
 }
 
-// quadPath 把一条轮廓写成闭合的点列：从一个曲线上的点开始，到同一个点结束，相邻两个控制点之间补上隐含的中点，
-// 所以每个控制点两边都是曲线上的点。坐标乘 2，隐含的中点不会落在半个单位上。少于 2 个点的轮廓是空的。
+// quadPath writes a contour as a closed list of points that starts at a point on the curve and ends at the same
+// point. The implied midpoint is inserted between two adjacent control points, so there is a point on the curve
+// on both sides of every control point. Coordinates are multiplied by 2, so an implied midpoint is never half a
+// unit. A contour with fewer than 2 points is empty.
 func quadPath(c []ttPoint) []ttPathPoint {
 	n := len(c)
 	if n < 2 {
@@ -275,7 +282,7 @@ func quadPath(c []ttPoint) []ttPathPoint {
 		start++
 	}
 	var first ttPathPoint
-	if start == n { // 全是控制点：从第一和最后一个的中点开始
+	if start == n { // all control points: start at the midpoint of the first and the last
 		first = ttPathPoint{int64(c[0].x) + int64(c[n-1].x), int64(c[0].y) + int64(c[n-1].y), true}
 		start = 0
 	} else {
@@ -297,7 +304,7 @@ func quadPath(c []ttPoint) []ttPathPoint {
 	return seq
 }
 
-// nthPoint 是轮廓里按顺序数的第 n 个点。
+// nthPoint is point n of the outline, counted in order.
 func nthPoint(cs [][]ttPoint, n int) (ttPoint, bool) {
 	for _, c := range cs {
 		if n < len(c) {
@@ -308,7 +315,7 @@ func nthPoint(cs [][]ttPoint, n int) (ttPoint, bool) {
 	return ttPoint{}, false
 }
 
-// simpleOutline 解析简单字形的轮廓。
+// simpleOutline parses the outline of a simple glyph.
 func simpleOutline(d []byte) (out [][]ttPoint) {
 	n := bes16(d, 0)
 	ends := make([]int, n)
@@ -320,13 +327,13 @@ func simpleOutline(d []byte) (out [][]ttPoint) {
 		points = ends[n-1] + 1
 	}
 	p := 10 + 2*n
-	p += 2 + be16(d, p) // 跳过指令
+	p += 2 + be16(d, p) // skip the instructions
 	flags := make([]byte, 0, points)
 	for len(flags) < points {
 		fl := d[p]
 		p++
 		flags = append(flags, fl)
-		if fl&8 != 0 { // 重复
+		if fl&8 != 0 { // repeat
 			for k := int(d[p]); k > 0; k-- {
 				flags = append(flags, fl)
 			}
@@ -371,8 +378,9 @@ func simpleOutline(d []byte) (out [][]ttPoint) {
 	return out
 }
 
-// subsetTTF 写出只含 chars 的 TrueType 字体：.notdef 加上每个字符的字形（按码位排序，没有的字符跳过），
-// 保留版权和许可证（name 表）。表只有渲染要的那几张；cmap 是格式 12。
+// subsetTTF writes a TrueType font with only chars: .notdef plus the glyph of each character (sorted by code
+// point; characters that are missing are skipped). It keeps the copyright and license (the name table). It
+// writes only the tables needed for rendering, and cmap is format 12.
 func subsetTTF(f *ttFont, chars []rune) ([]byte, error) {
 	cs := append([]rune(nil), chars...)
 	sort.Slice(cs, func(i, j int) bool { return cs[i] < cs[j] })
@@ -402,7 +410,8 @@ func subsetTTF(f *ttFont, chars []rune) ([]byte, error) {
 		hmtx = binary.BigEndian.AppendUint16(hmtx, uint16(int16(lsb)))
 	}
 	loca = binary.BigEndian.AppendUint32(loca, uint32(len(glyf)))
-	// cmap：一个格式 12 的子表（Windows，Unicode 全部码位），连续码位、连续字形号的合成一组。
+	// cmap: one format 12 subtable (Windows, all Unicode code points). Consecutive code points with consecutive
+	// glyph numbers form one group.
 	var groups []byte
 	ng := 0
 	for i := 0; i < len(keep); {
@@ -423,7 +432,7 @@ func subsetTTF(f *ttFont, chars []rune) ([]byte, error) {
 	cmap = append(cmap, groups...)
 
 	head := append([]byte(nil), f.tables["head"]...)
-	binary.BigEndian.PutUint32(head[8:], 0) // checkSumAdjustment 最后算
+	binary.BigEndian.PutUint32(head[8:], 0) // checkSumAdjustment is computed last
 	binary.BigEndian.PutUint16(head[50:], 1)
 	hhea := append([]byte(nil), f.tables["hhea"]...)
 	binary.BigEndian.PutUint16(hhea[34:], uint16(len(gids)))
@@ -432,7 +441,7 @@ func subsetTTF(f *ttFont, chars []rune) ([]byte, error) {
 	tables := map[string][]byte{"head": head, "hhea": hhea, "maxp": maxp, "hmtx": hmtx, "loca": loca, "glyf": glyf, "cmap": cmap}
 	if post := f.tables["post"]; len(post) >= 32 {
 		p := append([]byte(nil), post[:32]...)
-		binary.BigEndian.PutUint32(p, 0x00030000) // 不带字形名
+		binary.BigEndian.PutUint32(p, 0x00030000) // no glyph names
 		tables["post"] = p
 	}
 	for _, t := range []string{"name", "OS/2", "cvt ", "fpgm", "prep", "gasp"} {
@@ -453,7 +462,7 @@ func ttChecksum(b []byte) uint32 {
 	return s
 }
 
-// writeSFNT 把各表按标签排序写成一个字体文件，填好校验和。
+// writeSFNT writes the tables, sorted by tag, to a font file and fills in the checksums.
 func writeSFNT(tables map[string][]byte) []byte {
 	var tags []string
 	for t := range tables {

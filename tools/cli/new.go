@@ -102,14 +102,15 @@ func cmdNew(args []string, stdout, stderr io.Writer) int {
 				return err
 			}
 			rel := strings.TrimPrefix(p, src+"/")
-			// 基准图按档位各有一套：tests/golden/ 是现代档的，tests/golden-classic/ 是经典档的，项目里只放本档位的那套。
+			// There is a set of reference images for each profile: tests/golden/ for modern and
+			// tests/golden-classic/ for classic. The project gets only the set of its own profile.
 			if classic, ok := strings.CutPrefix(rel, "tests/golden-classic/"); ok {
 				if *tier != "classic" {
 					return nil
 				}
 				rel = "tests/golden/" + classic
 			} else if *tier == "classic" && (strings.HasPrefix(rel, "tests/golden/") || strings.HasPrefix(rel, "tests/native-")) {
-				return nil // 经典档没有原生，也不放原生的测试脚本
+				return nil // classic has no native mode, so leave out the test scripts for native too
 			}
 			data, err := gwgo.Templates.ReadFile(p)
 			if err != nil {
@@ -121,7 +122,8 @@ func cmdNew(args []string, stdout, stderr io.Writer) int {
 				}
 			}
 			if rel == "game.json" && *tier == "classic" {
-				// 经典档只有像素一层，去掉模板默认的高清和原生（screens 只有现代档能写）。
+				// Classic has only the pixel mode, so remove hd and native, the default of the template (only
+				// modern games can have screens).
 				data = []byte(strings.NewReplacer(`"tier": "modern"`, `"tier": "classic"`,
 					`"targets": ["aarch64"]`, `"targets": ["armv7em-dp"]`, "  \"screens\": [\"hd\", \"4:3\", \"3:2\", \"16:9\"],\n", "").Replace(string(data)))
 			}

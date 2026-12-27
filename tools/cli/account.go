@@ -1,7 +1,9 @@
 package main
 
-// gw login、gw logout：把这台电脑绑定到 ABXYS 账号，和掌机的绑定是同一套（docs/device-api.md 的“绑定”）。
-// 令牌只给这台电脑用；AI 运行这些命令也拿不到账号的邮箱和验证码（docs/creators.md 的“做游戏”频道）。
+// gw login and gw logout bind this computer to an ABXYS account, in the same way as a handheld is bound
+// (docs/device-api.md).
+// The token is only for this computer. AI that runs these commands never sees the email address of the account
+// or its login code (docs/creators.md).
 
 import (
 	"bytes"
@@ -13,17 +15,21 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 )
 
-// siteURLs 是 ABXYS 的地址：第二个是香港的入口，内容相同，在大陆比直连快（按先答应的用，见 siteFor）。
+// siteURLs are the addresses of ABXYS. The second one is an entry point in Hong Kong with the same content,
+// faster than the first from mainland China (the first to answer is used, see siteFor).
 var siteURLs = []string{"https://abxys.com", "https://hk.abxys.com:8443"}
 
-// updateGW 是更新 gw 的办法：安装脚本再运行一次。
+// updateGW is how to update gw: run the install script again.
 const updateGW = "update gw with 'curl -fsSL https://abxys.com/download/gw.sh | sh'"
 
 type siteClient struct {
@@ -32,7 +38,8 @@ type siteClient struct {
 	http   *http.Client
 }
 
-// siteFor 是给 server 的客户端；server 为空时用 siteURLs 里先答应的那个，晚 400 毫秒才试第二个。
+// siteFor returns a client for server. If server is empty it uses the address in siteURLs that answers first;
+// the second one is tried 400 ms after the first.
 func siteFor(server string) *siteClient {
 	c := &siteClient{server: strings.TrimRight(server, "/"), http: &http.Client{Timeout: 30 * time.Second}}
 	if server != "" {
@@ -55,7 +62,7 @@ func siteFor(server string) *siteClient {
 				return
 			}
 			resp.Body.Close()
-			if resp.StatusCode != http.StatusUnauthorized { // 没带令牌，服务应当答 401；别的是中间的什么东西答的
+			if resp.StatusCode != http.StatusUnauthorized { // there is no token, so the service must answer 401; anything else came from something in between
 				u = ""
 			}
 			first <- u
@@ -70,11 +77,12 @@ func siteFor(server string) *siteClient {
 			return c
 		}
 	}
-	c.server = siteURLs[0] // 都连不上：后面的请求会说明原因
+	c.server = siteURLs[0] // neither can be reached: the next request will report why
 	return c
 }
 
-// do 发一个请求，把 JSON 的响应读进 out。返回的错误只表示没有连通；状态码由调用的人看。
+// do sends a request and reads the JSON response into out. The returned error only means that there was no
+// connection; the caller checks the status code.
 func (c *siteClient) do(method, path string, body any, out any) (int, error) {
 	var raw []byte
 	kind := ""
@@ -120,9 +128,10 @@ func unexpected(what string, status int, code string) problem {
 		Fix: "wait a minute and run the command again; if it keeps failing, " + updateGW}
 }
 
-// ---- 令牌 ----
+// ---- Tokens ----
 
-// accountFile 是用户配置目录里 gw 的文件：device-token 是绑定好的令牌（见 tokenFile），login.json 是还没确认的绑定。
+// accountFile is a file of gw in the user's configuration directory: device-token is the bound token (see
+// tokenFile), login.json is a binding that is not confirmed yet.
 func accountFile(name string) (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
@@ -131,8 +140,10 @@ func accountFile(name string) (string, error) {
 	return filepath.Join(dir, "gw", name), nil
 }
 
-// tokenFile 是存 server 这个服务发的令牌的文件名。ABXYS 的两个入口是同一个服务，共用 device-token；
-// 别的地址（--server）各有各的文件。原因：令牌只发给发它的那个服务，--server 指到别处时带不走 ABXYS 的令牌。
+// tokenFile is the name of the file that holds the token issued by the service at server. The two entry points
+// of ABXYS are the same service and share device-token; every other address (--server) has a file of its own.
+// Reason: a token is sent only to the service that issued it, so pointing --server elsewhere cannot take the
+// ABXYS token along.
 func tokenFile(server string) string {
 	server = strings.TrimRight(server, "/")
 	if server == "" || slices.Contains(siteURLs, server) {
@@ -168,30 +179,33 @@ func removeAccountFile(name string) {
 	}
 }
 
-// desktopDevice 是这台电脑的设备参数：高清的 RG34XX 那样的屏幕和按键，机型写 desktop。
+// desktopDevice is the device description of this computer: the screen and buttons of an hd RG34XX, with
+// desktop as the model.
 func desktopDevice() map[string]any {
 	return map[string]any{"model": "desktop", "player": "gwgo", "player_version": Version, "abi": fmt.Sprintf("%d.%d", abiMajor, abiMinor),
 		"profiles": []string{"aarch64"}, "screen": []int{720, 480},
 		"buttons": []string{"up", "down", "left", "right", "a", "b", "start", "select", "x", "y", "l1", "r1"}}
 }
 
-// ---- 登录 ----
+// ---- Login ----
 
-// pendingLogin 是申请到、还没确认的绑定，存在 login.json 里：gw login 可以先返回，确认以后再运行一次。
+// pendingLogin is a binding that was requested but not confirmed yet, stored in login.json. This lets gw login
+// return first and be run again after the confirmation.
 type pendingLogin struct {
 	Server   string    `json:"server"`
 	Token    string    `json:"token"`
-	Code     string    `json:"code"`
 	URL      string    `json:"url"`
 	Expires  time.Time `json:"expires"`
 	Interval int       `json:"interval"`
+	Opened   bool      `json:"opened,omitempty"` // the page was already opened in the browser: only once per link
 }
 
 type loginResult struct {
-	Status    string `json:"status"` // logged_in 或 pending
-	URL       string `json:"url,omitempty"`
-	Code      string `json:"code,omitempty"`
-	ExpiresIn int    `json:"expires_in,omitempty"` // 秒
+	Status    string `json:"status"`                // logged_in or pending
+	URL       string `json:"url,omitempty"`         // the page where the player chooses Allow
+	Opened    bool   `json:"opened,omitempty"`      // gw opened it in the browser of this computer
+	ExpiresIn int    `json:"expires_in,omitempty"`  // in seconds
+	Tell      string `json:"tell_player,omitempty"` // the one thing to tell the player now
 }
 
 const (
@@ -199,7 +213,7 @@ const (
 	loginPending = "pending"
 )
 
-// bindStatus 问令牌绑定了没有：bound、pending，或者空（不认识、过期了）。
+// bindStatus asks whether the token is bound: bound, pending, or empty (unknown or expired).
 func (c *siteClient) bindStatus() (string, *problem) {
 	var r struct {
 		Status string `json:"status"`
@@ -219,7 +233,7 @@ func (c *siteClient) bindStatus() (string, *problem) {
 	return "", &p
 }
 
-// startLogin 接着上次没确认、还没过期的绑定，没有时申请一个新的。
+// startLogin continues the last binding that is not confirmed and has not expired, or requests a new one.
 func (c *siteClient) startLogin() (*pendingLogin, *problem) {
 	if path, err := accountFile("login.json"); err == nil {
 		var l pendingLogin
@@ -249,17 +263,69 @@ func (c *siteClient) startLogin() (*pendingLogin, *problem) {
 		p := unexpected("the login", st, r.Error)
 		return nil, &p
 	}
-	l.Code, l.URL, l.Interval = r.Code, r.URL+"?c="+r.Code, max(r.Interval, 2)
+	l.URL, l.Interval = r.URL+"?c="+r.Code, max(r.Interval, 2)
 	l.Expires = time.Now().Add(time.Duration(r.ExpiresIn) * time.Second)
-	data, _ := json.Marshal(l)
-	if err := writeAccountFile("login.json", data); err != nil {
-		return nil, &problem{Code: "internal.io", Message: err.Error()}
+	if p := l.save(); p != nil {
+		return nil, p
 	}
 	return l, nil
 }
 
-// login 把这台电脑绑定到账号。wait 为真时说完地址一直等到确认；否则没确认就返回 pending，确认以后再调用一次。
-func (c *siteClient) login(wait bool, say io.Writer) (*loginResult, *problem) {
+func (l *pendingLogin) save() *problem {
+	data, _ := json.Marshal(l)
+	if err := writeAccountFile("login.json", data); err != nil {
+		return &problem{Code: "internal.io", Message: err.Error()}
+	}
+	return nil
+}
+
+// openBrowser opens a page in the browser of this computer and reports whether that worked. It does nothing in
+// an SSH session (the browser would open on the other computer) or on Linux without a desktop. Tests replace it.
+var openBrowser = func(page string) bool {
+	u, err := url.Parse(page)
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || os.Getenv("SSH_CONNECTION") != "" {
+		return false
+	}
+	var cmd *exec.Cmd
+	switch {
+	case runtime.GOOS == "darwin":
+		cmd = exec.Command("open", u.String())
+	case inWSL(): // WSL: the browser of Windows
+		cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", u.String())
+	case os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "":
+		// In a session of its own: AI tools that cut off a command kill its whole process group, and a browser
+		// that was started for this page would go with it.
+		cmd = exec.Command("setsid", "xdg-open", u.String())
+	default:
+		return false
+	}
+	if cmd.Start() != nil {
+		return false
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return err == nil
+	case <-time.After(5 * time.Second): // some openers keep running as long as the browser does
+		return true
+	}
+}
+
+// inWSL reports whether gw runs in the Linux of Windows (WSL).
+func inWSL() bool {
+	version, _ := os.ReadFile("/proc/version")
+	return strings.Contains(strings.ToLower(string(version)), "microsoft")
+}
+
+// loginWait is how long gw login waits for the player outside a terminal after it opened the page. It must stay
+// below the time limits that AI tools set for a command.
+var loginWait = 60 * time.Second
+
+// login binds this computer to an account: it opens a page in the browser where the player chooses Allow. In a
+// terminal it waits until the link expires. Otherwise it waits for loginWait if the page is open, returns pending
+// if there is no answer yet, and is called again afterwards.
+func (c *siteClient) login(terminal bool, say io.Writer) (*loginResult, *problem) {
 	if c.token = readToken(c.server); c.token != "" {
 		st, p := c.bindStatus()
 		if p != nil {
@@ -268,38 +334,49 @@ func (c *siteClient) login(wait bool, say io.Writer) (*loginResult, *problem) {
 		if st == "bound" {
 			return &loginResult{Status: loggedIn}, nil
 		}
-		removeAccountFile(tokenFile(c.server)) // 在网站上解绑过
+		removeAccountFile(tokenFile(c.server)) // it was unbound on the website
 	}
 	l, p := c.startLogin()
 	if p != nil {
 		return nil, p
 	}
 	c.token = l.Token
-	if wait {
-		fmt.Fprintf(say, "Open %s on your phone, sign in to ABXYS and confirm the code %s\n", l.URL, l.Code)
+	// Ask before opening the page: the player may have answered since the last run.
+	st, p := c.bindStatus()
+	if p == nil && st == "pending" && !l.Opened && openBrowser(l.URL) {
+		l.Opened = true
+		_ = l.save()
 	}
-	for {
-		st, p := c.bindStatus()
-		if p != nil && !wait {
-			return nil, p
-		}
+	if l.Opened { // also outside a terminal: if the command is cut off while it waits, this line still has the address
+		fmt.Fprintf(say, "Choose Allow on the page that opened in the browser. If it isn't there, open %s\n", l.URL)
+	} else if terminal {
+		fmt.Fprintf(say, "Open %s in a browser and choose Allow\n", l.URL)
+	}
+	until := time.Now()
+	if l.Opened {
+		until = until.Add(loginWait)
+	}
+	answered := false
+	for ; ; st, p = c.bindStatus() {
+		answered = answered || p == nil
 		if st == "bound" {
 			if err := writeAccountFile(tokenFile(c.server), []byte(l.Token)); err != nil {
 				return nil, &problem{Code: "internal.io", Message: err.Error()}
 			}
 			removeAccountFile("login.json")
-			if wait {
-				fmt.Fprintln(say, "Bound.")
-			}
 			return &loginResult{Status: loggedIn}, nil
 		}
 		left := time.Until(l.Expires)
 		if p == nil && st == "" || left <= 0 {
 			removeAccountFile("login.json")
-			return nil, &problem{Code: "account.code_expired", Message: "the code was not confirmed in time", Fix: "run 'gw login' for a new code"}
+			return nil, &problem{Code: "account.code_expired", Message: "nobody chose Allow in time", Fix: "run 'gw login' again; it opens a new page"}
 		}
-		if !wait {
-			return &loginResult{Status: loginPending, URL: l.URL, Code: l.Code, ExpiresIn: int(left.Seconds())}, nil
+		if !terminal && time.Now().After(until) {
+			if !answered { // one failed question is no reason to stop waiting, but nothing worked at all
+				return nil, p
+			}
+			return &loginResult{Status: loginPending, URL: l.URL, Opened: l.Opened, ExpiresIn: int(left.Seconds()),
+				Tell: "Open " + l.URL + " and choose Allow."}, nil
 		}
 		time.Sleep(time.Duration(l.Interval) * time.Second)
 	}
@@ -321,8 +398,13 @@ func cmdLogin(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	out := newOutput("login")
-	// 不在终端里（AI 在运行）时不等确认：很多 AI 工具等命令结束才看得到输出，等着的话玩家看不到绑定码。
-	res, p := siteFor(*server).login(!*jsonOut && isTerminal(stdout), stdout)
+	// Outside a terminal (AI is running the command) do not wait long: many AI tools show the output only after a
+	// command ends, so a player whose browser did not open would never see the address.
+	terminal, say := !*jsonOut && isTerminal(stdout), stderr
+	if terminal {
+		say = stdout
+	}
+	res, p := siteFor(*server).login(terminal, say)
 	if p != nil {
 		out.fail(exitFailed, *p)
 	} else {
@@ -332,8 +414,7 @@ func cmdLogin(args []string, stdout, stderr io.Writer) int {
 		if res != nil && res.Status == loggedIn {
 			fmt.Fprintln(w, "This computer is logged in to ABXYS.")
 		} else if res != nil {
-			fmt.Fprintf(w, "Not logged in yet. Ask the player to open %s on a phone, sign in to ABXYS and confirm the code %s "+
-				"(it works for %d more minutes).\nThen run 'gw login' again.\n", res.URL, res.Code, (res.ExpiresIn+59)/60)
+			fmt.Fprintf(w, "%s\nThen run 'gw login' again.\n", res.Tell)
 		}
 	})
 }
@@ -352,7 +433,7 @@ func cmdLogout(args []string, stdout, stderr io.Writer) int {
 		st, err := c.do("DELETE", "/api/device/bind", nil, nil)
 		switch {
 		case err != nil:
-			out.fail(exitFailed, offline(err)) // 令牌还有效，留着下次再解
+			out.fail(exitFailed, offline(err)) // the token is still valid, keep it to unbind later
 		case st/100 != 2 && st != http.StatusUnauthorized:
 			out.fail(exitFailed, unexpected("the logout", st, ""))
 		default:

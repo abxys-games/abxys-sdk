@@ -8,48 +8,63 @@ import (
 	"strings"
 )
 
-// 测试脚本（游戏项目的 tests/*.test），每行一条命令，# 之后是注释：
+// Test scripts (tests/*.test in a game project). Each line is one command, and # starts a comment:
 //
-//	seed 42              随机数种子（默认 1），只能写在第一个按键或等待命令之前
-//	platform rg34xx      在这个平台的设备描述下运行（默认 gnw-zelda），也可以是一个 profile.json；写在同样的位置。
-//	                     snapshot 比较的是这个平台屏幕上的画面
-//	screen hd            用这一层画面运行（pixel、hd、native，游戏要在 game.json 的 screens 里写了）；不写是能用的最高一层。
-//	                     screen native 16:9 在正好是这一档画布的屏上用原生（4:3、3:2、16:9）。写在同样的位置
-//	press a              按一下：按住 1 帧，再松开 1 帧（共 2 帧）
-//	hold right 10        按住若干帧；同时按几个键用 +，例如 hold a+right 5
-//	wait 30              不按键运行若干帧
-//	expect score == 3    检查游戏用 gw_export_int 导出的整数，比较符 == != < <= > >=
-//	expect sound jump    上一条 press、hold 或 wait 运行期间，游戏播放过名叫 jump 的声音（音效或音乐；名字是资源名）
-//	expect nosound jump  上一条 press、hold 或 wait 运行期间没有播放过它
-//	snapshot title       当前画面与 tests/golden/title.png 逐像素比较（gw test --update 生成或更新基准图）
-//	restart              模拟断电后重新开机：游戏从 INIT 重新开始，存档保留
-//	reopen               正常退出游戏再重新打开：先发 EXIT_REQUESTED 和 SHUTDOWN（游戏可以在这时存档），再从 INIT 开始
-//	menu                 打开再关闭系统菜单（GAME 键）：游戏在下一帧之前收到 GW_EVENT_MENU_CLOSED
-//	language zh-Hans     换系统的语言（en、zh-Hans，默认 en）：之后 gw_language() 返回它，重新开机后还在。给各语言截基准图；要是 game.json 的 languages 里有的。
-//	                     游戏问过语言时，gw test 再在 languages 的各语言下运行一遍（这时 language 不起作用），导出的状态必须相同
-//	powercut [50]        下一次存档写到这个百分比时断电，然后自动重新开机（检查存档的断电保护）
-//	print [x y]          把这些导出值（不写就是全部）的当前值写进测试报告
-//	watch [x y]          之后每运行一帧都把这些导出值写进测试报告；不带名字的 watch 关闭
-//	sheet walk [4]       之后每运行 4 帧（不写是 1）截一张，拼成 build/test/<脚本名>-walk.png（每格标着帧号，最多 64 格），
-//	                     给人和 AI 看动画；不带名字的 sheet 或脚本结束时写出。不与基准图比较
+//	seed 42              random seed (default 1), only before the first press, hold, wait or match
+//	platform rg34xx      run with the device description of this platform (chosen by the profile of the game if omitted:
+//	                     gnw-zelda for classic, rg34xx for modern). Same position as seed.
+//	                     snapshot compares the picture on the screen of this platform
+//	screen hd            run in this screen mode (pixel, hd or native, which the game must have in screens in
+//	                     game.json); the highest one available if omitted. screen native 16:9 runs native on a screen
+//	                     exactly as large as the canvas of that ratio (4:3, 3:2, 16:9). Same position as seed
+//	press a              press once: hold for 1 frame, then release for 1 frame (2 frames in total)
+//	hold right 10        hold for a number of frames; use + for several buttons at once, for example hold a+right 5
+//	wait 30              run a number of frames without buttons
+//	expect score == 3    check an integer exported by the game with gw_export_int; comparisons are == != < <= > >=
+//	expect sound jump    the game played the sound called jump (a sound effect or music; the name is the asset name)
+//	                     during the last press, hold or wait
+//	expect nosound jump  it was not played during the last press, hold or wait
+//	snapshot title       compare the current picture with tests/golden/title.png pixel by pixel (gw test --update
+//	                     creates or updates the reference image)
+//	restart              simulate a power cut and power-on: the game starts again from INIT and the save data is kept
+//	reopen               exit the game normally and open it again: send EXIT_REQUESTED and SHUTDOWN (the game can save
+//	                     then), then start from INIT
+//	menu                 open and close the system menu (GAME button): the game gets GW_EVENT_MENU_CLOSED before the
+//	                     next frame
+//	language zh-Hans     change the system language (en or zh-Hans, default en): gw_language() returns it from now on,
+//	                     also after a restart. For reference images in each language; it must be in languages in
+//	                     game.json. If the game has asked for the language, gw test runs the script again in each of its
+//	                     languages (language then has no effect), and the exported state must be the same
+//	powercut [50]        cut the power when the next save has written this percentage, then restart automatically
+//	                     (checks that save data survives a power cut)
+//	print [x y]          write the current values of these exports (all if omitted) to the test report
+//	watch [x y]          from now on write these exports to the test report after every frame; watch alone stops it
+//	sheet walk [4]       from now on capture every 4 frames (1 if omitted) and put the pictures together in
+//	                     build/test/<script>-walk.png (each cell shows its frame number, at most 64 cells), for people
+//	                     and AI to look at animations; written at a sheet without a name or at the end of the script. It
+//	                     is not compared with a reference image
 //	match duel 2 [cpu 1] [data@0 0a01]
-//	                     游戏重新开始，按 game.json 的 netplay 里这个模式开一局对局：2 个席位，cpu 后面列出由 CPU 补的席位，
-//	                     data@席位 是这个席位带进局的数据（十六进制，最多 16 字节）。队伍按席位顺序连着分
-//	press@1 a、hold@1 right 10
-//	                     给 1 号席位按键（对局里才有 1 号以上的席位）；不写 @ 的是 0 号席位
-//	leave@1              1 号席位从下一帧起离开（断线或退出）：游戏收到 GW_EVENT_SEAT_LEFT，把它交给 CPU
+//	                     the game starts again and plays a match in this mode from netplay in game.json: 2 seats, with
+//	                     the seats after cpu filled by the CPU. data@SEAT is the data that this seat brings to the match
+//	                     (hex, at most 16 bytes). Teams take consecutive seats
+//	press@1 a, hold@1 right 10
+//	                     press buttons for seat 1 (only a match has seats above 0); without @ it is seat 0
+//	leave@1              seat 1 leaves from the next frame on (disconnected or quit): the game gets GW_EVENT_SEAT_LEFT
+//	                     and hands the seat over to the CPU
 //
-// 对局的脚本按每个真人席位当本机（gw_match 的 me）各运行一遍，游戏用 gw_match_check 交出的状态哈希必须相同；
-// 报告里写游戏用 gw_match_end 报的结果。
-// expect 和 snapshot 失败后脚本继续运行，报告列出所有失败；游戏崩溃等错误才会停下。
-// 按键名：up down left right a b start select。
+// A script with a match runs once with each human seat as the local one (me in gw_match), and the state hashes
+// that the game passes to gw_match_check must be the same. The report has the result that the game gives to
+// gw_match_end.
+// After a failed expect or snapshot the script continues, and the report lists all failures; only errors such
+// as a crash of the game stop it.
+// Button names: up down left right a b start select x y l1 r1 l2 r2.
 
-// usesMatch 是脚本有 match 命令。
+// usesMatch reports whether the script has a match command.
 func (s *testScript) usesMatch() bool {
 	return slices.ContainsFunc(s.cmds, func(c testCmd) bool { return c.op == "match" })
 }
 
-// humanSeats 是第一条 match 命令里真人的席位。
+// humanSeats returns the human seats of the first match command.
 func (s *testScript) humanSeats() []int {
 	for _, c := range s.cmds {
 		if c.op == "match" {
@@ -65,7 +80,7 @@ func (s *testScript) humanSeats() []int {
 	return nil
 }
 
-// pressed 是脚本按过的全部按键（按位）。
+// pressed returns all buttons that the script presses, as a bit mask.
 func (s *testScript) pressed() uint32 {
 	var mask uint32
 	for _, c := range s.cmds {
@@ -76,7 +91,7 @@ func (s *testScript) pressed() uint32 {
 	return mask
 }
 
-// usesLanguage 是脚本有 language 命令。
+// usesLanguage reports whether the script has a language command.
 func (s *testScript) usesLanguage() bool {
 	return slices.ContainsFunc(s.cmds, func(c testCmd) bool { return c.op == "language" })
 }
@@ -91,10 +106,10 @@ type testCmd struct {
 	cmp     string
 	value   int64
 	name    string
-	keys    []string // print、watch
-	seat    int      // press@、hold@、leave@ 的席位
-	cpu     []int    // match：由 CPU 补的席位
-	data    [][]byte // match：各席位带进局的数据
+	keys    []string // print and watch
+	seat    int      // seat of press@, hold@ and leave@
+	cpu     []int    // match: seats filled by the CPU
+	data    [][]byte // match: data that each seat brings to the match
 }
 
 var buttonBits = map[string]uint32{"up": 1 << 0, "down": 1 << 1, "left": 1 << 2, "right": 1 << 3,
@@ -113,18 +128,18 @@ func parseButtons(s string) (uint32, error) {
 	return b, nil
 }
 
-// testScript 是解析后的测试脚本。
+// testScript is a parsed test script.
 type testScript struct {
 	cmds     []testCmd
 	seed     uint32
-	platform string // 平台名或 profile.json 的路径
-	screen   string // 画面模式（"pixel"、"hd"、"native"），空的是能用的最高一层
-	ratio    string // screen native 后面写的原生档（"4:3"、"3:2"、"16:9"），空的是平台的屏选的那一档
+	platform string // name of a platform, empty for the default of the profile
+	screen   string // screen mode ("pixel", "hd" or "native"), empty for the highest one available
+	ratio    string // native ratio given after screen native ("4:3", "3:2" or "16:9"), empty for the one that the screen of the platform uses
 }
 
 func parseTestScript(file, src string) (script *testScript, err error) {
 	var cmds []testCmd
-	seed, plat, screen, ratio := uint32(1), "", "", "" // 平台没写时按档位挑（platformFor）
+	seed, plat, screen, ratio := uint32(1), "", "", "" // without a platform it is chosen by profile (platformFor)
 	acted := false
 	for i, raw := range strings.Split(src, "\n") {
 		text := raw
@@ -170,7 +185,7 @@ func parseTestScript(file, src string) (script *testScript, err error) {
 			if acted {
 				return nil, bad("platform must come before the first press, hold or wait")
 			}
-			if strings.HasSuffix(f[1], ".json") { // 设备描述文件只能用 --platform 给：脚本可能是别人写的（改编来的项目），不替它读文件
+			if strings.HasSuffix(f[1], ".json") { // a device description file can only be given with --platform: the script may come from someone else (a remixed project), so do not read files for it
 				return nil, bad("platform %q must be the name of a platform", f[1])
 			}
 			plat = f[1]
@@ -259,7 +274,7 @@ func parseTestScript(file, src string) (script *testScript, err error) {
 						return nil, bad("data@%d: at most 16 bytes in hex, got %q", v, f[k+1])
 					}
 					c.data[v] = b
-					f[k+1] = "data@" // 已经读过，下面找 cpu 席位的循环跳过它
+					f[k+1] = "data@" // already read; the loop below that looks for cpu seats skips it
 					k++
 				}
 			}

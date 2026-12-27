@@ -1,6 +1,8 @@
-/* 架构档案 aarch64 的游戏链接脚本：链接到 0 地址，由加载器读入内存后按重定位表加上加载基址
- * （基址按 4KB 对齐：代码用 ADRP 按页寻址）。
- * 布局：代码和只读数据、.init_array、可写数据，然后是 BSS（加载器清零）。规则见 docs/sdk-and-abi.md。 */
+/* Linker script for games on the aarch64 architecture profile: linked at address 0; the loader reads the game
+ * into memory and adds the load base by the relocation table (the base is aligned to 4 KB, because code
+ * addresses pages with ADRP).
+ * Layout: code and read-only data, .init_array, writable data, then BSS (zeroed by the loader). The rules are
+ * in docs/sdk-and-abi.md. */
 ENTRY(gw_main)
 
 SECTIONS
@@ -8,8 +10,9 @@ SECTIONS
     . = 0;
     .text : {
         *(.text .text.*)
-        __text_end = .; /* 指令到这里为止，写进代码段（docs/game-package.md 的 text_size） */
-        . = ALIGN(4096); /* 沙箱里指令所在的页只读、可执行，别的页不可执行（docs/sandbox.md）：不能混在一页 */
+        __text_end = .; /* the instructions end here; written to the code section (text_size in docs/game-package.md) */
+        . = ALIGN(4096); /* in the sandbox, pages with instructions are read-only and executable and other pages are
+                          * not executable (docs/sandbox.md), so the two must not share a page */
         *(.rodata .rodata.*)
         . = ALIGN(8);
     }

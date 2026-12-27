@@ -13,53 +13,61 @@ import (
 	"github.com/abxys-games/abxys-sdk/tools/packager"
 )
 
-// 写给 AI 的游戏开发指令（templates/common/）。gw new 和 gw agents 都用 renderTemplate 生成，
-// 所以 gw 升级后，gw agents 生成的内容和新建项目的完全相同。
-// CLAUDE.md 和 GEMINI.md 只引用 AGENTS.md；Codex、Qwen Code、Cursor 自己就读 AGENTS.md。
-// AGENTS.md 只放每款游戏都要的，专题在 guide/ 里，用到时再读。原因：Codex 开始时最多读 32KB 的 AGENTS.md，多出来的读不到。
+// The game development instructions for AI agents (templates/common/). gw new and gw agents both generate them with
+// renderTemplate, so after an upgrade of gw, gw agents writes exactly what a new project would get.
+// CLAUDE.md and GEMINI.md only refer to AGENTS.md; Codex, Qwen Code and Cursor read AGENTS.md themselves.
+// AGENTS.md holds only what every game needs; the topics are in guide/ and are read when they come up. Reason: Codex
+// reads at most 32 KB of AGENTS.md at the start and never sees the rest.
 var agentFiles = []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md", "guide/assets.md", "guide/design.md", "guide/gnw.md", "guide/handheld.md", "guide/kit.md",
-	"guide/online.md", "guide/publish.md", "guide/records.md", "guide/tests.md"}
+	"guide/online.md", "guide/publish.md", "guide/records.md", "guide/screens.md", "guide/tests.md"}
 
-// drawCosts 是各种画法的开销，写给 AI 看：按档位的主要设备（经典档 G&W，现代档 RG34XX）。数字出自
-// sdk/src/core/gw_render.c 的 gwr_costs_table，改了那张表就改这里（TestAgentsDrawCosts 核对）。
+// drawCosts tells the AI what each kind of drawing costs, for the main device of each profile (the G&W for classic, the
+// RG34XX for modern). The numbers come from gwr_costs_table in sdk/src/core/gw_render.c; when that table changes, change
+// this too (TestAgentsDrawCosts checks it).
 var drawCosts = map[string]string{
-	"classic": "G&W 上（1 是不透明填充的一个像素）大致是：每次绘制调用约 100；清屏、不透明填充每像素 1，半透明填充 6；精灵每像素 3；" +
-		"旋转缩放的图像按外接矩形每像素 3，画到的每像素再加 16；抗锯齿的形状（`gw_fill_shape`）每像素 2，外接矩形的宽加高每像素再加 225" +
-		"（小的形状主要贵在边上），渐变、柔光每像素再加约 50；平滑字每像素 16；一像素的线每像素约 16；瓦片层每像素 4，每块瓦片的每一行再加 34，" +
-		"空格子每行 17。",
-	"modern": "RG34XX 上按屏幕的物理像素算（高清和原生都是；1 是不透明填充的一个物理像素）：每次绘制调用 32；清屏（`gw_clear`）每像素 0.25；" +
-		"矩形（`gw_fill_rect`）每像素 1，半透明也是 1；图像每像素 2，半透明混合 6，旋转按外接矩形算，平滑缩放（`GW_DRAW_SMOOTH`）7、混合时 12；" +
-		"形状（`gw_fill_shape`）按外接矩形每像素 4，有渐变、柔边或边框时 6；平滑字每个字的方格每像素 2，加描边贵得多：描边宽 1 个物理像素时是不描边的 4 倍，2 像素 6 倍，4 像素 10 倍，" +
-		"所以描边只给标题和几个数字，写得宽的改用素材图。" +
-		"所以大块的底色用清屏和矩形，形状留给看得出圆角和弧线的东西；一条横贯全屏的斜线、一个铺满全屏的圆，外接矩形就是整屏。",
+	"classic": "On the G&W (1 is one pixel of opaque fill), roughly: 100 per draw call; clearing and opaque fills 1 per pixel, translucent fills 6; " +
+		"sprites 3 per pixel; scaled or rotated images 3 per pixel of their bounding box plus 16 per pixel drawn; antialiased shapes (`gw_fill_shape`) " +
+		"2 per pixel plus 225 per pixel of the width and height of their bounding box (small shapes cost mostly at the edges), gradients and glow about " +
+		"50 more per pixel; smooth text 16 per pixel; one-pixel lines about 16 per pixel; tile layers 4 per pixel plus 34 for every row of each tile, " +
+		"17 per row for empty cells.",
+	"modern": "On the RG34XX, counted in physical pixels of the screen in both hd and native (1 is one physical pixel of opaque fill): 32 per draw call; " +
+		"clearing (`gw_clear`) 0.25 per pixel; rectangles (`gw_fill_rect`) 1, also when translucent; hd images (`@2x` PNGs) at their original size 2, " +
+		"also when blended; hd canvases at their original size 0.25, blended or with a color key 1, so draw a background that doesn't move into a " +
+		"canvas and draw that; images that are flipped, tinted, scaled or rotated 2, blended 6, rotated ones by their bounding box, with smooth scaling " +
+		"(`GW_DRAW_SMOOTH`) 7, blended 12; shapes (`gw_fill_shape`) 4 per pixel of their bounding box, 6 with a gradient, soft edge or border; smooth " +
+		"text 2 per pixel of each character's box, and far more with an outline: 4 times as much for an outline 1 physical pixel wide, 6 times for 2, " +
+		"10 times for 4, so outline only titles and a few numbers, and use an image for anything wide. Use clearing and rectangles for large areas, and " +
+		"shapes where rounded corners and curves can be seen: the bounding box of a diagonal line across the screen, or of a circle that fills it, is the whole screen.",
 }
 
-// screensOfBudget 说预算约等于几层整屏的不透明填充：经典档是 320×240；现代档按原生画布，各比例的像素不一样多。
+// screensOfBudget says how many opaque fills of the whole screen the budget is worth: 320x240 in the classic profile,
+// the native canvases in the modern one, where the number of pixels depends on the ratio.
 func screensOfBudget(tier string, budget uint32) string {
 	layers := func(w, h int) string { return strconv.FormatFloat(float64(budget*10/uint32(w*h))/10, 'f', -1, 64) }
 	if tier != "modern" {
-		return fmt.Sprintf(" %d 层整屏的不透明填充", budget/(320*240))
+		return fmt.Sprintf("%d opaque fills of the whole screen", budget/(320*240))
 	}
 	var each []string
 	for _, r := range packager.Ratios {
-		each = append(each, fmt.Sprintf("%s（%d×%d）是 %s 层", r.Name, r.Width, packager.NativeHeight, layers(r.Width, packager.NativeHeight)))
+		each = append(each, fmt.Sprintf("%s in %s (%d×%d)", layers(r.Width, packager.NativeHeight), r.Name, r.Width, packager.NativeHeight))
 	}
-	return "这么多层整屏的不透明填充：原生 " + strings.Join(each, "，") + "。预算不随比例变，最宽的一档最紧，先看它"
+	return "this many opaque fills of the native canvas: " + strings.Join(each, ", ") + ". The budget is the same for every ratio, so check the widest one first"
 }
 
-// renderTemplate 把模板文件里的占位符换成游戏的名字、id、档位和档位的预算（tier 是清单里的档位）。
+// renderTemplate fills in the placeholders of a template file: the name and id of the game, its profile and the budgets
+// of that profile (tier is the one in the manifest).
 func renderTemplate(data []byte, name, id, tier string) ([]byte, error) {
 	plat, err := loadPlatform(tierPlatform[tier])
 	if err != nil {
 		return nil, err
 	}
-	gnw, err := loadPlatform(defaultPlatform) // “兼容 G&W”一节的预算
+	gnw, err := loadPlatform(defaultPlatform) // the budgets in guide/gnw.md
 	if err != nil {
 		return nil, err
 	}
-	gnwCosts := "各种画法的开销见上面的绘制预算"
+	gnwCosts := "For what each kind of drawing costs, see the draw budget in `AGENTS.md`"
 	if tier == "modern" {
-		gnwCosts = "开销和现代掌机不同，" + strings.TrimSuffix(drawCosts["classic"], "。")
+		gnwCosts = "The costs differ from modern handhelds. " + strings.TrimSuffix(drawCosts["classic"], ".")
 	}
 	repl := strings.NewReplacer("{{NAME}}", name, "{{ID}}", id, "{{TIER}}", tier,
 		"{{GNW_GAME_RAM_KB}}", strconv.FormatUint(uint64(gnw.GameRAM/1024), 10),
@@ -71,7 +79,7 @@ func renderTemplate(data []byte, name, id, tier string) ([]byte, error) {
 	return []byte(repl.Replace(string(data))), nil
 }
 
-// agentsFor 生成项目当前应有的指令文件（agentFiles）。
+// agentsFor generates the instruction files (agentFiles) that the project should have now.
 func agentsFor(m *manifest) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	for _, f := range agentFiles {
@@ -86,7 +94,7 @@ func agentsFor(m *manifest) (map[string][]byte, error) {
 	return out, nil
 }
 
-// outdatedAgents 列出项目里与当前 gw 生成的内容不同（或缺失）的指令文件。
+// outdatedAgents lists the instruction files in the project that are missing or differ from what this gw generates.
 func outdatedAgents(dir string, m *manifest) ([]string, error) {
 	want, err := agentsFor(m)
 	if err != nil {
@@ -102,7 +110,7 @@ func outdatedAgents(dir string, m *manifest) ([]string, error) {
 	return stale, nil
 }
 
-// noTitle 去掉第一行：标题是游戏的名字，改了名字不算指令过期。
+// noTitle drops the first line: the title is the name of the game, and a new name does not make the instructions outdated.
 func noTitle(b []byte) []byte {
 	_, rest, _ := bytes.Cut(b, []byte("\n"))
 	return rest
@@ -118,8 +126,8 @@ func isAre(n int) string {
 type agentsResult struct {
 	Project string   `json:"project"`
 	Check   bool     `json:"check"`
-	Stale   []string `json:"stale"`   // 与当前 gw 不同的文件
-	Written []string `json:"written"` // 本次写入的文件（--check 时为空）
+	Stale   []string `json:"stale"`   // files that differ from this gw
+	Written []string `json:"written"` // files written now (empty with --check)
 }
 
 func cmdAgents(args []string, stdout, stderr io.Writer) int {

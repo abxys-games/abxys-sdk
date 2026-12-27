@@ -1,7 +1,8 @@
 package main
 
-// Windows 上的卡。玩家在 WSL2 里运行 gw：WSL2 不会自动挂载后插的卡，自己挂载又要管理员权限，所以请 Windows 自带的
-// PowerShell 列出和拷贝（docs/creators.md 的“拷进卡”）。
+// Cards on Windows. The player runs gw in WSL2, which does not mount cards plugged in later, and mounting them
+// there needs administrator rights. So the PowerShell that comes with Windows is asked to list and copy
+// (docs/creators.md).
 
 import (
 	"context"
@@ -20,7 +21,8 @@ import (
 	"unicode/utf16"
 )
 
-// powershell 是 Windows 的 PowerShell，测试时换掉。不在 PATH 里时（WSL2 可以关掉 Windows 的 PATH）用固定的位置。
+// powershell is the PowerShell of Windows. Tests replace it. If it is not in PATH (WSL2 can leave out the PATH
+// of Windows), a fixed location is used.
 var powershell = func() string {
 	if p, err := exec.LookPath("powershell.exe"); err == nil {
 		return p
@@ -28,7 +30,8 @@ var powershell = func() string {
 	return "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 }
 
-// runQuiet 运行一条命令，返回标准输出；出错时错误里带着它的标准错误。最多等 2 分钟。
+// runQuiet runs a command and returns its standard output. An error includes its standard error. It waits at
+// most 2 minutes.
 func runQuiet(args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -40,7 +43,8 @@ func runQuiet(args ...string) ([]byte, error) {
 	return out, err
 }
 
-// runPowerShell 运行一段脚本。脚本整段编码后传过去，不经过两边命令行的引号规则。
+// runPowerShell runs a script. The whole script is passed encoded, so the quoting rules of the command lines on
+// both sides do not apply.
 func runPowerShell(script string) ([]byte, error) {
 	script = "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\n" +
 		"try {\n[Console]::OutputEncoding=[Text.Encoding]::UTF8\n" + script +
@@ -53,15 +57,16 @@ func runPowerShell(script string) ([]byte, error) {
 	return []byte(strings.TrimPrefix(string(out), "\ufeff")), err
 }
 
-// psQuote 把 s 写成 PowerShell 的字符串。
+// psQuote writes s as a PowerShell string.
 func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
-// windowsFiles 是 Windows 上盘符为 drive（例如 "E:"）的卡。found 是列卡时一次问回来的 cardProbes：
-// 键是路径，值是文件的内容，目录和大文件是 nil。
+// windowsFiles is a card on Windows with the drive letter drive (for example "E:"). found holds the cardProbes
+// queried in one go when listing cards: the key is the path and the value is the content of the file, or nil
+// for directories and large files.
 type windowsFiles struct {
 	drive string
 	found map[string][]byte
-	// toWindows 把 gw 这边的路径换成 Windows 认得的。
+	// toWindows converts a path on the side of gw to one that Windows understands.
 	toWindows func(string) (string, error)
 }
 
@@ -89,7 +94,7 @@ func (f *windowsFiles) read(path string) []byte {
 	return got
 }
 
-// withTemp 给 fn 一个临时文件的两种路径：gw 用的和 Windows 用的。
+// withTemp gives fn a temporary file as two paths: the one for gw and the one for Windows.
 func (f *windowsFiles) withTemp(fn func(tmp, win string) error) error {
 	dir, err := os.MkdirTemp("", "gw-card-")
 	if err != nil {
@@ -125,7 +130,8 @@ try {
 	})
 }
 
-// eject 用资源管理器的“弹出”。它在后台做，等到盘不见了才算弹出，最多等 10 秒。
+// eject uses "Eject" of Windows Explorer. It works in the background, so the card counts as ejected only when
+// the drive is gone; it waits at most 10 seconds.
 func (f *windowsFiles) eject() bool {
 	out, err := runPowerShell(fmt.Sprintf(`$d=%s
 $i=(New-Object -ComObject Shell.Application).Namespace(17).ParseName($d)
@@ -135,7 +141,8 @@ if (Test-Path -LiteralPath "$d\") { 'busy' } else { 'ejected' }`, psQuote(f.driv
 	return err == nil && strings.TrimSpace(string(out)) == "ejected"
 }
 
-// windowsVolumes 列出 Windows 上的 FAT、exFAT 盘，顺便把认卡要看的文件一次读回来。
+// windowsVolumes lists the FAT and exFAT drives on Windows and reads the files needed to recognize cards at the
+// same time.
 func windowsVolumes(toWindows func(string) (string, error)) ([]volume, error) {
 	var probes []string
 	for _, p := range cardProbes() {

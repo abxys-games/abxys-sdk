@@ -1,8 +1,9 @@
-# 原生 4:3（640×480 的屏，分数在上面的分数栏）：开局走两格，状态和别的画面相同，只是排版不同
-# （3:2 的画面是其他脚本的截图：没写 screen 的脚本在 RG34XX 上运行，用原生 3:2）
+# Native 4:3 (640x480 screens; scores in the bar at the top): two cells from the start; the state is the same as on other
+# screens, only the layout differs
+# (3:2 is covered by the snapshots of the other scripts: a script without "screen" runs on the RG34XX in native 3:2)
 screen native 4:3
 press start
-wait 11              # 第 6、12 帧各走一格，蛇头到 (14, 11)
+wait 11              # moves one cell in frames 6 and 12, the head is at (14, 11)
 expect head_x == 14
 expect head_y == 11
 snapshot playing-4x3

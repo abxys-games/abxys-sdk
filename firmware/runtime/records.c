@@ -7,43 +7,49 @@
 
 #include <string.h>
 
-/* 槽 4 的内容。结构变了就升 STORE_VERSION；正式发布前不做兼容，读到别的版本当作还没有纪录。 */
+/* The contents of slot 4. Raise STORE_VERSION when the layout changes; there is no compatibility before the official
+ * release, and data of any other version is treated as no records yet. */
 #define STORE_MAGIC   0x43525747u /* "GWRC" */
 #define STORE_VERSION 3u
-#define STORE_BESTS   16u /* 比模式的上限多一倍：游戏去掉、改名的模式留着的纪录满了才挤掉 */
+#define STORE_BESTS   16u /* twice the mode limit: records of modes a game has removed or renamed are
+                           * kept until this is full */
 
 typedef struct store_best {
-    char id[GWP_RECORD_ID_LEN]; /* 模式的 id；空表示这一项没用 */
-    uint32_t balance;           /* 这份个人最佳是哪个平衡版本的 */
+    char id[GWP_RECORD_ID_LEN]; /* the mode's id; empty when this entry is unused */
+    uint32_t balance;           /* the balance version this personal best belongs to */
     int32_t best;
-    uint32_t day;               /* 每日一局：这份个人最佳是哪天（UTC）的，过了这天就不算 */
+    uint32_t day;               /* daily run: the day (UTC) of this personal best; it no longer counts after that day */
 } store_best;
 
 typedef struct store {
     uint32_t magic, version;
     store_best best[STORE_BESTS];
-    char unlocked[GWP_RECORD_ACHIEVEMENTS][GWP_RECORD_ID_LEN]; /* 解锁了的成就的 id；空表示这一项没用 */
-    char last_mode[GWP_RECORD_ID_LEN]; /* 上一次开局的模式：纪录面板和主菜单的详情先显示它 */
+    char unlocked[GWP_RECORD_ACHIEVEMENTS][GWP_RECORD_ID_LEN]; /* ids of the unlocked achievements; empty
+                                                                * when the entry is unused */
+    char last_mode[GWP_RECORD_ID_LEN]; /* the mode of the last run started: the records panel and the details in the
+                                        * main menu show it first */
 } store;
 
-/* docs/records-ui.md 的“颜色和图标” */
-#define COLOR_BEST  0xFFCC33u /* 金 */
-#define COLOR_WORLD 0x7FD4FFu /* 冰蓝 */
-#define COLOR_RIVAL 0xFF7A59u /* 珊瑚 */
+/* The colors in docs/records-ui.md */
+#define COLOR_BEST  0xFFCC33u /* gold */
+#define COLOR_WORLD 0x7FD4FFu /* ice blue */
+#define COLOR_RIVAL 0xFF7A59u /* coral */
 
 HAL_BULK_BSS static gwp_mode modes[GWP_RECORD_MODES];
 HAL_BULK_BSS static gwp_achievement achievements[GWP_RECORD_ACHIEVEMENTS];
-static gwp_lines lines; /* 游戏自己加的挑战的话；没有时 count 为 0 */
+static gwp_lines lines; /* challenge lines added by the game itself; count is 0 when there are none */
 HAL_BULK_BSS static store st;
 static uint32_t mode_count, achievement_count, game_fps = 60;
-static uint32_t section_at, section_size; /* 纪录段在文件里的位置：界面要的文字用到时才读 */
-static int loaded;       /* st 读过了 */
-static int32_t run_mode; /* begin 了、还没上报的模式；-1 表示没有 */
-static int quiet;        /* 重放：不报给服务 */
-static uint32_t today;   /* 每日一局的日期（hal_utc_day），游戏开始时定下；重放时换成录下的 */
-static char game_path[200]; /* 游戏包的路径（同 SHELL_PATH_MAX） */
+static uint32_t section_at, section_size; /* where the records section is in the file: texts for the UI are
+                                           * read only when needed */
+static int loaded;       /* st has been read */
+static int32_t run_mode; /* the mode that has begun and has no score submitted yet; -1: none */
+static int quiet;        /* replaying: nothing is reported to the service */
+static uint32_t today;   /* the date of the daily run (hal_utc_day), fixed when the game starts; a replay sets
+                          * it to the recorded one */
+static char game_path[200]; /* the path of the game package (same size as SHELL_PATH_MAX) */
 static records_outcome outcome;
-static uint8_t unlocks[8]; /* 等着出牌子的成就 */
+static uint8_t unlocks[8]; /* achievements waiting to be shown as a badge */
 static uint32_t unlock_head, unlock_count;
 
 __attribute__((weak)) void records_scored(const char *path, const char *mode, int32_t score)
@@ -116,7 +122,7 @@ int records_start(const char *path, uint32_t offset, uint32_t size, uint32_t fps
     today = hal_utc_day();
     memset(&outcome, 0, sizeof(outcome));
     unlock_head = unlock_count = 0;
-    game_path[0] = '\0'; /* Host Runtime 没有游戏包：path 为 NULL */
+    game_path[0] = '\0'; /* the Host Runtime has no game package: path is NULL */
     if (path != 0) {
         strncpy(game_path, path, sizeof(game_path) - 1u);
         game_path[sizeof(game_path) - 1u] = '\0';
@@ -147,7 +153,8 @@ int records_start(const char *path, uint32_t offset, uint32_t size, uint32_t fps
     for (uint32_t i = 0; ok && i < head.achievement_count; i++) {
         achievements[i].id[GWP_RECORD_ID_LEN - 1] = '\0';
     }
-    /* 挑战的话：早先的 gw 打的包没有这一块，魔数对不上就是没有 */
+    /* Challenge lines: packages made by earlier versions of gw do not have this block; a wrong
+     * magic means there is none */
     if (ok && sizeof(head) + head.mode_count * sizeof(gwp_mode) + head.achievement_count * sizeof(gwp_achievement) + sizeof(lines) <= size &&
         (hal_file_read(&f, &lines, sizeof(lines), &n) != 0 || n != sizeof(lines) || lines.magic != GWP_LINES_MAGIC ||
          lines.count > GWP_CHALLENGE_LINES)) {
@@ -172,7 +179,7 @@ int records_start(const char *path, uint32_t offset, uint32_t size, uint32_t fps
     return 0;
 }
 
-/* 第一次用到时读槽 4；读不到或读不懂就从空的开始。 */
+/* Reads slot 4 when first needed; starts empty when it cannot be read or understood. */
 static void load(void)
 {
     if (loaded) {
@@ -187,8 +194,9 @@ static void load(void)
     }
 }
 
-/* 改了纪录：先记下，records_flush 时才写卡。原因：写卡（还要确认写完）在 G&W 上要几十到近百毫秒，
- * 在游戏的那一帧里写就是一次明显的卡顿；代价是游戏中途死机、断电时丢掉这一局刚改的纪录。 */
+/* Records changed: only note it here; records_flush writes the card. Reason: writing the card (including waiting for
+ * it to finish) takes tens of milliseconds to nearly 100 ms on the G&W, a visible stutter if done within the game's
+ * frame. The cost is that a crash or power loss in the middle of a game loses the records just changed. */
 static int dirty;
 static void store_now(void)
 {
@@ -208,7 +216,7 @@ void records_flush(void)
 
 static int same_id(const char *a, const char *b) { return strncmp(a, b, GWP_RECORD_ID_LEN) == 0; }
 
-/* 这个模式在 st 里的那一项；没有时返回 -1。 */
+/* The entry of this mode in st; -1 when there is none. */
 static int32_t find_best(const char *id)
 {
     for (uint32_t i = 0; i < STORE_BESTS; i++) {
@@ -229,7 +237,8 @@ static int declared_mode(const char *id)
     return 0;
 }
 
-/* 给一个模式找一项来写：已有的、空的，都没有就挤掉一个游戏已经不再声明的模式。 */
+/* Finds an entry to write for a mode: its own, or an empty one; if there is neither, it takes over that of a mode the
+ * game no longer declares. */
 static int32_t slot_for(const char *id)
 {
     int32_t i = find_best(id);
@@ -246,7 +255,8 @@ static int32_t slot_for(const char *id)
     return i;
 }
 
-/* 这个模式当前平衡版本的个人最佳（每日一局只算今天的）；没有返回 0。 */
+/* The personal best of this mode for the current balance version (for the daily run, only today's); returns
+ * 0 when there is none. */
 static int has_best(const gwp_mode *m, int32_t *best)
 {
     int32_t i = find_best(m->id);
@@ -270,7 +280,7 @@ static int in_range(const gwp_mode *m, int32_t score)
     return score <= m->max;
 }
 
-/* ---- 标签：按清单的显示方式写成 ASCII ---- */
+/* ---- Labels: written as ASCII in the manifest's display format ---- */
 
 static char *put_str(char *p, char *end, const char *s)
 {
@@ -280,7 +290,8 @@ static char *put_str(char *p, char *end, const char *s)
     return p;
 }
 
-/* 无符号整数；digits 是至少写几位（补 0），group 为真时每三位加逗号。 */
+/* Unsigned integer; digits is the minimum number of digits (padded with 0); with group true, a comma goes
+ * between every three digits. */
 static char *put_uint(char *p, char *end, uint32_t v, uint32_t digits, int group)
 {
     char tmp[16];
@@ -303,7 +314,7 @@ static void format_label(const gwp_mode *m, int32_t score, char *out, uint32_t c
     char *p = out, *end = out + cap - 1;
     uint32_t v = (uint32_t)score;
     if (m->display == GWP_DISPLAY_TIME) {
-        uint32_t cs = (uint32_t)((uint64_t)v * 100u / game_fps); /* 百分之一秒 */
+        uint32_t cs = (uint32_t)((uint64_t)v * 100u / game_fps); /* hundredths of a second */
         p = put_uint(p, end, cs / 6000u, 1, 0);
         p = put_str(p, end, ":");
         p = put_uint(p, end, cs / 100u % 60u, 2, 0);
@@ -320,8 +331,9 @@ static void format_label(const gwp_mode *m, int32_t score, char *out, uint32_t c
     *p = '\0';
 }
 
-/* 一局的结果（结算条）：新的全球纪录 > 抢回来了 > 新的个人最佳。抢回来了一定也是新的个人最佳（追的人超过的是你的最佳），
- * 所以排在它前面才看得到。离线时只有新的个人最佳。 */
+/* The result of a run (for the results bar): new world record > taken back > new personal best. A run that takes back
+ * the lead is always a new personal best too (the rival had passed your best), so it has to come first to be seen.
+ * Offline there is only the new personal best. */
 static void settle(uint32_t mode, int32_t score, int had, int32_t best)
 {
     const gwp_mode *m = &modes[mode];
@@ -346,7 +358,7 @@ static void settle(uint32_t mode, int32_t score, int had, int32_t best)
     if (!online) {
         return;
     }
-    /* 追的人：这一局超过了他，原来的个人最佳没超过 */
+    /* The rival: this run beat their score, and the old personal best did not */
     if (b.has_rival && beats(m, score, b.rival) && !(had && !beats(m, b.rival, best))) {
         outcome.kind = RECORDS_BACK;
         memcpy(outcome.rival, b.rival_name, sizeof(outcome.rival));
@@ -369,7 +381,7 @@ static void rec_begin(uint32_t mode)
     run_mode = (int32_t)mode;
     outcome.open = 0;
     load();
-    if (!same_id(st.last_mode, modes[mode].id)) { /* 换了模式才写卡 */
+    if (!same_id(st.last_mode, modes[mode].id)) { /* write the card only when the mode changes */
         memcpy(st.last_mode, modes[mode].id, GWP_RECORD_ID_LEN);
         store_now();
     }
@@ -427,8 +439,9 @@ static uint32_t rec_lines(uint32_t mode, gw_record_line *out, uint32_t max)
         format_label(m, best, out[n].label, sizeof(out[n].label));
         n++;
     }
-    /* 要追的：在挑战里时是房间里排在你前面的那个人；不然 24 小时内超过你的人还在你前面时是他，否则是全球纪录
-     * （不是你自己的）。重放时没有（不录进录制）。 */
+    /* What to chase: in a challenge, the player just ahead of you in the room; otherwise, the player who passed you
+     * within the last 24 hours if still ahead of you, or else the world record (when it is not your own). None during
+     * a replay (it is not stored in recordings). */
     records_board b;
     if (n < max && !quiet && records_board_get(game_path, m->id, m->balance, &b)) {
         memset(&out[n], 0, sizeof(out[n]));
@@ -488,11 +501,11 @@ static int32_t rec_unlock(uint32_t achievement)
     int32_t free_at = -1;
     for (uint32_t i = 0; free_at < 0 && i < GWP_RECORD_ACHIEVEMENTS; i++) {
         if (st.unlocked[i][0] == '\0' || !declared_achievement(st.unlocked[i])) {
-            free_at = (int32_t)i; /* 空的，或者游戏已经不再声明的成就 */
+            free_at = (int32_t)i; /* empty, or an achievement the game no longer declares */
         }
     }
     if (free_at < 0) {
-        return -1; /* 声明最多 64 个，走不到这里 */
+        return -1; /* at most 64 are declared, so this is never reached */
     }
     memcpy(st.unlocked[free_at], id, GWP_RECORD_ID_LEN);
     store_now();
@@ -519,7 +532,7 @@ static uint32_t rec_today(void) { return today; }
 
 const gw_records_api records_api = {sizeof(gw_records_api), rec_begin, rec_submit, rec_lines, rec_unlock, rec_unlocked, rec_today};
 
-/* ---- 系统界面用 ---- */
+/* ---- For the system UI ---- */
 
 uint32_t records_mode_count(void) { return mode_count; }
 uint32_t records_achievement_count(void) { return achievement_count; }
@@ -549,7 +562,7 @@ void records_text(const uint32_t texts[2], int zh, char *out, uint32_t cap)
     (void)hal_file_close(&f);
 }
 
-/* 平台的 8 句挑战的话（docs/records-ui.md 的“发起挑战和挑战码”）：英文、中文。 */
+/* The platform's 8 challenge lines (docs/records-ui.md): English, Chinese. */
 static const char *const platform_lines[RECORDS_PLATFORM_LINES][2] = {
     {"Think you can beat this?", "来比比？"},
     {"Your move.", "该你了。"},

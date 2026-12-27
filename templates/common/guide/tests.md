@@ -1,63 +1,70 @@
-# 测试
+# Tests
 
-## 单元测试（tests/*_test.c）
+## Unit tests (tests/*_test.c)
 
-单元测试直接调用游戏里的函数，不用靠按键把局面摆出来。要测的函数不能是 `static`，在 `src/` 下的头文件（模板里是 `src/game.h`）声明。
+Unit tests call functions of the game directly, so there is no need to reach a situation by pressing buttons. The functions under test can't be `static` and are declared in a header under `src/` (`src/game.h` in the templates).
 
 ```c
 #include <gw/gw_test.h>
 #include "game.h"
 
-GW_TEST(cannot_reverse)            // 报告里叫 turn/cannot_reverse（文件名去掉 _test.c / 测试名）
+GW_TEST(cannot_reverse)            // called turn/cannot_reverse in the report (file name without _test.c / test name)
 {
     GW_EXPECT_EQ(turn(DIR_RIGHT, GW_BUTTON_LEFT), -1);
 }
 ```
 
-| 检查 | 含义 |
+| Check | Meaning |
 |---|---|
-| `GW_EXPECT(cond)` | 条件为真 |
-| `GW_EXPECT_EQ(a, b)`，`_NE` `_LT` `_LE` `_GT` `_GE` | 整数比较，a 是实际值，b 是期望值 |
-| `GW_EXPECT_STR_EQ(a, b)` | 字符串相等 |
-| `GW_EXPECT_MEM_EQ(a, b, n)` | 前 n 个字节相等 |
-| `GW_FAIL("why")` | 无条件失败 |
+| `GW_EXPECT(cond)` | the condition is true |
+| `GW_EXPECT_EQ(a, b)`, `_NE` `_LT` `_LE` `_GT` `_GE` | compares integers; a is the actual value, b the expected one |
+| `GW_EXPECT_STR_EQ(a, b)` | the strings are equal |
+| `GW_EXPECT_MEM_EQ(a, b, n)` | the first n bytes are equal |
+| `GW_FAIL("why")` | always fails |
 
-- 检查失败后测试继续运行；想在失败时停下就写 `if (!GW_EXPECT(...)) return;`。
-- 每个测试单独起一个进程：全局变量从初始值开始，存档目录是空的，随机数种子是 1，`gw` 函数表可以用（资源、存档、`gw_random` 都行；`assets.h` 也可以包含）。`game_init` 不会被调用，需要时测试自己调。
-- 打开了 AddressSanitizer：一个测试越界或崩溃只算它自己失败，报告的 `log` 里有原因。
-- 规则代码不调用绘制和声音，就能在单元测试里随意组合局面。
+- The test goes on after a failed check. To stop, write `if (!GW_EXPECT(...)) return;`.
+- Every test runs in its own process: globals start from their initial values, the save directory is empty, the random seed is 1, and the `gw` function table works (assets, saves, `gw_random`; you can also include `assets.h`). `game_init` is not called; call it in the test if you need it.
+- AddressSanitizer is on: a test that reads out of bounds or crashes fails alone, and `log` in the report has the reason.
+- If the code for the rules doesn't draw or play sounds, unit tests can set up any situation freely.
 
-## 测试脚本（tests/*.test）
+## Test scripts (tests/*.test)
 
-每行一条命令，`#` 之后是注释。每个脚本从开机（INIT 之后、第 0 帧之前）开始。
+One command per line; `#` starts a comment. Every script starts at power-on (after INIT, before frame 0).
 
 ```
-seed 42              # 随机数种子（默认 1），写在最前面
-platform rg34xx      # 在这台设备上运行（默认按档位：经典档 gnw-zelda，现代档 rg34xx；rg34xx 的效果等级是 2，屏幕 720×480，画面放大 2 倍居中），写在最前面
-screen hd            # 用这一层画面运行（pixel、hd、native，游戏要在 screens 里写了；默认是能用的最高一层），写在最前面；
-                     # screen native 16:9 在正好是这一档画布的屏上用原生（4:3、3:2、16:9）
-press start          # 按一下：按住 1 帧再松开 1 帧
-hold right 10        # 按住 10 帧；同时按多个键：hold a+right 5
-wait 30              # 不按键运行 30 帧
-expect score == 3    # 检查 gw_export_int 导出的值：== != < <= > >=
-expect sound jump    # 上一条 press / hold / wait 运行期间播过名叫 jump 的声音（音效或音乐，名字是素材名）
-expect nosound jump  # 这期间没有播过它
-snapshot title       # 与 tests/golden/title.png 逐像素比较（至少运行过 1 帧）
-restart              # 模拟断电重开：游戏从 game_init 重新开始，存档保留
-reopen               # 正常退出再重新进入：先收到 GW_EVENT_EXIT_REQUESTED（可以存档），再从 game_init 开始
-language zh-Hans     # 换系统语言（game.json 的 languages 里要有），之后 gw_language() 返回它，重新开机后还在；给各语言截基准图用
-menu                 # 打开再关闭系统菜单：下一帧之前收到 GW_EVENT_MENU_CLOSED
-powercut             # 下一次存档写到一半时断电，然后自动重开（检查存档的断电保护）。写在触发存档的那一步前面；游戏在退出时存档的，后面写 reopen
-print x y            # 把导出值的当前值写进报告（不写名字就是全部）
-watch x y            # 之后每一帧都把这些值写进报告，单独一个 watch 关闭
-sheet walk 4         # 之后每 4 帧截一张，到单独一个 sheet 或脚本结束时拼成 build/test/<脚本>-walk.png（看动画用，不比较）
-match duel 2 cpu 1   # 游戏重新开始，按 netplay 的 duel 模式开一局：2 个席位，1 号由 CPU 补；data@0 0a01 给 0 号席位带进局的数据
-press@1 a            # 给 1 号席位按键（hold@1 right 10 也一样）；不写 @ 的是 0 号席位
-leave@1              # 1 号席位从下一帧起离开：游戏收到 GW_EVENT_SEAT_LEFT
+seed 42              # random seed (default 1); goes at the top
+platform rg34xx      # run as on this device (by default from the profile: gnw-zelda for classic, rg34xx for modern;
+                     # rg34xx has effect level 2 and a 720x480 screen, with the picture at 2x in the middle); at the top
+screen hd            # run with this screen layer (pixel, hd or native; the game must list it in screens; default: the
+                     # highest available); at the top
+                     # screen native 16:9 runs native on a screen of exactly that canvas (4:3, 3:2 or 16:9)
+press start          # press once: held for 1 frame, then released for 1 frame
+hold right 10        # hold for 10 frames; several buttons at once: hold a+right 5
+wait 30              # run 30 frames without buttons
+expect score == 3    # check a value exported with gw_export_int: == != < <= > >=
+expect sound jump    # the sound named jump was played during the last press / hold / wait (an effect or music; the name
+                     # is the asset name)
+expect nosound jump  # it was not played during that time
+snapshot title       # compare with tests/golden/title.png pixel by pixel (after at least 1 frame)
+restart              # like a power cut: the game starts again from game_init, save data is kept
+reopen               # quit normally and start again: GW_EVENT_EXIT_REQUESTED first (the game can save), then game_init
+language zh-Hans     # change the system language (it must be in languages in game.json); gw_language() returns it from
+                     # then on, also after a restart; for reference images in each language
+menu                 # open and close the system menu: GW_EVENT_MENU_CLOSED arrives before the next frame
+powercut             # the power fails in the middle of the next save, then the game restarts (checks that saves survive).
+                     # Put it before the step that saves; if the game saves on exit, follow it with reopen
+print x y            # write the current exported values to the report (all of them if no name is given)
+watch x y            # from here on, write these values to the report every frame; watch alone turns it off
+sheet walk 4         # from here on, capture every 4th frame, until sheet alone or the end of the script; combined into
+                     # build/test/<script>-walk.png (for looking at animation, nothing is compared)
+match duel 2 cpu 1   # start the game again as a match of the netplay mode duel: 2 seats, seat 1 played by the CPU;
+                     # data@0 0a01 gives seat 0 its data for the match
+press@1 a            # press a button for seat 1 (also hold@1 right 10); without @ it is seat 0
+leave@1              # seat 1 leaves from the next frame on: the game receives GW_EVENT_SEAT_LEFT
 ```
 
-对局的脚本还会按每个真人席位当本机各运行一遍，`gw_match_check` 交出的状态必须相同；报告里写着 `gw_match_end` 报的结果。
+Scripts with a match are also run once with each human seat as the local one; the state passed to `gw_match_check` must be the same. The report contains the result given to `gw_match_end`.
 
-`expect` 和 `snapshot` 失败后脚本照常往下跑，报告列出所有失败和 `print` / `watch` 的输出（`gw test --json` 里是每个测试的 `values`）。
+After a failed `expect` or `snapshot` the script goes on, and the report lists all failures and the output of `print` / `watch` (`values` of each test in `gw test --json`).
 
-写测试的建议：每个会出声的事件（跳、得分、失败）用 `expect sound` 检查一次，声音听不到，只能靠它确认接上了。按效果等级画得不一样时，另写一个带 `platform rg34xx` 的脚本给增强的画面做 `snapshot`。规则用单元测试覆盖，脚本测按键流程，每个流程至少一个 `expect`；关键画面（标题、游戏中、结束）各一个 `snapshot`；用固定种子让随机结果可复现。想知道某个值在哪一帧变成多少，用 `watch` 看逐帧的变化，再按看到的帧号写 `expect`。
+Advice: check every event with a sound (jumping, scoring, losing) once with `expect sound`; you can't hear it, so this is the only way to know it is connected. If the game draws differently depending on the effect level, write another script with `platform rg34xx` to `snapshot` the enhanced picture. Cover rules with unit tests and button sequences with scripts, with at least one `expect` for each sequence, and one `snapshot` for each main screen (title, playing, game over). Use a fixed seed to make random results repeatable. To find out in which frame a value changes, follow it with `watch`, then write the `expect` for the frame you saw.

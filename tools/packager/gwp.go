@@ -7,7 +7,7 @@ import (
 	"hash/crc32"
 )
 
-// 与 sdk/include/gw/gwp.h 一致。
+// Same as in sdk/include/gw/gwp.h.
 const (
 	Magic         = 0x4B505747 // "GWPK"
 	Format        = 1
@@ -16,7 +16,7 @@ const (
 	SectionAlign  = 32
 	CoverWidth    = 128
 	CoverHeight   = 128
-	Cover2xWidth  = 256 // 可选的大封面
+	Cover2xWidth  = 256 // the optional large cover
 	Cover2xHeight = 256
 
 	SectionCode    = 1
@@ -24,21 +24,25 @@ const (
 	SectionCover   = 3
 	SectionAssets  = 4
 	SectionCover2x = 5
-	// SectionSignature 是平台签名，总在最后（见 sign.go）。
+	// SectionSignature is the platform signature, always last (see sign.go).
 	SectionSignature = 6
-	// SectionAssetsClassic 是经典档格式的素材：兼容 G&W 的现代档游戏才有，G&W 按经典档运行它时用。
+	// SectionAssetsClassic holds assets in classic format, used when a modern game compatible with G&W runs on
+	// the G&W in the classic profile. Only such games have it.
 	SectionAssetsClassic = 7
-	// SectionScreens 是游戏做了哪几层画面（gwp.h 的 gwp_screens）：只有像素一层的游戏没有这一段。
+	// SectionScreens tells which screen modes the game has (gwp_screens in gwp.h). Games with only the pixel
+	// mode do not have it.
 	SectionScreens = 8
-	// SectionFile 是系统包里的一个文件（system.go）。
+	// SectionFile is a file in a system package (system.go).
 	SectionFile = 9
-	// SectionRecords 是上榜的模式和成就（gwp.h 的 gwp_records）：没有声明的游戏没有这一段。
+	// SectionRecords holds the ranked modes and achievements (gwp_records in gwp.h). Games that declare none do
+	// not have it.
 	SectionRecords = 10
-	// SectionNetplay 是联网模式（gwp.h 的 gwp_netplay）：没有声明的游戏没有这一段。
+	// SectionNetplay holds the online modes (gwp_netplay in gwp.h). Games that declare none do not have it.
 	SectionNetplay = 11
-	// SectionNameZh 是简体中文的名字，UTF-8，以 0 结尾（firmware/apps/library.h 的 GWP_SECTION_NAME_ZH）：没有中文名的游戏没有这一段。
+	// SectionNameZh is the name in Simplified Chinese as UTF-8, ending with a 0 (GWP_SECTION_NAME_ZH in
+	// firmware/apps/library.h). Games without a Chinese name do not have it.
 	SectionNameZh = 12
-	// NameZhLen 是中文名连结尾的 0 最多多少字节。
+	// NameZhLen is the maximum number of bytes in the Chinese name, including the final 0.
 	NameZhLen = 48
 
 	ProfileAny       = 0
@@ -46,62 +50,67 @@ const (
 	ProfileAArch64   = 2
 )
 
-// SectionNames 是段类型的名字，用于输出。
+// SectionNames are the names of the section types, for output.
 var SectionNames = map[uint32]string{SectionCode: "code", SectionReloc: "reloc", SectionCover: "cover", SectionAssets: "assets",
 	SectionCover2x: "cover2x", SectionSignature: "signature", SectionAssetsClassic: "assets-classic",
 	SectionScreens: "screens", SectionFile: "file", SectionRecords: "records", SectionNetplay: "netplay",
 	SectionNameZh: "name-zh"}
 
-// 画面段的标志（gwp.h 的 GWP_SCREENS_*）：做了高清，做了哪几档原生。
+// Flags of the screens section (GWP_SCREENS_* in gwp.h): whether the game has hd, and which native ratios it
+// has.
 const (
 	ScreensHD   = 1
 	Screens4x3  = 2
 	Screens3x2  = 4
 	Screens16x9 = 8
+	// ScreensHDOnly: the game has no pixel layer (game.json "hd_only").
+	ScreensHDOnly = 16
 )
 
-// Ratio 是原生的一档（docs/sdk-and-abi.md 的“原生按屏幕比例排版”）：game.json 里的写法、画面段的标志位、画布的宽（高都是 480）。
+// Ratio is one native ratio (docs/sdk-and-abi.md): how it is written in game.json, its flag in the screens
+// section, and the width of its canvas (the height is always 480).
 type Ratio struct {
 	Name  string
 	Flag  uint32
 	Width int
 }
 
-// Ratios 是原生的三档，和 gw_api.h 的 GW_NATIVE_WIDTH_* 一致。
+// Ratios are the three native ratios, the same as GW_NATIVE_WIDTH_* in gw_api.h.
 var Ratios = []Ratio{{"4:3", Screens4x3, 640}, {"3:2", Screens3x2, 720}, {"16:9", Screens16x9, 853}}
 
-// NativeHeight 是原生画布的高（GW_NATIVE_HEIGHT）。
+// NativeHeight is the height of the native canvas (GW_NATIVE_HEIGHT).
 const NativeHeight = 480
 
-// ScreensBytes 是画面段的内容（gwp.h 的 gwp_screens）：4 字节的标志。
+// ScreensBytes is the content of the screens section (gwp_screens in gwp.h): 4 bytes of flags.
 func ScreensBytes(flags uint32) []byte {
 	return binary.LittleEndian.AppendUint32(nil, flags)
 }
 
-// Header 是 .gwp 文件头里的游戏信息。
+// Header is the game information in the header of a .gwp file.
 type Header struct {
 	ABIMajor, ABIMinor uint16
 	ID, Name           string
 	Version            [3]uint16
 	FPS                uint8
-	Tier               uint8  // GW_TIER_*：0 经典档，1 现代档
-	Width, Height      uint16 // 经典档 320×240；现代档 0×240（宽度由设备给出）
+	Tier               uint8  // GW_TIER_*: 0 classic, 1 modern
+	Width, Height      uint16 // 320×240 for classic; 0×240 for modern (the device gives the width)
 	Buttons            uint32
 	HeapSize           uint32
 	StackSize          uint32
 }
 
-// Section 是一个段。MemSize 只对代码段有意义：载入后占用的内存（含 BSS）。
+// Section is one section. MemSize is only meaningful for a code section: the memory it uses when loaded
+// (including BSS).
 type Section struct {
 	Type, Profile uint32
 	Data          []byte
 	MemSize       uint32
 
-	Offset, CRC uint32 // 读取时填写
+	Offset, CRC uint32 // filled in when reading
 	CRCOK       bool
 }
 
-// Write 生成 .gwp 文件的内容。
+// Write builds the content of a .gwp file.
 func Write(h Header, sections []Section) ([]byte, error) {
 	if len(h.ID) >= 64 || len(h.Name) >= 32 {
 		return nil, errors.New("id must be shorter than 64 bytes and name shorter than 32 bytes")
@@ -144,7 +153,8 @@ func Write(h Header, sections []Section) ([]byte, error) {
 	return out, nil
 }
 
-// Read 解析 .gwp 文件并校验文件头和各段的 CRC。文件头损坏时返回错误；段的 CRC 不对时 CRCOK 为 false。
+// Read parses a .gwp file and checks the CRC of the header and of each section. It returns an error if the
+// header is damaged; if the CRC of a section is wrong, its CRCOK is false.
 func Read(data []byte) (Header, []Section, error) {
 	le := binary.LittleEndian
 	var h Header

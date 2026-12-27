@@ -1,17 +1,17 @@
-/* 工具库·特效（见 gw/kit/fx.h）。 */
+/* Kit: effects (see gw/kit/fx.h). */
 #include "gw/gw.h"
 
-/* ---- 预设 ---- */
+/* ---- Presets ---- */
 
-/* 字段的顺序：个数、寿命（最短、最长）、速度（最小、最大）、方向、散开、重力、阻力、大小（开始、结束）、发光、颜色（开始、结束）、
- * 随机颜色、出生范围、保留。 */
+/* Order of the fields: count, life (shortest, longest), speed (lowest, highest), direction, spread, gravity, drag,
+ * size (start, end), glow, color (start, end), random color, spawn range, reserved. */
 const gw_emitter gw_fx_sparks    = {10, 12, 24, GW_FX(1), GW_FX(3), 3072, 1600, GW_FX(0.15), 8, 2, 1, 1, GW_RGB(255, 255, 160), GW_RGB(255, 120, 0), 0, 2, 0};
 const gw_emitter gw_fx_explosion = {24, 20, 40, GW_FX(0.5), GW_FX(3.5), 0, 4096, GW_FX(0.05), 16, 4, 1, 1, GW_RGB(255, 230, 120), GW_RGB(120, 20, 0), 0, 4, 0};
 const gw_emitter gw_fx_dust      = {6, 10, 18, GW_FX(0.3), GW_FX(1), 3072, 2400, 0, 24, 2, 3, 0, GW_RGB(200, 190, 170), GW_RGB(110, 100, 90), 0, 3, 0};
 const gw_emitter gw_fx_smoke     = {8, 30, 50, GW_FX(0.2), GW_FX(0.6), 3072, 900, GW_FX(-0.01), 6, 2, 6, 0, GW_RGB(150, 150, 150), GW_RGB(60, 60, 70), 0, 3, 0};
 const gw_emitter gw_fx_confetti  = {20, 40, 70, GW_FX(1.5), GW_FX(3.5), 3072, 1400, GW_FX(0.12), 10, 2, 2, 0, GW_RGB(255, 60, 60), GW_RGB(60, 120, 255), 1, 2, 0};
 
-/* ---- 粒子 ---- */
+/* ---- Particles ---- */
 
 void gw_particles_init(gw_particles *p, gw_particle *storage, uint32_t capacity, uint32_t seed)
 {
@@ -26,7 +26,7 @@ void gw_particles_clear(gw_particles *p)
     p->count = 0;
 }
 
-/* 两个颜色按 t（0..256）逐个 8 位分量插值。 */
+/* Interpolates two colors by t (0..256), one 8-bit component at a time. */
 static gw_color mix_color(gw_color a, gw_color b, int32_t t)
 {
     gw_color out = 0;
@@ -78,7 +78,7 @@ void gw_particles_step(gw_particles *p)
     for (uint32_t i = 0; i < p->count;) {
         gw_particle *q = &p->items[i];
         if (++q->age >= q->life) {
-            *q = p->items[--p->count]; /* 拿最后一个补上，顺序不重要 */
+            *q = p->items[--p->count]; /* fill the gap with the last one; the order does not matter */
             continue;
         }
         q->vy += q->gravity;
@@ -92,7 +92,8 @@ void gw_particles_step(gw_particles *p)
 
 void gw_particles_draw(const gw_particles *p)
 {
-    for (int pass = 0; pass < 2; pass++) { /* 先画不发光的，再加亮着画发光的 */
+    for (int pass = 0; pass < 2; pass++) { /* first the particles that do not glow, then the glowing ones
+                                            * with additive blending */
         if (pass == 1) {
             gw_blend_add(220);
         }
@@ -113,7 +114,7 @@ void gw_particles_draw(const gw_particles *p)
     gw_blend_none();
 }
 
-/* ---- 震屏、闪屏 ---- */
+/* ---- Screen shake and flash ---- */
 
 void gw_shake_start(gw_shake *s, uint32_t strength, uint32_t frames, uint32_t seed)
 {
@@ -160,7 +161,7 @@ void gw_flash_draw(const gw_flash *f)
     gw_blend_none();
 }
 
-/* ---- 转场 ---- */
+/* ---- Transitions ---- */
 
 void gw_transition_start(gw_transition *t, uint32_t kind, uint32_t frames, gw_color color)
 {
@@ -188,7 +189,7 @@ int gw_transition_step(gw_transition *t)
     return 0;
 }
 
-/* 盖住的程度 0..256：盖上时从 0 到 256，揭开时从 256 回到 0 */
+/* How much is covered, 0..256: from 0 to 256 while covering, from 256 back to 0 while uncovering */
 static int32_t covered(const gw_transition *t)
 {
     int32_t c = (int32_t)(t->t * 256u / t->frames);
@@ -198,7 +199,7 @@ static int32_t covered(const gw_transition *t)
     return t->t == 0 && t->frames > 1 ? 0 : c;
 }
 
-/* 圆形转场里圆的半径 */
+/* The radius of the circle in the iris transition */
 static int32_t iris_radius(int32_t w, int32_t h, int32_t c)
 {
     int32_t full = gw_isqrt((uint32_t)(w * w + h * h)) / 2 + 1;
@@ -235,7 +236,7 @@ void gw_transition_draw(const gw_transition *t)
         gw_fill_rect(0, 0, w * c / 256, h, t->color);
         break;
     case GW_TRANS_IRIS: {
-        /* 圆外面涂满：每一行左右两段 */
+        /* Fill everything outside the circle: a left and a right part in every row */
         int32_t r = iris_radius(w, h, c);
         for (int32_t y = 0; y < h; y++) {
             int32_t dy = y - h / 2, half = dy * dy <= r * r ? (int32_t)gw_isqrt((uint32_t)(r * r - dy * dy)) : -1;
@@ -260,7 +261,7 @@ void gw_transition_draw(const gw_transition *t)
     }
 }
 
-/* ---- 飘字 ---- */
+/* ---- Floating text ---- */
 
 void gw_popup_add(gw_popups *p, int32_t x, int32_t y, const char *text, gw_color color)
 {
@@ -272,7 +273,7 @@ void gw_popup_add(gw_popups *p, int32_t x, int32_t y, const char *text, gw_color
             break;
         }
         if (q->age > slot->age) {
-            slot = q; /* 都在用：替换最老的 */
+            slot = q; /* all in use: replace the oldest */
         }
     }
     slot->x = x;
@@ -310,7 +311,7 @@ void gw_popups_draw(const gw_popups *p, gw_handle font)
             if (enhanced) {
                 gw_blend_alpha(left * 255u / 12u);
             } else if (left & 2u) {
-                continue; /* 闪烁 */
+                continue; /* blinking */
             }
         }
         gw_text_aligned(font, q->x, q->y - rise, GW_ALIGN_CENTER, q->text, q->color);
@@ -318,7 +319,7 @@ void gw_popups_draw(const gw_popups *p, gw_handle font)
     }
 }
 
-/* ---- 逐字显示 ---- */
+/* ---- Typewriter text ---- */
 
 void gw_typewriter_start(gw_typewriter *w, const char *text, uint32_t frames_per_char)
 {
@@ -346,7 +347,7 @@ int gw_typewriter_step(gw_typewriter *w)
         return 0;
     }
     w->t = 0;
-    /* 出一个字：跳过这个字符的全部 UTF-8 字节 */
+    /* Show one more character: skip all of its UTF-8 bytes */
     char c = w->text[w->shown++];
     while (((uint8_t)w->text[w->shown] & 0xC0u) == 0x80u) {
         w->shown++;

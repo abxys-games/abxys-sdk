@@ -1,4 +1,4 @@
-# 标题画面，按 START 开始；主角站在起点的地面上
+# The title screen, START begins; the hero stands on the ground at the start
 wait 30
 snapshot title
 expect state == 0

@@ -47,6 +47,7 @@
             "uploaded",
             "size",
             "handhelds",
+            "after_update",
             "cannot_play",
             "gnw",
             "page"
@@ -85,9 +86,20 @@
               },
               "description": "The player's handhelds that get this preview. Empty: none is bound to the account yet."
             },
+            "tell_player": {
+              "type": "string",
+              "description": "The one thing to tell the player now. Say it in the player's language and add nothing."
+            },
+            "after_update": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The player's handhelds with an ABXYS older than this game needs. They get the game after the update."
+            },
             "cannot_play": {
               "type": "array",
-              "description": "The player's handhelds that cannot play this version and why: system (ABXYS on it is too old), code (not built for it) or screen (too small).",
+              "description": "The player's handhelds that cannot play this version and why: code (not built for it), screen (too small) or sandbox (its system cannot run games made by players safely).",
               "items": {
                 "type": "object",
                 "required": [

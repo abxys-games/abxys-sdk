@@ -1,16 +1,17 @@
-/* 系统日志的环形缓冲实现。 */
+/* The ring buffer of the system log. */
 #include "log.h"
 
 #include <stdarg.h>
 #include <stddef.h>
 
-/* 名字和类型固定，gnwmanager monitor 按名字查找这两个符号。 */
+/* The names and types are fixed: gnwmanager monitor looks up these two symbols by name. */
 __attribute__((used)) char logbuf[LOG_SIZE];
 __attribute__((used)) volatile uint32_t log_idx;
-static volatile uint32_t total; /* 开机以来写入的总字节数，日志文件按它判断哪些是新内容 */
+static volatile uint32_t total; /* bytes written since power-on; the log file uses it to tell what is new */
 static void (*sink)(const char *text, uint32_t len);
 
-/* 不内联：gwemu 测试在这个函数的入口设断点，从 r0/r1 读出本次写入的内容。 */
+/* Not inlined: the gwemu tests set a breakpoint at the entry of this function and read what is
+ * being written from r0/r1. */
 __attribute__((noinline, used)) void log_write(const char *text, uint32_t len)
 {
     uint32_t idx = log_idx;
@@ -44,7 +45,8 @@ void log_puts(const char *text)
     log_write(text, len);
 }
 
-/* 只支持 %s %c %d %u %x %08x 这几种，足够写日志，不依赖 libc 的格式化。放不下的部分截掉，结尾总是 '\0'。 */
+/* Supports only %s %c %d %u %x %08x: enough for logging, without depending on libc's formatting. What does not fit is
+ * cut off; the result always ends with '\0'. */
 static uint32_t vformat(char *buf, uint32_t size, const char *fmt, va_list ap)
 {
     uint32_t n = 0;

@@ -1,29 +1,30 @@
-# 纪录和成就
+# Records and achievements
 
-有分数或用时的游戏都要接上：系统在卡上存每个模式的个人最佳和解锁的成就，联网后进 ABXYS 的全球榜；游戏里画一条金线让玩家追。
+Every game with a score or a time connects to this. The system keeps the personal best of each mode and the unlocked achievements on the card, and sends them to the worldwide ABXYS ranking when online. The game draws a golden line for the player to chase.
 
-- game.json 里写 `records`：
+- Write `records` in game.json:
 
   ```json
   "records": {
     "modes": [
-      {"id": "classic", "name": {"en": "Classic", "zh": "经典"}, "measure": {"en": "Jumps in one run", "zh": "一局跳几下，越多越好"},
-       "better": "higher", "display": "number", "unit": {"en": "jumps", "zh": "跳"}, "max": 9999}
+      {"id": "classic", "name": {"en": "Classic", "zh": "<Simplified Chinese>"}, "measure": {"en": "Jumps in one run", "zh": "<Simplified Chinese>"},
+       "better": "higher", "display": "number", "unit": {"en": "jumps", "zh": "<Simplified Chinese>"}, "max": 9999}
     ],
     "achievements": [
-      {"id": "ten", "name": {"en": "Ten in a row", "zh": "连跳十下"}, "description": {"en": "Jump 10 times in one run", "zh": "一局跳满 10 下"}}
+      {"id": "ten", "name": {"en": "Ten in a row", "zh": "<Simplified Chinese>"}, "description": {"en": "Jump 10 times in one run", "zh": "<Simplified Chinese>"}}
     ]
   }
   ```
 
-  - `modes` 是上榜的模式，最多 8 个，第一个是主模式。`better` 是 `higher` 或 `lower`（用时）；`display` 是 `number`（数字加 `unit`）、`time`（成绩是帧数，显示成 1:02.33，没有 `unit`）或 `grade`（成绩是 段位下标 × 65536 + 数字，`grades` 从低到高列出段位的名字，ASCII，最多 7 个字符）；`max` 是能达到的最高成绩，超过的不收。
-  - 选项改变了比的是什么（消 40 行和消 20 行、对手的难度）就分成两个模式；玩家自己的取舍或辅助（起始级数、开不开幽灵）算同一个。比不出一个数的玩法（对战电脑、闯关、练习、自定义规则）不上榜，用成就记。
-  - 规则或难度改到新旧成绩没法比时，把那个模式的 `balance`（不写是 1）加 1，它的个人最佳另起一份。
-  - 成就最多 64 个，`"hidden": true` 的解锁前不显示名字和说明。模式和成就的 `id` 发布后不要改：纪录按 id 存。
-  - 每天一道题、全世界比同一道的玩法，把那个模式写成 `"daily": true`（每日一局）：它只有今日榜，个人最佳只算今天的，不能发起挑战。开局时用 `gw_record_today()`（今天的 UTC 日期，1970-01-01 起的天数）当这一局的种子，比如 `gw_rng_seed(&rng, gw_record_today())`；它是 0 时（G&W 不知道日期）不要提供每日一局。
-  - 玩家在掌机上发起挑战时从平台的 8 句话里选一句；`"challenge_lines": [{"en": "Jump with me!", "zh": "一起来跳！"}]` 可以再加最多 4 句（每句最多 24 个字，可以用游戏角色的口吻）。
-- 一局开始时 `gw_record_begin(mode)`（`modes` 的下标），结束时 `gw_record_submit(mode, score)` 报一次，返回值有 `GW_RECORD_NEW_BEST` 就是刷新了个人最佳（游戏自己的结算画面照常庆祝）。练习、续过关的局不报。
-- `gw_record_lines(mode, lines, 2)` 取这个模式的线（`gw_record_line`）：先是个人最佳（还没成绩时没有），联网时还有一条要追的：全球纪录（`GW_LINE_WORLD`），或者 24 小时内超过玩家的人（`GW_LINE_RIVAL`，标签前面画他的像素头像：`gw_avatar(line.avatar, pix, colors)` 给出 8×8 的格子和四种颜色）。线画在哪由游戏定（比远近画竖线，比高低画横线），颜色用 `color`，标签写 `label`（已按显示方式写好，只有 ASCII）；玩的时候超过一条线，游戏自己放一下庆祝。线每局开始时取一次就够；要追的线不录进录制，逻辑不要依赖它。
-- 一局结束（submit）后，系统在画面底部滑上来一条一行高的结算条（经典档 320×240 里约 30 像素），玩家按键离开结算画面（方向键不算）、停满 10 秒或者开下一局时自己收起，游戏不用管；游戏自己的结算画面照常画，底部这一条不要放要紧的字和按钮提示。成就解锁时屏幕顶部正中会滑下一块小牌子，停 2 秒。
-- 达成成就时 `gw_unlock(i)`（`achievements` 的下标），`gw_unlocked(i)` 查解锁了没有；游戏里的成就画面和解锁的奖励都看它，不要在存档里另记一份。
-- 个人最佳和成就存在存档目录的槽 4，随录制一起恢复，可以用在逻辑里；测试脚本里重开（`reopen`）后照样在。
+  - Texts are given in English (`en`) and Simplified Chinese (`zh`).
+  - `modes` are the ranked modes, at most 8; the first is the main one. `better` is `higher` or `lower` (for times). `display` is `number` (the number with its `unit`), `time` (the score is a number of frames, shown as 1:02.33, no `unit`) or `grade` (the score is grade index × 65536 + a number; `grades` lists the names of the grades from low to high, ASCII, at most 7 characters each). `max` is the highest score that can be reached; anything above it is refused.
+  - If an option changes what is being compared (clearing 40 lines or 20, the strength of the opponent), make two modes. The player's own trade-offs and aids (starting level, showing the ghost) belong to the same mode. Ways to play that don't come down to one number (against the computer, stages, practice, custom rules) are not ranked; use achievements for them.
+  - When a change of the rules or the difficulty makes old and new scores impossible to compare, add 1 to the `balance` of that mode (1 if omitted). Its personal best starts over.
+  - At most 64 achievements. With `"hidden": true` the name and description are not shown until it is unlocked. Don't change the `id` of modes and achievements after publishing: records are stored by id.
+  - For a puzzle a day that is the same all over the world, mark the mode with `"daily": true` (daily run). It has only a ranking for today, the personal best counts only today's, and it can't be used for challenges. At the start use `gw_record_today()` (today's UTC date in days since 1970-01-01) as the seed of the run, for example `gw_rng_seed(&rng, gw_record_today())`. When it is 0 (the G&W does not know the date), don't offer the daily run.
+  - When a player sends a challenge from the handheld, they pick one of the platform's 8 lines. `"challenge_lines": [{"en": "Jump with me!", "zh": "<Simplified Chinese>"}]` adds up to 4 more (at most 24 characters each; they can be in the voice of a character of the game).
+- Call `gw_record_begin(mode)` (an index into `modes`) when a run starts and `gw_record_submit(mode, score)` once when it ends. If the return value contains `GW_RECORD_NEW_BEST`, it is a new personal best (the results screen of the game celebrates as usual). Don't submit practice runs or runs that were continued after losing.
+- `gw_record_lines(mode, lines, 2)` returns the lines of this mode (`gw_record_line`): first the personal best (absent if there is no score yet), and when online one more to chase: the world record (`GW_LINE_WORLD`), or someone who passed the player within the last 24 hours (`GW_LINE_RIVAL`; draw their pixel avatar before the label: `gw_avatar(line.avatar, pix, colors)` gives an 8×8 grid and four colors). The game decides where the line goes (a vertical line for distance, a horizontal one for height), with `color` as the color and `label` as the text (already formatted, ASCII only). When the player passes a line, the game itself celebrates briefly. Getting the lines once at the start of a run is enough. The line to chase is not part of recordings, so the logic must not depend on it.
+- When a run ends (submit), the system slides a results bar one line high up from the bottom of the screen (about 30 pixels of 320×240 in the classic profile). It goes away by itself when the player leaves the results screen with a button (directions don't count), after 10 seconds, or when the next run starts; the game does nothing. The game draws its own results screen as usual, but keeps important text and button hints out of that bottom strip. When an achievement is unlocked, a small badge slides down at the top center for 2 seconds.
+- Call `gw_unlock(i)` (an index into `achievements`) when an achievement is reached; `gw_unlocked(i)` tells whether it is unlocked. Achievement screens and rewards in the game rely on that; don't keep another copy in the save data.
+- Personal bests and achievements are in slot 4 of the save directory and are restored together with recordings, so the logic may use them. They are still there after `reopen` in test scripts.

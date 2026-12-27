@@ -18,14 +18,14 @@ import (
 	"github.com/abxys-games/abxys-sdk/tools/packager"
 )
 
-// 与 sdk/include/gw/gw_common.h 一致（由测试比对）。
+// Same as in sdk/include/gw/gw_common.h (compared by a test).
 const (
 	abiMajor = 2
-	abiMinor = 16
+	abiMinor = 17
 )
 
-// 系统数学库里结果因实现而异的函数（见 docs/sdk-and-abi.md 的“确定性”）。sqrt、floor、fabs 等
-// 结果精确、各平台一致，不在其中。
+// Functions of the system math library whose results depend on the implementation (see docs/sdk-and-abi.md).
+// sqrt, floor, fabs and others with exact results that are the same on every platform are not included.
 var nondeterministicMath = func() map[string]bool {
 	m := map[string]bool{}
 	for _, f := range strings.Fields("sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh " +
@@ -38,21 +38,22 @@ var nondeterministicMath = func() map[string]bool {
 var buttonMasks = map[string]uint32{"dpad": 0x0F, "up": 1, "down": 2, "left": 4, "right": 8,
 	"a": 16, "b": 32, "start": 64, "select": 128, "x": 1 << 8, "y": 1 << 9, "l1": 1 << 10, "r1": 1 << 11}
 
-// tierPlatform 是按哪台设备的预算检查这个档位的游戏：经典档按 G&W，现代档按 RG34XX（现代档的预算就是它的，
-// 见 docs/sdk-and-abi.md 的“档位”）。
+// tierPlatform is the device whose budget a game of this profile is checked against: the G&W for classic and
+// the RG34XX for modern (its budget is the budget of the modern profile, see docs/sdk-and-abi.md).
 var tierPlatform = map[string]string{"classic": "gnw-zelda", "modern": "rg34xx"}
 
 var semver = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)$`)
 
-// memoryReport 是游戏的一份代码（架构档案 Target）在对应的设备上占用的内存。
+// memoryReport is the memory that one build of the game (for the architecture profile Target) uses on its
+// device.
 type memoryReport struct {
 	Target      string `json:"target"`
 	Platform    string `json:"platform"`
 	Relocations int    `json:"relocations"`
-	Code        uint32 `json:"code"`  // 代码和已初始化数据
-	BSS         uint32 `json:"bss"`   // 清零的数据
-	Heap        uint32 `json:"heap"`  // game.json 声明的堆
-	Total       uint32 `json:"total"` // 以上三项之和，占用游戏区
+	Code        uint32 `json:"code"`  // code and initialized data
+	BSS         uint32 `json:"bss"`   // data cleared to zero
+	Heap        uint32 `json:"heap"`  // heap declared in game.json
+	Total       uint32 `json:"total"` // the sum of these three, taken from the game area
 	Budget      uint32 `json:"budget"`
 	Stack       uint32 `json:"stack"`
 	MaxStk      uint32 `json:"max_stack"`
@@ -60,20 +61,21 @@ type memoryReport struct {
 
 type validateResult struct {
 	Project string          `json:"project"`
-	Memory  []*memoryReport `json:"memory"` // targets 里每个架构档案一项
+	Memory  []*memoryReport `json:"memory"` // one for each architecture profile in targets
 }
 
-// targetPlatform 是按哪台设备的预算检查一个架构档案的代码：armv7em-dp 是 G&W，aarch64 是 RG34XX。
+// targetPlatform is the device whose budget the code for an architecture profile is checked against: the G&W
+// for armv7em-dp and the RG34XX for aarch64.
 var targetPlatform = map[string]string{"armv7em-dp": "gnw-zelda", "aarch64": "rg34xx"}
 
-// validated 是校验通过后打包要用的东西。
+// validated is what is needed to build the package after validation.
 type validated struct {
 	m      *manifest
-	code   map[string]*packager.Code // 按架构档案
+	code   map[string]*packager.Code // by architecture profile
 	header packager.Header
 }
 
-// validateProject 编译并检查游戏，把发现的问题记进 out。
+// validateProject compiles and checks the game and records the problems it finds in out.
 func validateProject(dir string, out *output, res *validateResult) *validated {
 	m, p := loadManifest(dir)
 	if p != nil {
@@ -88,7 +90,10 @@ func validateProject(dir string, out *output, res *validateResult) *validated {
 	v := &validated{m: m, code: map[string]*packager.Code{}}
 	bad := func(code, msg, fix string) { out.fail(exitFailed, problem{Code: code, Message: msg, Fix: fix}) }
 
-	// 清单
+	// Manifest
+	for _, p := range placeholders(dir, "game.json", "validate.placeholder") {
+		out.fail(exitFailed, p)
+	}
 	if m.Format != 1 {
 		bad("validate.manifest", fmt.Sprintf("format is %d, must be 1", m.Format), "set \"format\": 1")
 	}
@@ -141,7 +146,8 @@ func validateProject(dir string, out *output, res *validateResult) *validated {
 		}
 		buttons |= mask
 	}
-	// assets/ 下的图片都会作为素材打进包里，封面放在那里就多一份，用 gw_preload_all 的游戏还会把它载入堆。
+	// Every picture under assets/ is packed as an asset. A cover there would be in the package twice, and a
+	// game that uses gw_preload_all would also load it into its heap.
 	if rel := filepath.ToSlash(filepath.Clean(m.Cover)); m.Cover != "" && strings.HasPrefix(rel, "assets/") {
 		bad("validate.cover", fmt.Sprintf("cover %s is inside assets/, so it would also be packed as an asset", m.Cover),
 			fmt.Sprintf("move it out of assets/ (for example to cover.png in the project directory) and set \"cover\": %q", filepath.ToSlash(filepath.Base(m.Cover))))
@@ -159,8 +165,9 @@ func validateProject(dir string, out *output, res *validateResult) *validated {
 			"at the start of the title screen), showing the game's scene and title without menus, scores or button prompts (see guide/publish.md in the project)", minArtWidth))
 	}
 
-	// 编译 targets 里的每个架构档案，检查重定位、系统数学库，按档案对应的设备检查内存。
-	// 兼容 G&W 的现代档游戏就这样同时守 RG34XX 和 G&W 两份预算。
+	// Compile for every architecture profile in targets, check relocations and the system math library, and
+	// check memory against the device of that profile. In this way a modern game compatible with G&W is held to
+	// the budgets of both the RG34XX and the G&W.
 	for _, name := range m.Targets {
 		t := deviceTargets[name]
 		if t == nil {
@@ -202,7 +209,7 @@ func validateProject(dir string, out *output, res *validateResult) *validated {
 		}
 		heap := m.heap
 		if name == "armv7em-dp" {
-			heap = m.heapFor("classic") // 兼容 G&W 的现代档游戏：G&W 版的堆
+			heap = m.heapFor("classic") // a modern game compatible with G&W: the heap of its G&W version
 		}
 		mem := &memoryReport{Target: name, Platform: dev.ID, Relocations: len(code.Relocs), Code: uint32(len(code.Image)), BSS: code.BSS,
 			Heap: heap, Budget: dev.GameRAM, Stack: m.stack, MaxStk: dev.MaxStack}
@@ -270,14 +277,17 @@ func printValidate(w io.Writer, out *output, res *validateResult) {
 	}
 }
 
-// 宣传截图（game.json 的 screenshots）：取自测试的基准图，最多 8 张，每张配一句中英文说明。
-// 原因：截图要展示游戏不同的核心特色；取自基准图，画面就是游戏真实的样子，游戏改了 gw test 会提醒更新。
-// 这里只拦得住几乎一模一样的图和重复的说明：像素画背景大块相同，不同的界面也可能只差 1% 的像素，
-// “每张展示一个不同的特色”靠 AGENTS.md 里的规则和发布前看图。
+// Promotional screenshots (screenshots in game.json): taken from the reference images of the tests, at most 8,
+// each with a caption in Chinese and English. Reason: screenshots should show the different main features of
+// the game. Taken from reference images, they are what the game really looks like, and gw test points out when
+// they need an update after the game changes. This check only catches pictures that are almost identical and
+// repeated captions: pixel art has large areas of the same background, so even different screens may differ in
+// only 1% of their pixels. That each one shows a different feature is left to the rules in guide/publish.md and a look
+// at the pictures before publishing.
 const (
 	maxScreenshots   = 8
 	maxCaptionRunes  = 50
-	minShotDifferent = 0.005 // 两张截图至少有 0.5% 的像素不同
+	minShotDifferent = 0.005 // at least 0.5% of the pixels differ between two screenshots
 )
 
 func checkScreenshots(dir string, shots []screenshot) []string {
@@ -287,7 +297,7 @@ func checkScreenshots(dir string, shots []screenshot) []string {
 	}
 	frames := make([]*fb.Frame, len(shots))
 	seen := map[string]bool{}
-	captions := map[string]string{} // 说明 → 截图
+	captions := map[string]string{} // caption → screenshot
 	for _, s := range shots {
 		for _, lang := range []string{"zh", "en"} {
 			c := strings.ToLower(strings.TrimSpace(s.Caption[lang]))
@@ -344,8 +354,10 @@ func checkScreenshots(dir string, shots []screenshot) []string {
 	return errs
 }
 
-// 主视觉（game.json 的 art）：一张 3:2 的基准图，宽至少 720。原因：网站的游戏卡片和分享卡片是 3:2 的大图，
-// 小于 720 宽的放大后发糊；比例不对就要裁掉画面。画面里不放菜单和分数靠 AGENTS.md 里的规则和发布前看图。
+// Key art (art in game.json): a 3:2 reference image at least 720 wide. Reason: the game cards and share cards
+// on the website are large 3:2 pictures. Anything under 720 wide is blurry when enlarged, and any other ratio
+// would have to be cropped. That it shows no menu or score is left to the rules in guide/publish.md and a look at the
+// picture before publishing.
 const minArtWidth = 720
 
 func checkArt(dir, art string) string {
@@ -368,7 +380,8 @@ func checkArt(dir, art string) string {
 	return ""
 }
 
-// differentPixels 是两张图不同的像素所占的比例；大小不同算全部不同。
+// differentPixels is the fraction of pixels that differ between two pictures. Pictures of different sizes
+// differ completely.
 func differentPixels(a, b *fb.Frame) float64 {
 	if a.W != b.W || a.H != b.H || len(a.Pix) == 0 {
 		return 1

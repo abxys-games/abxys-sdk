@@ -23,13 +23,15 @@ import (
 	"github.com/abxys-games/abxys-sdk/internal/toolchain"
 )
 
-// 编译游戏和 Host Runtime 的参数。确定性参数与设备一致（见 docs/sdk-and-abi.md）；
-// 桌面上打开 ASan/UBSan，越界和未定义行为当场报出来。
+// Compiler flags for the game and the Host Runtime. The flags that make results deterministic are the same as
+// for the device (see docs/sdk-and-abi.md). On the desktop ASan and UBSan are on, so out-of-bounds access and
+// undefined behavior are reported at once.
 var hostCFlags = []string{"-std=c11", "-g", "-O1", "-Wall", "-Wextra",
 	"-funsigned-char", "-ffp-contract=off", "-fno-math-errno", "-DHAL_DRAW_PARTS=1",
 	"-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "-fno-omit-frame-pointer"}
 
-// hostCC 是编译桌面运行环境的编译器：CC 指定的、gw setup 装的（系统的不能用时才装），然后是系统的 cc。
+// hostCC is the compiler for the Host Runtime: the one given by CC, then the one from gw setup (installed
+// only if the one of the system does not work), then cc of the system.
 func hostCC() string {
 	if cc := os.Getenv("CC"); cc != "" {
 		return cc
@@ -42,7 +44,7 @@ func hostCC() string {
 	return "cc"
 }
 
-// gameSources 列出项目 src/ 下的全部 C 源码（含子目录）。
+// gameSources lists all C files under src/ in the project, including subdirectories.
 func gameSources(dir string) ([]string, error) {
 	var srcs []string
 	err := filepath.WalkDir(filepath.Join(dir, "src"), func(p string, d os.DirEntry, err error) error {
@@ -58,7 +60,8 @@ func gameSources(dir string) ([]string, error) {
 	return srcs, err
 }
 
-// buildHost 把游戏、SDK 和 Host Runtime 编译成一个本机程序，返回它的路径。window 为真时带上 SDL3 窗口。
+// buildHost compiles the game, the SDK and the Host Runtime into one native program and returns its path. If
+// window is true, it has an SDL3 window.
 func buildHost(dir string, window bool) (string, *problem) {
 	if window {
 		return compileHost(dir, hostWindow, nil)
@@ -66,38 +69,43 @@ func buildHost(dir string, window bool) (string, *problem) {
 	return compileHost(dir, hostHeadless, nil)
 }
 
-// unitTestSources 列出项目的单元测试 tests/*_test.c。
+// unitTestSources lists the unit tests of the project, tests/*_test.c.
 func unitTestSources(dir string) []string {
 	m, _ := filepath.Glob(filepath.Join(dir, "tests", "*_test.c"))
 	sort.Strings(m)
 	return m
 }
 
-// buildUnit 把游戏、单元测试、SDK 和 Host Runtime 编译成单元测试程序（simulator/unit.c 是它的 main）。
+// buildUnit compiles the game, the unit tests, the SDK and the Host Runtime into the unit test program (its
+// main is in simulator/unit.c).
 func buildUnit(dir string, tests []string) (string, *problem) {
 	return compileHost(dir, hostUnit, tests)
 }
 
-// hostProgram 是用游戏、SDK 和可移植运行时编出的一种本机程序。
+// hostProgram is one kind of native program built from the game, the SDK and the portable runtime.
 type hostProgram struct {
-	out   string // build/host/ 下的文件名
-	entry string // simulator/ 下带 main 的源文件
+	out   string // file name under build/host/
+	entry string // the source file with main, under simulator/
 	args  []string
-	// more 是另外的源文件（SDK 目录下的完整路径）和编译参数。
+	// more returns additional source files (full paths in the SDK directory) and compiler flags.
 	more func(sdk string) (srcs, args []string, err error)
-	// libs 是另外的编译参数和链接的库。
+	// libs returns additional compiler flags and the libraries to link.
 	libs func() (cflags, ldflags []string, p *problem)
-	fast bool // 渲染器用 rendererCFlags 编译
+	fast bool // compile the renderer with rendererCFlags
 }
 
-// rendererCFlags 是 fast 时加在 sdk/src/core（渲染器等）的参数后面的：优化，不插越界检查。
+// rendererCFlags are added after the other flags for sdk/src/core (the renderer etc.) when fast is set:
+// optimize, and leave out the bounds checks.
 var rendererCFlags = []string{"-O2", "-fno-sanitize=all"}
 
 var (
 	hostHeadless = hostProgram{out: "game", entry: "host.c"}
 	hostWindow   = hostProgram{out: "game-window", entry: "host.c", args: []string{"-DGW_HOST_SDL"}, more: simulatorSource("sdl.c"), libs: sdlFlags}
-	// hostRepeat 给 gw test 在别的屏幕、语言、席位上的重跑用。原因：时间几乎全花在画像素上，这样快两三倍；每个脚本先用带全部检查的
-	// hostHeadless 完整跑过一遍，游戏交给渲染器的数据（地图、文字）越界在那一遍里抓；游戏代码和系统接口在重跑里照样检查。
+	// hostRepeat is used when gw test runs a script again on other screens, in other languages and for other
+	// seats. Reason: nearly all the time goes into drawing pixels, and this is two to three times as fast.
+	// Every script first runs completely with hostHeadless, which has all checks, and that run catches
+	// out-of-bounds data that the game gives to the renderer (maps, text). The code of the game and the system
+	// interface are still checked in the repeated runs.
 	hostRepeat = hostProgram{out: "game-repeat", entry: "host.c", fast: true}
 	hostUnit   = hostProgram{out: "unit", entry: "host.c", args: []string{"-DGW_HOST_UNIT"}, more: simulatorSource("unit.c")}
 )
@@ -108,13 +116,15 @@ func simulatorSource(name string) func(sdk string) ([]string, []string, error) {
 	}
 }
 
-// compileHost 编译一个本机程序，返回它的路径。extra 是另外和游戏一起编译的源文件（单元测试）。
+// compileHost compiles a native program and returns its path. extra are additional source files compiled with
+// the game (unit tests).
 func compileHost(dir string, prog hostProgram, extra []string) (string, *problem) {
 	sdk, err := sdkRoot()
 	if err != nil {
 		return "", &problem{Code: "internal.sdk", Message: "cannot unpack SDK: " + err.Error()}
 	}
-	// 游戏自己的源文件每次都编译；SDK 和运行时的源文件（sdkSrcs）编译一次后缓存目标文件。
+	// The source files of the game are compiled every time. The source files of the SDK and the runtime
+	// (sdkSrcs) are compiled once and their object files are cached.
 	srcs, err := gameSources(dir)
 	if err != nil {
 		return "", &problem{Code: "build.no_sources", Message: err.Error(), Fix: "put the game's C files under src/"}
@@ -124,7 +134,8 @@ func compileHost(dir string, prog hostProgram, extra []string) (string, *problem
 		m, _ := filepath.Glob(filepath.Join(sdk, sub, "*.c"))
 		sdkSrcs = append(sdkSrcs, m...)
 	}
-	// 可移植运行时：gw_api 的实现和它用到的系统服务，与固件是同一份源码；simulator/port.c 是它在桌面上的移植层。
+	// The portable runtime: the implementation of gw_api and the system services it uses, from the same source
+	// as the firmware. simulator/port.c is its port to the desktop.
 	runtime := []string{"runtime/api.c", "runtime/records.c", "runtime/stream.c", "services/audio.c", "services/log.c",
 		"services/save.c", "services/screen.c", "services/settings.c"}
 	for _, f := range runtime {
@@ -202,9 +213,12 @@ var ccVersion = sync.OnceValue(func() string {
 	return string(out)
 })
 
-// sdkObjects 把 SDK 和运行时的源文件各编译成一个目标文件，放在解包出的 SDK 目录下的 obj/<键>/ 里，以后直接用。
-// SDK 目录按内容寻址（sdkRoot），源文件不会变；键是编译器及其版本加全部编译参数，所以换编译器、换参数、
-// 换入口（单元测试、窗口、启动器）各用各的一组。没有缓存的并行编译；先写临时文件再改名，多个 gw 同时运行也不会读到半个文件。
+// sdkObjects compiles each source file of the SDK and the runtime to an object file in obj/<key>/ under the
+// unpacked SDK directory, to be reused later. The SDK directory is addressed by content (sdkRoot), so the
+// source files never change. The key is the compiler with its version plus all compiler flags, so each
+// compiler, set of flags and entry point (unit tests, window, launcher) has its own set. Files that are not
+// cached are compiled in parallel. Each is written to a temporary file and then renamed, so several gw
+// processes at once never read half a file.
 func sdkObjects(sdk string, srcs, args []string) (objs []string, msg string, err error) {
 	h := sha256.Sum256([]byte(hostCC() + "\x00" + ccVersion() + "\x00" + strings.Join(args, "\x00")))
 	dir := filepath.Join(sdk, "obj", hex.EncodeToString(h[:])[:16])
@@ -262,16 +276,19 @@ func sdlFlags() (cflags, libs []string, p *problem) {
 	return strings.Fields(string(c)), strings.Fields(string(l)), nil
 }
 
-// hostEnv 是运行 Host Runtime 时的环境：不查内存泄漏（游戏退出时不必释放），出错时立即停下。
+// hostEnv is the environment for running the Host Runtime: no check for memory leaks (a game need not free its
+// memory on exit), and stop at once on an error.
 func hostEnv() []string {
 	return append(os.Environ(), "ASAN_OPTIONS=detect_leaks=0:abort_on_error=0",
 		"UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
 }
 
-// testDay 是 gw test 里每日一局的日期（gw_record_today()）：2026-01-01，测试的结果不随哪天跑而变。
+// testDay is the date of the daily run in gw test (gw_record_today()): 2026-01-01, so that results do not
+// depend on the day of the test.
 const testDay = 20454
 
-// hostArgs 是 Host Runtime 的公共参数。tier 是这次按哪个档位运行（platform.runTier），assets 要是这个档位的素材。
+// hostArgs are the common arguments of the Host Runtime. tier is the profile of this run (platform.runTier),
+// and assets must be the assets for that profile.
 func hostArgs(m *manifest, tier, assets, saveDir string, seed uint32) []string {
 	args := []string{"--seed", strconv.FormatUint(uint64(seed), 10), "--heap", strconv.FormatUint(uint64(m.heapFor(tier)), 10),
 		"--fps", strconv.Itoa(m.FPS), "--tier", strconv.Itoa(int(tierCode(tier))), "--save-dir", saveDir}
@@ -286,7 +303,8 @@ func hostArgs(m *manifest, tier, assets, saveDir string, seed uint32) []string {
 	return args
 }
 
-// logBuffer 收集 Host Runtime 的标准错误（游戏日志和崩溃报告），可以同时转发给用户。
+// logBuffer collects the standard error of the Host Runtime (game log and crash reports) and can also forward
+// it to the user.
 type logBuffer struct {
 	mu      sync.Mutex
 	buf     bytes.Buffer
@@ -302,7 +320,7 @@ func (l *logBuffer) Write(p []byte) (int, error) {
 	return l.buf.Write(p)
 }
 
-// lines 返回最后 n 行。
+// lines returns the last n lines.
 func (l *logBuffer) lines(n int) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -316,19 +334,22 @@ func (l *logBuffer) lines(n int) []string {
 	return all
 }
 
-// hostProc 是一个无头运行的 Host Runtime 进程，按 simulator/host.c 里的协议交互。
+// hostProc is a Host Runtime process that runs headless and is controlled with the protocol in
+// simulator/host.c.
 type hostProc struct {
 	cmd    *exec.Cmd
 	in     io.WriteCloser
 	out    *bufio.Reader
 	log    *logBuffer
 	tmpDir string
-	screen [2]int // 截图的像素数（设备的屏幕），默认 320×240
-	// 游戏查询过因设备而异的事（按键集合、gw_info）；Host Runtime 在回答 state 时报告。
+	screen [2]int // pixels of a screenshot (the screen of the device), 320×240 by default
+	// The game asked for something that depends on the device (the set of buttons, gw_info). The Host Runtime
+	// reports it in its answer to state.
 	queried bool
-	// 游戏问过系统语言（GW_INFO_LANGUAGE）；同样在回答 state 时报告。
+	// The game asked for the system language (GW_INFO_LANGUAGE), also reported in the answer to state.
 	langQueried bool
-	// 放不下而被丢掉的导出：次数和第一个键（Host Runtime 在回答 state 时报告）。
+	// Exports dropped because there was no room: how many, and the first key (reported by the Host Runtime in
+	// its answer to state).
 	dropped    int
 	droppedKey string
 }
@@ -355,7 +376,7 @@ func startHost(bin string, args []string, log *logBuffer) (*hostProc, error) {
 	return &hostProc{cmd: cmd, in: in, out: bufio.NewReader(out), log: log, tmpDir: tmp, screen: [2]int{320, 240}}, nil
 }
 
-// request 发一条命令，返回 "ok" 之前的各行和 "ok" 那一行。
+// request sends a command and returns the lines before "ok" and the "ok" line itself.
 func (h *hostProc) request(line string) (body []string, okLine string, err error) {
 	if _, err := fmt.Fprintln(h.in, line); err != nil {
 		return nil, "", h.died()
@@ -377,10 +398,12 @@ func (h *hostProc) request(line string) (body []string, okLine string, err error
 	}
 }
 
-// errPowerCut 表示 Host Runtime 按 powercut 命令在存档写到一半时“断电”退出了。
+// errPowerCut means that the Host Runtime "lost power" halfway through a save, as the powercut command asked,
+// and exited.
 var errPowerCut = errors.New("power cut while saving")
 
-// died 在进程意外退出（包括 powercut）时等它结束，返回带退出状态的错误；崩溃报告在日志里。
+// died waits for the process to end after it exited unexpectedly (including powercut) and returns an error with
+// its exit status. The crash report is in the log.
 func (h *hostProc) died() error {
 	defer os.RemoveAll(h.tmpDir)
 	err := h.cmd.Wait()
@@ -394,8 +417,9 @@ func (h *hostProc) died() error {
 	return fmt.Errorf("the game crashed (%v)", err)
 }
 
-// kill 模拟直接断电：不发退出事件，立即结束进程。先杀进程再关管道：
-// 反过来的话，Host Runtime 可能先读到输入结束，按正常关机给游戏发退出事件。
+// kill simulates a power cut: the process ends at once, without an exit event. Kill the process before closing
+// the pipe: the other way round, the Host Runtime might see the end of its input first and send the game the
+// exit events of a normal shutdown.
 func (h *hostProc) kill() {
 	defer os.RemoveAll(h.tmpDir)
 	_ = h.cmd.Process.Kill()
@@ -403,25 +427,26 @@ func (h *hostProc) kill() {
 	_ = h.cmd.Wait()
 }
 
-// event 向游戏发送一个事件（GW_EVENT_MENU_CLOSED 等）。
+// event sends an event to the game (GW_EVENT_MENU_CLOSED etc.).
 func (h *hostProc) event(ev int) error {
 	_, _, err := h.request(fmt.Sprintf("event %d", ev))
 	return err
 }
 
-// language 换系统的语言（GW_LANG_*）。
+// language changes the system language (GW_LANG_*).
 func (h *hostProc) language(l int) error {
 	_, _, err := h.request("language " + languageCodes[l])
 	return err
 }
 
-// powercut 让下一次存档写到 percent% 时断电。
+// powercut cuts the power when the next save has written percent%.
 func (h *hostProc) powercut(percent int) error {
 	_, _, err := h.request(fmt.Sprintf("powercut %d", percent))
 	return err
 }
 
-// step 按住 buttons 运行 n 帧，返回已运行的总帧数，以及游戏是否请求了退出。
+// step runs n frames with buttons held down. It returns the total number of frames run so far and whether the
+// game asked to exit.
 func (h *hostProc) step(n int, buttons uint32) (frames int, exited bool, err error) {
 	_, ok, err := h.request(fmt.Sprintf("step %d %x", n, buttons))
 	if err != nil {
@@ -435,7 +460,7 @@ func (h *hostProc) step(n int, buttons uint32) (frames int, exited bool, err err
 	return frames, len(f) > 2 && f[2] == "exit", err
 }
 
-// seats 是对局里的 step：按席位给按键（0x8000 是这个席位离开）。
+// seats is step for a match: it gives the buttons of each seat (0x8000 means that the seat leaves).
 func (h *hostProc) seats(n int, buttons []uint16) (frames int, exited bool, err error) {
 	line := fmt.Sprintf("seats %d", n)
 	for _, b := range buttons {
@@ -453,12 +478,13 @@ func (h *hostProc) seats(n int, buttons []uint16) (frames int, exited bool, err 
 	return frames, len(f) > 2 && f[2] == "exit", err
 }
 
-// matchState 是对局的状态哈希链（gw_match_check）和游戏报的结果（gw_match_end）。
+// matchState is the chain of state hashes of a match (gw_match_check) and the result reported by the game
+// (gw_match_end).
 type matchState struct {
 	chain   string
 	checks  int
 	ended   bool
-	places  string // 各队的名次，逗号分开
+	places  string // place of each team, separated by commas
 	cleared int
 	score   int
 }
@@ -480,7 +506,8 @@ func (h *hostProc) match() (matchState, error) {
 	return m, nil
 }
 
-// record 从下一帧起把每帧的画面和声音追加到 dir 下的 video.bgr0 和 audio.s16le；dir 为空时停止。
+// record appends the picture and sound of every frame from the next one on to video.bgr0 and audio.s16le in
+// dir. If dir is empty, it stops.
 func (h *hostProc) record(dir string) error {
 	if dir == "" {
 		_, _, err := h.request("record off")
@@ -490,7 +517,7 @@ func (h *hostProc) record(dir string) error {
 	return err
 }
 
-// shot 取当前画面。
+// shot returns the current picture.
 func (h *hostProc) shot() (*fb.Frame, error) {
 	path := filepath.Join(h.tmpDir, "shot.bgr0")
 	if _, _, err := h.request("shot " + path); err != nil {
@@ -503,7 +530,7 @@ func (h *hostProc) shot() (*fb.Frame, error) {
 	return fb.FromRaw(raw, h.screen[0], h.screen[1])
 }
 
-// state 取游戏用 export_state 导出的全部状态。
+// state returns all state that the game exported with export_state.
 func (h *hostProc) state() (map[string][]byte, error) {
 	body, _, err := h.request("state")
 	if err != nil {
@@ -533,17 +560,19 @@ func (h *hostProc) state() (map[string][]byte, error) {
 	return out, nil
 }
 
-// hostStats 是游戏启动以来各项资源的最高值（Host Runtime 的 stats 命令）。
+// hostStats is the highest use of each resource since the game started (the stats command of the Host Runtime).
 type hostStats struct {
 	Draw, DrawFrame, DrawBudget uint32
 	Heap, HeapSize              uint32
-	Parts                       []drawPart // 绘制量最高的那一帧里最贵的几项，贵的在前
+	HD, HDSize                  uint32     // HD memory (0 when not used)
+	Parts                       []drawPart // the most expensive items of the frame with the highest draw cost, most expensive first
 }
 
-// drawPart 是一帧里一种画法（画同一个素材的算在一起）花的绘制量。
+// drawPart is the draw cost of one way of drawing in a frame (all drawing of the same asset is counted
+// together).
 type drawPart struct {
-	What    string `json:"what"`            // 画法，例如 "text with an outline"
-	Asset   string `json:"asset,omitempty"` // 素材名
+	What    string `json:"what"`            // the way of drawing, for example "text with an outline"
+	Asset   string `json:"asset,omitempty"` // asset name
 	Blended bool   `json:"blended,omitempty"`
 	Calls   uint32 `json:"calls"`
 	Units   uint32 `json:"units"`
@@ -564,7 +593,7 @@ func (p drawPart) String() string {
 	return fmt.Sprintf("%s (%s, %d units)", s, calls, p.Units)
 }
 
-// maxDrawParts 是报告里列几项：再往后的都不贵，列出来只是干扰。
+// maxDrawParts is how many items a report lists: the ones after that are cheap and would only distract.
 const maxDrawParts = 5
 
 func (h *hostProc) stats() (hostStats, error) {
@@ -577,6 +606,8 @@ func (h *hostProc) stats() (hostStats, error) {
 	for _, line := range body {
 		if n, _ := fmt.Sscanf(line, "stats %d %d %d %d %d", &s.Draw, &s.DrawFrame, &s.DrawBudget, &s.Heap, &s.HeapSize); n == 5 {
 			found = true
+		} else if n, _ := fmt.Sscanf(line, "hd %d %d", &s.HD, &s.HDSize); n == 2 {
+			continue
 		} else if f := strings.Split(line, "\t"); len(f) == 6 && f[0] == "part" {
 			cost, _ := strconv.ParseUint(f[1], 10, 32)
 			calls, _ := strconv.ParseUint(f[2], 10, 32)
@@ -591,7 +622,8 @@ func (h *hostProc) stats() (hostStats, error) {
 	return s, fmt.Errorf("the Host Runtime did not report stats")
 }
 
-// sounds 返回上次调用之后游戏播放过的声音的资源名（音效和音乐），并清空 Host Runtime 里的记录。
+// sounds returns the asset names of the sounds that the game played since the last call (sound effects and
+// music), and clears the list in the Host Runtime.
 func (h *hostProc) sounds() ([]string, error) {
 	body, _, err := h.request("sounds")
 	if err != nil {
@@ -606,7 +638,7 @@ func (h *hostProc) sounds() ([]string, error) {
 	return out, nil
 }
 
-// close 让游戏收到 EXIT_REQUESTED 和 SHUTDOWN 后退出。
+// close lets the game receive EXIT_REQUESTED and SHUTDOWN and then exits.
 func (h *hostProc) close() error {
 	defer os.RemoveAll(h.tmpDir)
 	fmt.Fprintln(h.in, "quit")

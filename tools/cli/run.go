@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -16,7 +17,7 @@ import (
 	"github.com/abxys-games/abxys-sdk/tools/assets"
 )
 
-// maxAssets 是一个游戏包最多的资源数。
+// maxAssets is the maximum number of assets in a game package.
 const maxAssets = 1024
 
 type screenshotFlag []shotSpec
@@ -24,10 +25,10 @@ type screenshotFlag []shotSpec
 type shotSpec struct {
 	Frame int    `json:"frame"`
 	Path  string `json:"path"`
-	crop  []int  // --crop：只存这一块（x、y、宽、高），空的是整张
+	crop  []int  // --crop: save only this part (x, y, width, height); empty for the whole picture
 }
 
-// parseCrop 解析 --crop 的 X,Y,WxH，这一块要全在屏幕（宽、高）里。
+// parseCrop parses the X,Y,WxH of --crop. The part must lie entirely inside the screen (width, height).
 func parseCrop(v string, screen []int) ([]int, error) {
 	c := make([]int, 4)
 	if n, err := fmt.Sscanf(v, "%d,%d,%dx%d", &c[0], &c[1], &c[2], &c[3]); err != nil || n != 4 || c[0] < 0 || c[1] < 0 || c[2] < 1 || c[3] < 1 {
@@ -59,13 +60,24 @@ type runResult struct {
 	Exited      bool       `json:"exited"`
 	Screenshots []shotSpec `json:"screenshots"`
 	Sheet       *sheetSpec `json:"sheet,omitempty"`
-	// Record 是 --record 录下的一段画面和声音。
+	// Record is the stretch of picture and sound recorded with --record.
 	Record *recordSpec `json:"record,omitempty"`
-	// 无头运行时各项资源的最高值（与 gw test 报告的相同）。
+	// Highest use of each resource in a headless run (the same as reported by gw test).
 	Peak *testPeak `json:"peak,omitempty"`
-	// State 是无头运行结束时游戏用 export_state 导出的状态，值是十六进制的原始字节。
+	// State is the state that the game exported with export_state at the end of a headless run. The values are
+	// the raw bytes in hex.
 	State map[string]string `json:"state,omitempty"`
 	Log   []string          `json:"log"`
+}
+
+// noScreen reports whether a window cannot be opened here: Linux without a desktop.
+func noScreen() bool {
+	for _, v := range []string{"DISPLAY", "WAYLAND_DISPLAY", "SDL_VIDEODRIVER", "SDL_VIDEO_DRIVER"} {
+		if os.Getenv(v) != "" {
+			return false
+		}
+	}
+	return runtime.GOOS == "linux"
 }
 
 func cmdRun(args []string, stdout, stderr io.Writer) int {
@@ -146,6 +158,15 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	} else if len(shots) > 1 || *sheetArg != "" || *recordArg != "" || *cropArg != "" {
 		out.fail(exitUsage, problem{Code: "usage.bad_arguments", Message: "window mode takes at most one --screenshot and no --sheet, --record or --crop",
 			Fix: "use --headless for several screenshots, a sheet or a cropped picture"})
+		return finish()
+	} else if noScreen() {
+		p := problem{Code: "run.no_screen", Message: "this machine has no screen to open a window on (a cloud environment or a remote machine)",
+			Fix: "do not install a desktop: send the game to the player's handheld with 'gw preview', or show them pictures from 'gw run --headless --frames 120 --screenshot 60:shot.png'"}
+		if inWSL() {
+			p.Message = "this WSL cannot open windows"
+			p.Fix = "run 'wsl --update' and then 'wsl --shutdown' in Windows and try again; or send the game to the player's handheld with 'gw preview'"
+		}
+		out.fail(exitFailed, p)
 		return finish()
 	}
 	var sheet *sheetSpec
@@ -266,7 +287,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 	if *extra.online != "" {
 		res.Mode = "online"
-		// --headless 时不开窗口、本机不按键（测试用）。
+		// With --headless there is no window and nobody presses buttons on this side (for tests).
 		err = extra.runOnline(bin, hargs, m, !*headless, log, stderr)
 	} else if *headless {
 		err = runHeadless(bin, hargs, *frames, shots, sheet, rec, log, res, plat)
@@ -288,7 +309,8 @@ func runHeadless(bin string, args []string, frames int, shots []shotSpec, sheet 
 		return err
 	}
 	h.screen = [2]int{plat.Screen[0], plat.Screen[1]}
-	// 要截图的帧：--screenshot 的和 --sheet 的合在一起，按帧号依次运行到那里截一张。
+	// Frames to capture: those of --screenshot and --sheet together. Run to each of them in order and capture
+	// the picture there.
 	at := map[int]bool{}
 	for _, s := range shots {
 		at[s.Frame] = true
@@ -299,7 +321,7 @@ func runHeadless(bin string, args []string, frames int, shots []shotSpec, sheet 
 			at[f], inSheet[f] = true, true
 		}
 	}
-	// 录制：运行完第 FROM-1 帧开始录，运行完第 TO 帧停。
+	// Recording: start after frame FROM-1 has run and stop after frame TO has run.
 	stopAt := map[int]bool{}
 	for f := range at {
 		stopAt[f] = true
@@ -391,7 +413,7 @@ func runHeadless(bin string, args []string, frames int, shots []shotSpec, sheet 
 		}
 	}
 	if s, err := h.stats(); err == nil {
-		res.Peak = &testPeak{Draw: s.Draw, DrawFrame: s.DrawFrame, DrawBudget: s.DrawBudget, DrawParts: s.Parts, Heap: s.Heap, HeapSize: s.HeapSize}
+		res.Peak = &testPeak{Draw: s.Draw, DrawFrame: s.DrawFrame, DrawBudget: s.DrawBudget, DrawParts: s.Parts, Heap: s.Heap, HeapSize: s.HeapSize, HD: s.HD, HDSize: s.HDSize}
 	}
 	st, err := h.state()
 	if err != nil {
@@ -444,7 +466,7 @@ func runWindow(bin string, args []string, frames int, shots []shotSpec, log *log
 	return nil
 }
 
-// buildAssetsBlob 把 assets/ 编译成资源段。
+// buildAssetsBlob compiles assets/ into an asset section.
 func buildAssetsBlob(dir, tier string) ([]byte, *problem) {
 	data, err := packAssets(dir, tier)
 	if err != nil {
@@ -453,13 +475,15 @@ func buildAssetsBlob(dir, tier string) ([]byte, *problem) {
 	return data, nil
 }
 
-// checkNativeAssets 检查原生模式的素材（名字最后一段是 @native）：game.json 的 screens 里要有比例档，
-// 也就是游戏做了原生版。原因：没做原生版的游戏不会用原生模式，这些素材白占游戏包。经典档的游戏不查：
-// 原生素材在经典档编成空的占位（同 G&W 包），不占地方，模板的代码因此两档通用。
+// checkNativeAssets checks assets for native mode (the last part of their name is @native): screens in
+// game.json must list a screen ratio, which means that the game has a native version. Reason: a game without a
+// native version never uses native mode, so these assets would only take up space in its package. Classic games
+// are not checked: native assets become empty placeholders in the classic profile (as in the G&W package) and
+// take no space, so the code of the templates works in both profiles.
 func checkNativeAssets(dir string, list []assets.Asset) error {
 	m, p := loadManifest(dir)
 	if p != nil {
-		return nil // game.json 的问题由别处报
+		return nil // problems in game.json are reported elsewhere
 	}
 	if _, ratios := m.screenLayers(); ratios != 0 || m.Tier == "classic" {
 		return nil
@@ -472,7 +496,7 @@ func checkNativeAssets(dir string, list []assets.Asset) error {
 	return nil
 }
 
-// buildAssets 把 assets/ 按档位编译成资源文件，返回它的路径。
+// buildAssets compiles assets/ for a profile into an asset file and returns its path.
 func buildAssets(dir, tier string) (string, *problem) {
 	data, p := buildAssetsBlob(dir, tier)
 	if p != nil {
@@ -488,8 +512,10 @@ func buildAssets(dir, tier string) (string, *problem) {
 	return path, nil
 }
 
-// assetDensities 是平滑字要画到几倍：做了高清（screens 里有 "hd"，做了原生的也一定有）的现代档游戏画 1 到 3 倍
-// （RG34XX 和 640×480 的核心是 2，720 行的屏是 3）并存轮廓，其余只有 1 倍（经典档的资源段、像素模式按 1 倍画）。
+// assetDensities is the densities argument for compiling smooth fonts. It is 3 for modern games that support hd
+// ("hd" is in screens, which is always so for games with a native version): the glyph outlines are then stored
+// too, to be drawn at the scale of the device. Otherwise it is 1: the classic asset section and pixel mode draw
+// at 1x.
 func assetDensities(dir, tier string) int {
 	if tier != "modern" {
 		return 1
@@ -502,8 +528,9 @@ func assetDensities(dir, tier string) int {
 	return 1
 }
 
-// packAssets 按档位（图像的颜色怎么存）编译 dir/assets/ 下的素材并打成资源段。原生模式的素材在经典档的资源段里
-// 是同名的空占位，句柄编号不变。
+// packAssets compiles the assets under dir/assets/ for a profile (which determines how image colors are stored)
+// and packs them into an asset section. In the asset section of the classic profile, assets for native mode are
+// empty placeholders with the same name, so handle numbers stay the same.
 func packAssets(dir, tier string) ([]byte, error) {
 	list, err := assets.CompileDirDensities(filepath.Join(dir, "assets"), tierCode(tier), assetDensities(dir, tier))
 	if err != nil {
@@ -512,7 +539,8 @@ func packAssets(dir, tier string) ([]byte, error) {
 	if err := checkNativeAssets(dir, list); err != nil {
 		return nil, err
 	}
-	// 设备把资源目录放在系统内存里，最多 1024 项（firmware/runtime/api.h 的 API_MAX_ASSETS）。
+	// The device keeps the asset directory in system memory, with at most 1024 entries (API_MAX_ASSETS in
+	// firmware/runtime/api.h).
 	if len(list) > maxAssets {
 		return nil, fmt.Errorf("%d assets, the device takes at most %d; merge small images into frames of one sprite", len(list), maxAssets)
 	}

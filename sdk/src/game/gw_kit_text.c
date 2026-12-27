@@ -1,4 +1,5 @@
-/* 工具库·文字排版（见 gw/kit/text.h）。宽度都向系统量（gw_text_width），所以等宽字体、变宽字体和 UTF-8 都对。 */
+/* Kit: text layout (see gw/kit/text.h). Widths are always measured by the system (gw_text_width), so fixed-width
+ * fonts, proportional fonts and UTF-8 all come out right. */
 #include "gw/gw.h"
 
 #include <stdarg.h>
@@ -12,8 +13,9 @@ int32_t gw_font_height(gw_handle font)
     if (font == GW_FONT_LARGE) {
         return GW_FONT_LARGE_HEIGHT;
     }
-    /* 只读资源的文件头：图像（GWIM、GWIP）的一帧高在第 6、7 字节，点阵字体（GWFN）的行高在第 4、5 字节，
-     * 平滑字（GWT2）的行高在第 6、7 字节（字体的 hhea 换算的逻辑像素，比字号大） */
+    /* Read only the header of the asset. For images (GWIM, GWIP) the height of a frame is in bytes 6 and 7; for
+     * bitmap fonts (GWFN) the line height is in bytes 4 and 5; for smooth text (GWT2) the line height is in bytes 6
+     * and 7 (logical pixels computed from the font's hhea, larger than the font size) */
     uint8_t h[8];
     if (gw->assets->read(font, 0, h, sizeof(h)) == (int32_t)sizeof(h) && h[0] == 'G' && h[1] == 'W') {
         if ((h[2] == 'I' && (h[3] == 'M' || h[3] == 'P')) || (h[2] == 'T' && h[3] == '2')) {
@@ -26,18 +28,19 @@ int32_t gw_font_height(gw_handle font)
     return GW_FONT_HEIGHT;
 }
 
-/* 取 s 的前 n 个字节（不会切断 UTF-8 的字符：调用者给的都是字符边界）分段交给 f；每段至多 64 字节。 */
+/* Text is processed in pieces of at most 64 bytes. Returns the length of the next piece of the first n bytes of s,
+ * without cutting a UTF-8 character (n itself is always at a character boundary). */
 #define CHUNK 64u
 static uint32_t chunk_len(const char *s, uint32_t n)
 {
     uint32_t k = n < CHUNK ? n : CHUNK;
     while (k < n && k > 0 && ((uint8_t)s[k] & 0xC0u) == 0x80u) {
-        k--; /* 不把一个多字节字符切成两段 */
+        k--; /* do not split a multi-byte character into two pieces */
     }
     return k;
 }
 
-/* s 的前 n 个字节画出来有多宽。 */
+/* How wide the first n bytes of s are when drawn. */
 static int32_t measure(gw_handle font, const char *s, uint32_t n)
 {
     char buf[CHUNK + 1];
@@ -55,7 +58,7 @@ static int32_t measure(gw_handle font, const char *s, uint32_t n)
     return w;
 }
 
-/* 写一行里的前 n 个字节（不含换行），按 align 相对 x 对齐。 */
+/* Draws the first n bytes of a line (without the newline), aligned relative to x by align. */
 static void draw_line(gw_handle font, int32_t x, int32_t y, uint32_t align, const char *s, uint32_t n, gw_color color)
 {
     if (align != GW_ALIGN_LEFT) {
@@ -112,7 +115,8 @@ void gw_text_shadow(gw_handle font, int32_t x, int32_t y, uint32_t align, const 
     gw_text_aligned(font, x, y, align, text, color);
 }
 
-/* 从 *s 解出一个 UTF-8 字符的码位（不合法的字节当作一个字符）。只用来判断能不能在这里断行。 */
+/* Decodes the code point of one UTF-8 character from *s (an invalid byte counts as one character). Only used to
+ * decide whether a line can break here. */
 static uint32_t next_code(const char **s)
 {
     const uint8_t *p = (const uint8_t *)*s;
@@ -126,7 +130,7 @@ static uint32_t next_code(const char **s)
     return i <= n ? 0xFFFDu : c;
 }
 
-/* 中日韩的文字和标点：字与字之间可以断行。 */
+/* CJK characters and punctuation: a line can break between any two of them. */
 static int cjk(uint32_t c)
 {
     return c >= 0x2E80u && c < 0xA000u ? 1 : c >= 0xF900u && c < 0xFB00u ? 1 : c >= 0xFF00u && c < 0xFFF0u;
@@ -142,7 +146,8 @@ static int in_list(uint32_t c, const uint16_t *list, uint32_t n)
     return 0;
 }
 
-/* 避头尾：不放在行首的标点（逗号、句号、问号、右括号、省略号……）和不放在行尾的标点（左括号、左引号）。 */
+/* Line-break rules: punctuation that must not start a line (comma, period, question mark, closing brackets, ellipsis,
+ * ...) and punctuation that must not end one (opening brackets and quotes). */
 static int no_start(uint32_t c)
 {
     static const uint16_t list[] = {',',    '.',    '!',    '?',    ';',    ':',    ')',    ']',    '}',    '%',    0x2019u,
@@ -159,15 +164,18 @@ static int no_end(uint32_t c)
     return in_list(c, list, sizeof(list) / sizeof(list[0]));
 }
 
-/* a 和 b 之间能不能断行（空格另算）：有一个是中日韩的字，而且 b 不是不放在行首的、a 不是不放在行尾的。 */
+/* Whether a line can break between a and b (spaces are handled separately): one of them is CJK, b may start a
+ * line and a may end one. */
 static int can_break(uint32_t a, uint32_t b)
 {
     return (cjk(a) || cjk(b)) && a != ' ' && b != ' ' && !no_end(a) && !no_start(b);
 }
 
-/* 自动换行：draw 非 0 时画，返回总高度。在空格处断行（空格不带到下一行），中日韩的字与字之间也能断，但守避头尾：
- * 放不下的是逗号、句号这类标点时，连同它前面的字一起挪到下一行，不悬挂在栏外；左括号、左引号也跟着后面的字走。
- * 找不到能断的地方（一个词比一行还长）时在放不下的地方断。 */
+/* Word wrap: draws when draw is non-zero; returns the total height. Lines break at spaces (the space is not carried
+ * to the next line) and also between CJK characters, following the line-break rules: when punctuation such as a comma
+ * or period does not fit, it moves to the next line together with the character before it instead of hanging outside
+ * the column, and opening brackets and quotes go with the character after them.
+ * When there is no place to break (a word longer than the line), it breaks where the text stops fitting. */
 static int32_t layout(gw_handle font, int32_t x, int32_t y, int32_t w, uint32_t align, const char *text, gw_color color, int draw)
 {
     if (text == NULL) {
@@ -186,9 +194,10 @@ static int32_t layout(gw_handle font, int32_t x, int32_t y, int32_t w, uint32_t 
             }
             const char *q = p;
             uint32_t c = next_code(&q);
-            int breakable = p > text && can_break(prev, c); /* 能断在 c 前面 */
+            int breakable = p > text && can_break(prev, c); /* can break before c */
             if (p > text && measure(font, text, (uint32_t)(q - text)) > w) {
-                /* 放不下这个字符：空格就在这里断并吃掉空格；能断在它前面就断；否则退回上一个能断的地方 */
+                /* This character does not fit: a space breaks here and is dropped; break before it if allowed;
+                 * otherwise go back to the last place where a break was allowed */
                 if (c == ' ') {
                     end = p, next = q;
                 } else if (breakable) {
@@ -209,7 +218,7 @@ static int32_t layout(gw_handle font, int32_t x, int32_t y, int32_t w, uint32_t 
             p = q;
         }
         while (end > text && end[-1] == ' ') {
-            end--; /* 行尾的空格不参与对齐 */
+            end--; /* spaces at the end of a line do not count for alignment */
         }
         if (draw) {
             draw_line(font, ax, y + used, align, text, (uint32_t)(end - text), color);

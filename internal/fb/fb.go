@@ -1,6 +1,7 @@
-// Package fb 处理画面：与 PNG 互相转换、读原始转储、逐像素比较。
-// 像素是 0x00RRGGBB。Host Runtime 的画面本来就是这种格式；gwemu 和封面是 RGB565，展开到 8 位时把高位复制到低位，
-// 与设备显示时一致，所以同一个画面不管从哪里截出来都相同，PNG 往返也不丢信息。
+// Package fb handles pictures: converting to and from PNG, reading raw dumps and comparing pixel by pixel.
+// Pixels are 0x00RRGGBB. The Host Runtime already uses this format. gwemu and covers use RGB565, which is
+// expanded to 8 bits by copying the high bits into the low bits, as the device does when it displays them. The
+// same picture is therefore equal wherever it was captured, and a round trip through PNG loses nothing.
 package fb
 
 import (
@@ -12,13 +13,13 @@ import (
 	"os"
 )
 
-// Frame 是按行存放的像素，每个是 0x00RRGGBB。
+// Frame is pixels stored row by row, each 0x00RRGGBB.
 type Frame struct {
 	W, H int
 	Pix  []uint32
 }
 
-// FromRaw 读 Host Runtime 的原始画面：每像素 4 字节，小端的 0x00RRGGBB（ffmpeg 的 bgr0）。
+// FromRaw reads a raw Host Runtime frame: 4 bytes per pixel, little-endian 0x00RRGGBB (bgr0 in ffmpeg).
 func FromRaw(data []byte, w, h int) (*Frame, error) {
 	if len(data) != w*h*4 {
 		return nil, fmt.Errorf("raw frame is %d bytes, want %d (%dx%d, 4 bytes a pixel)", len(data), w*h*4, w, h)
@@ -30,7 +31,8 @@ func FromRaw(data []byte, w, h int) (*Frame, error) {
 	return f, nil
 }
 
-// Raw 返回 Host Runtime 格式的原始字节：每像素 4 字节，小端的 0x00RRGGBB（ffmpeg 的 bgr0）。
+// Raw returns the raw bytes in Host Runtime format: 4 bytes per pixel, little-endian 0x00RRGGBB (bgr0 in
+// ffmpeg).
 func (f *Frame) Raw() []byte {
 	out := make([]byte, len(f.Pix)*4)
 	for i, p := range f.Pix {
@@ -39,7 +41,7 @@ func (f *Frame) Raw() []byte {
 	return out
 }
 
-// FromRaw565 读小端 RGB565 的原始字节（gwemu 的截图、游戏包里的封面）。
+// FromRaw565 reads raw little-endian RGB565 bytes (gwemu screenshots, covers in game packages).
 func FromRaw565(data []byte, w, h int) (*Frame, error) {
 	if len(data) != w*h*2 {
 		return nil, fmt.Errorf("raw frame is %d bytes, want %d (%dx%d RGB565)", len(data), w*h*2, w, h)
@@ -51,7 +53,7 @@ func FromRaw565(data []byte, w, h int) (*Frame, error) {
 	return f, nil
 }
 
-// Raw565 返回截成 RGB565 的小端原始字节（写进游戏包的封面）。
+// Raw565 returns raw little-endian bytes truncated to RGB565 (the cover written to a game package).
 func (f *Frame) Raw565() []byte {
 	out := make([]byte, len(f.Pix)*2)
 	for i, p := range f.Pix {
@@ -60,28 +62,28 @@ func (f *Frame) Raw565() []byte {
 	return out
 }
 
-// RGB 拆出 8 位分量。
+// RGB splits a pixel into 8-bit components.
 func RGB(p uint32) (r, g, b uint8) {
 	return uint8(p >> 16), uint8(p >> 8), uint8(p)
 }
 
-// Pack 把 8 位分量合成 0x00RRGGBB。
+// Pack combines 8-bit components into 0x00RRGGBB.
 func Pack(r, g, b uint8) uint32 {
 	return uint32(r)<<16 | uint32(g)<<8 | uint32(b)
 }
 
-// Pack565 截成 RGB565（每个分量取高位）。
+// Pack565 truncates to RGB565 (keeps the high bits of each component).
 func Pack565(p uint32) uint16 {
 	return uint16(p>>8&0xF800 | p>>5&0x07E0 | p>>3&0x001F)
 }
 
-// Expand565 把 RGB565 展开成 0x00RRGGBB：高位复制到低位。
+// Expand565 expands RGB565 to 0x00RRGGBB by copying the high bits into the low bits.
 func Expand565(v uint16) uint32 {
 	r, g, b := uint32(v>>11), uint32(v>>5&63), uint32(v&31)
 	return (r<<3|r>>2)<<16 | (g<<2|g>>4)<<8 | (b<<3 | b>>2)
 }
 
-// Image 转成不透明的 NRGBA 图像。
+// Image converts to an opaque NRGBA image.
 func (f *Frame) Image() *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, f.W, f.H))
 	for i, p := range f.Pix {
@@ -91,7 +93,7 @@ func (f *Frame) Image() *image.NRGBA {
 	return img
 }
 
-// FromImage 取图像的颜色（不透明度不管）。
+// FromImage takes the colors of an image (opacity is ignored).
 func FromImage(img image.Image) *Frame {
 	b := img.Bounds()
 	f := &Frame{W: b.Dx(), H: b.Dy(), Pix: make([]uint32, b.Dx()*b.Dy())}
@@ -104,7 +106,8 @@ func FromImage(img image.Image) *Frame {
 	return f
 }
 
-// Crop 取出左上角在 (x, y)、宽 w 高 h 的一块，这一块必须全在画面里。
+// Crop returns the part with its top left corner at (x, y), w wide and h high. The part must lie entirely
+// inside the picture.
 func (f *Frame) Crop(x, y, w, h int) (*Frame, error) {
 	if x < 0 || y < 0 || w < 1 || h < 1 || w > f.W-x || h > f.H-y {
 		return nil, fmt.Errorf("the part %d,%d,%dx%d is not inside the %dx%d picture", x, y, w, h, f.W, f.H)
@@ -116,7 +119,7 @@ func (f *Frame) Crop(x, y, w, h int) (*Frame, error) {
 	return out, nil
 }
 
-// WritePNG 保存为 PNG。
+// WritePNG saves the frame as a PNG.
 func (f *Frame) WritePNG(path string) error {
 	out, err := os.Create(path)
 	if err != nil {
@@ -129,7 +132,7 @@ func (f *Frame) WritePNG(path string) error {
 	return out.Close()
 }
 
-// ReadPNG 读 PNG。
+// ReadPNG reads a PNG.
 func ReadPNG(path string) (*Frame, error) {
 	in, err := os.Open(path)
 	if err != nil {
@@ -143,13 +146,13 @@ func ReadPNG(path string) (*Frame, error) {
 	return FromImage(img), nil
 }
 
-// Diff 是两帧的差异。Count 为 0 表示完全相同。
+// Diff is the difference between two frames. A Count of 0 means they are identical.
 type Diff struct {
-	Count          int // 不同的像素数
-	FirstX, FirstY int // 第一个不同的像素（按行扫描）
+	Count          int // number of pixels that differ
+	FirstX, FirstY int // the first pixel that differs (scanning row by row)
 }
 
-// Compare 逐像素比较两帧；尺寸不同时返回错误。
+// Compare compares two frames pixel by pixel. It returns an error if their sizes differ.
 func Compare(want, got *Frame) (Diff, error) {
 	if want.W != got.W || want.H != got.H {
 		return Diff{}, fmt.Errorf("size %dx%d, want %dx%d", got.W, got.H, want.W, want.H)
@@ -166,7 +169,7 @@ func Compare(want, got *Frame) (Diff, error) {
 	return d, nil
 }
 
-// DiffImage 画出差异：相同的像素变暗，不同的像素标成品红。
+// DiffImage draws the difference: equal pixels are darkened, different pixels are magenta.
 func DiffImage(want, got *Frame) *Frame {
 	out := &Frame{W: got.W, H: got.H, Pix: make([]uint32, len(got.Pix))}
 	for i, p := range got.Pix {

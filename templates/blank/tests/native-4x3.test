@@ -1,5 +1,5 @@
-# 原生 4:3（640×480 的屏）：场地按 2 倍画在中间，两边是背景；走法和 basic.test 相同
-# （3:2 的画面是其他脚本的截图：没写 screen 的脚本在 RG34XX 上运行，用原生 3:2）
+# Native 4:3 (640x480 screens): the field at 2x in the middle, background on both sides; same moves as basic.test
+# (3:2 is covered by the snapshots of the other scripts: a script without "screen" runs on the RG34XX in native 3:2)
 screen native 4:3
 wait 1
 hold right 10

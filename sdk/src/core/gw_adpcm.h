@@ -1,15 +1,16 @@
-/* IMA ADPCM 解码。编码器在 tools/assets/adpcm.go，两边的步长表和更新规则必须一致。 */
+/* IMA ADPCM decoding. The encoder is in tools/assets/adpcm.go; the step table and update rules must be
+ * the same on both sides. */
 #ifndef GW_ADPCM_H
 #define GW_ADPCM_H
 
 #include <stdint.h>
 
 typedef struct gw_adpcm_state {
-    int32_t predictor; /* 上一个采样，-32768..32767 */
-    int32_t index;     /* 步长索引，0..88 */
+    int32_t predictor; /* the previous sample, -32768..32767 */
+    int32_t index;     /* step index, 0..88 */
 } gw_adpcm_state;
 
-/* 解码一个 4 位码，返回新采样并更新状态。 */
+/* Decodes one 4-bit code, returns the new sample and updates the state. */
 int16_t gw_adpcm_decode(gw_adpcm_state *s, uint8_t nibble);
 
 #endif

@@ -1,4 +1,4 @@
-/* 工具库·场景（见 gw/kit/scene.h）。 */
+/* Kit: scenes (see gw/kit/scene.h). */
 #include "gw/gw.h"
 
 static void enter(gw_scenes *s, const gw_scene *next)
@@ -37,7 +37,7 @@ void gw_scenes_update(gw_scenes *s)
         return;
     }
     if (s->pending != NULL) {
-        enter(s, s->pending); /* 不带转场：直接换，新场景从下一帧开始 */
+        enter(s, s->pending); /* without a transition: switch at once, and the new scene starts with the next frame */
         return;
     }
     if (s->current != NULL && s->current->update != NULL) {

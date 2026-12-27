@@ -1,9 +1,12 @@
 package main
 
-// gw replay：重放设备录下的输入（格式见 sdk/include/gw/gwr.h），在桌面（Host Runtime）或 gwemu 里
-// 用录制的种子、开始时的存档和每帧的按键重新运行，输出游戏导出的状态和它的哈希；对局的录制按录下的对局信息、
-// 每帧按席位给按键，另外输出状态哈希链（gw_match_check）和游戏报的结果。
-// 同一份录制在两处的哈希相同，说明桌面能复现设备上发生的事。
+// gw replay replays input recorded on a device (see sdk/include/gw/gwr.h for the format). It runs the game
+// again on the desktop (Host Runtime) or in gwemu with the recorded seed, the save data at the start and the
+// buttons of each frame, and prints the state exported by the game and its hash. A recording of a match uses
+// the recorded match information and gives each seat its buttons in every frame; it also prints the chain of
+// state hashes (gw_match_check) and the result reported by the game.
+// If the same recording gives the same hash in both places, the desktop can reproduce what happened on the
+// device.
 
 import (
 	"encoding/binary"
@@ -20,7 +23,7 @@ import (
 	"strings"
 )
 
-// 与 sdk/include/gw/gwr.h 一致。
+// Same as in sdk/include/gw/gwr.h.
 const (
 	gwrMagic           = 0x50525747
 	gwrFormat          = 3
@@ -30,7 +33,7 @@ const (
 	gwrEvents          = 2
 	gwrMatch           = 8
 	gwrMaxEvents       = 64
-	gwMatchSize        = 344        // sizeof(gw_match)，sdk/include/gw/gw_api.h
+	gwMatchSize        = 344        // sizeof(gw_match), sdk/include/gw/gw_api.h
 	gwEventMenuClosed  = 9          // sdk/include/gw/gw_api.h
 	gwSaveMagic        = 0x56535747 // sdk/src/core/gw_save.h
 )
@@ -41,28 +44,29 @@ type replayFile struct {
 	FPS     uint8
 	Flags   uint8
 	Seed    uint32
-	Day     uint32 // 每日一局的日期（gw_record_today()），0 是不知道
+	Day     uint32 // date of the daily run (gw_record_today()), 0 if unknown
 	Saves   map[uint32][]byte
-	Match   []byte   // 对局：gw_match 的字节；单机是 nil
-	Seats   int      // 每帧几个席位的按键：单机是 1，对局是 gw_match.seats
-	Frames  []uint16 // 每帧的按键（GW_BUTTON_* 位掩码），按帧排、每帧 Seats 个；对局里带 0x8000 的席位已经离开
+	Match   []byte   // match: the bytes of gw_match; nil for single player
+	Seats   int      // number of seats with buttons per frame: 1 for single player, gw_match.seats for a match
+	Frames  []uint16 // buttons of each frame (GW_BUTTON_* mask), Seats entries per frame; in a match, 0x8000 marks a seat that has left
 	Events  []replayEvent
 }
 
-// frames 是录了几帧。
+// frames is the number of recorded frames.
 func (r *replayFile) frames() int { return len(r.Frames) / r.Seats }
 
-// frame 是第 i 帧各席位的按键。
+// frame returns the buttons of all seats in frame i.
 func (r *replayFile) frame(i int) []uint16 { return r.Frames[i*r.Seats : (i+1)*r.Seats] }
 
-// replayEvent：运行第 Frame 帧之前，系统向游戏发送了 Event。
+// replayEvent: the system sent Event to the game before frame Frame ran.
 type replayEvent struct {
 	Frame, Event uint32
 }
 
-// encodeReplay 按 sdk/include/gw/gwr.h 的格式写一份录制：游戏的 id 和版本取自清单，开始时没有存档，
-// frames 是每帧的按键，events 是系统事件（有时带事件表）。match 不为 nil 时是一局对局：文件头后面跟 gw_match，
-// frames 按帧排、每帧 gw_match.seats 个。
+// encodeReplay writes a recording in the format of sdk/include/gw/gwr.h. The id and version of the game come
+// from the manifest, and there is no save data at the start. frames holds the buttons of each frame, and events
+// the system events (an event table is written if there are any). If match is not nil, this is a match:
+// gw_match follows the header, and frames has gw_match.seats entries per frame.
 func encodeReplay(m *manifest, seed, day uint32, match []byte, frames []uint16, events []replayEvent) []byte {
 	le := binary.LittleEndian
 	h := make([]byte, gwrHeaderSize)
@@ -102,7 +106,7 @@ func encodeReplay(m *manifest, seed, day uint32, match []byte, frames []uint16, 
 	return out
 }
 
-// readReplay 解析 .gwr 文件。
+// readReplay parses a .gwr file.
 func readReplay(data []byte) (*replayFile, error) {
 	le := binary.LittleEndian
 	if len(data) < gwrHeaderSize || le.Uint32(data) != gwrMagic {
@@ -133,7 +137,7 @@ func readReplay(data []byte) (*replayFile, error) {
 	}
 	for off := hsize; off+8 <= hsize+saveBytes; {
 		slot, n := le.Uint32(data[off:]), int(le.Uint32(data[off+4:]))
-		if slot > 4 || off+8+n > hsize+saveBytes { // 槽 4 是系统存的纪录
+		if slot > 4 || off+8+n > hsize+saveBytes { // slot 4 holds the records kept by the system
 			return nil, errors.New("the save snapshot in the recording is damaged")
 		}
 		r.Saves[slot] = data[off+8 : off+8+n]
@@ -160,7 +164,7 @@ func readReplay(data []byte) (*replayFile, error) {
 	return r, nil
 }
 
-// writeSave 按 sdk/src/core/gw_save.c 的格式写一个槽的 A 份（序号 1）。
+// writeSave writes copy A of a slot (sequence number 1) in the format of sdk/src/core/gw_save.c.
 func writeSave(dir string, slot uint32, data []byte) error {
 	h := make([]byte, 16)
 	le := binary.LittleEndian
@@ -171,7 +175,8 @@ func writeSave(dir string, slot uint32, data []byte) error {
 	return os.WriteFile(filepath.Join(dir, fmt.Sprintf("slot-%d.a", slot)), append(h, data...), 0o644)
 }
 
-// stateHash 与固件的 api_state_hash 相同：key 按字节序排列，依次把 key、一个 0 字节、4 字节小端长度和数据算进 CRC-32。
+// stateHash is the same as api_state_hash in the firmware: a CRC-32 over the keys in byte order, each as the
+// key, a 0 byte, the 4-byte little-endian length and the data.
 func stateHash(state map[string][]byte) uint32 {
 	keys := make([]string, 0, len(state))
 	for k := range state {
@@ -193,30 +198,33 @@ func stateHash(state map[string][]byte) uint32 {
 type replayResult struct {
 	Project string `json:"project"`
 	File    string `json:"file"`
-	Mode    string `json:"mode"` // host、emu 或 device
+	Mode    string `json:"mode"` // host, emu or device
 	Game    string `json:"game"`
 	Seed    uint32 `json:"seed"`
-	Frames  int    `json:"frames"` // 实际运行的帧数（游戏提前请求退出时比录制的少）
-	Saves   int    `json:"saves"`  // 录制开始时有存档的槽数
+	Frames  int    `json:"frames"` // frames actually run (fewer than recorded if the game asked to exit early)
+	Saves   int    `json:"saves"`  // number of slots that had save data when the recording started
 	Hash    string `json:"hash"`
-	// --device：每帧（更新加绘制）在设备上的耗时，微秒。高性能掌机上要稳定 60 帧，最长不能超过 frameBudgetUS。
+	// --device: time per frame (update plus drawing) on the device, in microseconds. For a steady 60 frames per
+	// second on a high-performance handheld, the longest must not exceed frameBudgetUS.
 	FrameAvgUS uint32 `json:"frame_avg_us,omitempty"`
 	FrameMaxUS uint32 `json:"frame_max_us,omitempty"`
 	FrameMaxAt uint32 `json:"frame_max_at,omitempty"`
-	// 重放结束时的画面（--screenshot：Host Runtime 上是游戏的画面，--device 是整块屏幕）。
+	// The picture at the end of the replay (--screenshot: the picture of the game on the Host Runtime, the
+	// whole screen with --device).
 	Screenshot string `json:"screenshot,omitempty"`
-	// 对局的录制：重放到最后的状态哈希链和游戏报的结果。
+	// Recording of a match: the final chain of state hashes and the result reported by the game.
 	Match *replayMatch      `json:"match,omitempty"`
 	State map[string]string `json:"state"`
 	Log   []string          `json:"log"`
 }
 
-// replayMatch 是对局重放的结果：gw_match_check 的哈希链和次数，游戏有没有调 gw_match_end，以及它报的名次、通关和分数。
+// replayMatch is the result of replaying a match: the hash chain and count of gw_match_check, whether the game
+// called gw_match_end, and the places, cleared flag and score that it reported.
 type replayMatch struct {
 	Chain   string `json:"chain"`
 	Checks  int    `json:"checks"`
 	Ended   bool   `json:"ended"`
-	Places  string `json:"places"` // 各队的名次，逗号分开
+	Places  string `json:"places"` // place of each team, separated by commas
 	Cleared int    `json:"cleared"`
 	Score   int    `json:"score"`
 }
@@ -330,8 +338,9 @@ func cmdReplay(args []string, stdout, stderr io.Writer) int {
 	return finish()
 }
 
-// frameBudgetUS 是高性能掌机上每帧留给游戏（更新加绘制）的时间：16.7ms 的一帧减去放大显示、混音和系统的开销
-// （RG34XX 上实测约 2ms），再留一点余量。docs/target-rg34xx.md 的“性能约束”。
+// frameBudgetUS is the time per frame for the game (update plus drawing) on a high-performance handheld: a
+// frame of 16.7 ms minus the time for scaling to the display, mixing and the system (about 2 ms measured on the
+// RG34XX), with some margin. See docs/target-rg34xx.md.
 const frameBudgetUS = 12000
 
 func replayHost(dir string, m *manifest, rec *replayFile, res *replayResult, live bool, stderr io.Writer, shot string) (map[string][]byte, error) {
@@ -355,7 +364,8 @@ func replayHost(dir string, m *manifest, rec *replayFile, res *replayResult, liv
 		log.forward = stderr
 	}
 	defer func() { res.Log = append(res.Log, log.lines(200)...) }()
-	// 在档位默认的设备上重放（与 gw run 相同）：录制里没有画面宽度，宽度也不影响状态。
+	// Replay on the default device of the profile (as gw run does): the recording has no picture width, and the
+	// width does not affect the state.
 	plat, err := loadPlatform(platformFor(m, ""))
 	if err != nil {
 		return nil, err
@@ -376,7 +386,8 @@ func replayHost(dir string, m *manifest, rec *replayFile, res *replayResult, liv
 	if err != nil {
 		return nil, err
 	}
-	// 连续相同的按键合成一次 step（对局是 seats）；遇到事件的帧号时先发事件。
+	// Equal consecutive buttons are combined into one step (seats for a match). At the frame of an event, send
+	// the event first.
 	events := rec.Events
 	for i, n := 0, rec.frames(); i < n; {
 		for len(events) > 0 && int(events[0].Frame) <= i {

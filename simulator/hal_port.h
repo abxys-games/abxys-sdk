@@ -1,6 +1,8 @@
-/* 平台接口的编译期参数（hal/hal.h 包含它）。桌面上不用安排数据的位置，屏幕可能比画面大。
- * 默认游戏与系统静态链接（gw 编译的桌面程序）；交叉编译成 Linux 程序、从游戏包加载代码时
- * （tests/aarch64），在编译选项里把 HAL_STATIC_GAME 定义成 0、HAL_PROFILE 定义成本机的架构档案。 */
+/* Compile-time parameters of the platform interface (included by hal/hal.h). On the desktop, data needs no special
+ * placement, and the screen may be larger than the picture.
+ * By default the game is statically linked with the system (the desktop program compiled by gw). When cross-compiling
+ * into a Linux program that loads code from the game package (tests/aarch64), the compile options define
+ * HAL_STATIC_GAME as 0 and HAL_PROFILE as the machine's architecture profile. */
 #ifndef GW_HOST_HAL_PORT_H
 #define GW_HOST_HAL_PORT_H
 
@@ -12,6 +14,6 @@
 #define HAL_PROFILE GW_PROFILE_ANY
 #endif
 #define HAL_SCALED_SCREEN 1
-#define HAL_WIFI 1 /* 启动器的 --wifi 用一份模拟的 Wi-Fi 画设置页（launcher.c） */
+#define HAL_WIFI 1 /* --wifi of the launcher draws the settings page with a simulated Wi-Fi (launcher.c) */
 
 #endif

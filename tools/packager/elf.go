@@ -1,4 +1,5 @@
-// Package packager 把游戏的 ELF 转成 .gwp 的代码段和重定位表，并读写 .gwp 文件（格式见 sdk/include/gw/gwp.h）。
+// Package packager converts the ELF file of a game to the code section and relocation table of a .gwp, and
+// reads and writes .gwp files (see sdk/include/gw/gwp.h for the format).
 package packager
 
 import (
@@ -8,29 +9,30 @@ import (
 	"sort"
 )
 
-// Code 是从 ELF 提取出的、可以直接装进游戏包的代码段。
+// Code is the code section extracted from the ELF file, ready to be put into a game package.
 type Code struct {
-	Profile   uint32   // 架构档案（ProfileARMv7EMDP 或 ProfileAArch64）
-	Image     []byte   // 链接到 0 地址的代码和数据
-	BSS       uint32   // Image 之后需要清零的字节数
-	Entry     uint32   // gw_main 的偏移（Thumb 最低位为 1）
-	InitArray uint32   // .init_array 的偏移
-	InitCount uint32   // .init_array 的条目数
-	Text      uint32   // 最前面这么多字节是指令，其余是数据
-	Relocs    []uint32 // 需要加上加载基址的字（armv7em-dp 是 32 位，aarch64 是 64 位）的偏移，升序
+	Profile   uint32   // architecture profile (ProfileARMv7EMDP or ProfileAArch64)
+	Image     []byte   // code and data linked at address 0
+	BSS       uint32   // number of bytes after Image to clear to zero
+	Entry     uint32   // offset of gw_main (the lowest bit is 1 for Thumb)
+	InitArray uint32   // offset of .init_array
+	InitCount uint32   // number of entries in .init_array
+	Text      uint32   // this many bytes at the beginning are instructions, the rest is data
+	Relocs    []uint32 // offsets of the words that need the load address added (32-bit for armv7em-dp, 64-bit for aarch64), in ascending order
 
-	BadRelocs []BadReloc // 不支持的绝对重定位
-	Symbols   []string   // 全部已定义的函数名（给 gw validate 查系统数学库）
+	BadRelocs []BadReloc // absolute relocations that are not supported
+	Symbols   []string   // names of all defined functions (gw validate looks for the system math library in them)
 }
 
-// BadReloc 是一处不支持的重定位。
+// BadReloc is a relocation that is not supported.
 type BadReloc struct {
 	Type     string
 	Offset   uint32
-	Function string // 所在的函数，找不到时为空
+	Function string // the function it is in, empty if not found
 }
 
-// 不需要处理的重定位：相对寻址的跳转、调用、取址，加载到哪里都不变。
+// Relocations that need no processing: relative jumps, calls and addresses are the same wherever the code is
+// loaded.
 var pcRelative = map[elf.R_ARM]bool{
 	elf.R_ARM_NONE: true, elf.R_ARM_REL32: true, elf.R_ARM_THM_PC22: true, elf.R_ARM_THM_PC8: true,
 	elf.R_ARM_CALL: true, elf.R_ARM_JUMP24: true, elf.R_ARM_THM_JUMP24: true, elf.R_ARM_V4BX: true,
@@ -40,8 +42,8 @@ var pcRelative = map[elf.R_ARM]bool{
 	elf.R_ARM_THM_JUMP8: true,
 }
 
-// AArch64 不需要处理的重定位：相对 PC 的跳转和取址，以及按页寻址（ADRP 加页内偏移）。
-// 按页寻址要求加载基址按 4KB 对齐，由加载器保证。
+// AArch64 relocations that need no processing: PC-relative jumps and addresses, and page addressing (ADRP plus
+// an offset in the page). Page addressing requires a load address aligned to 4 KB, which the loader guarantees.
 var aarch64Relative = map[elf.R_AARCH64]bool{
 	elf.R_AARCH64_NONE: true, elf.R_AARCH64_PREL64: true, elf.R_AARCH64_PREL32: true, elf.R_AARCH64_PREL16: true,
 	elf.R_AARCH64_LD_PREL_LO19: true, elf.R_AARCH64_ADR_PREL_LO21: true,
@@ -51,7 +53,8 @@ var aarch64Relative = map[elf.R_AARCH64]bool{
 	elf.R_AARCH64_TSTBR14: true, elf.R_AARCH64_CONDBR19: true, elf.R_AARCH64_JUMP26: true, elf.R_AARCH64_CALL26: true,
 }
 
-// Convert 读游戏的 ELF（链接到 0、带 --emit-relocs），提取代码段和重定位表。
+// Convert reads the ELF file of a game (linked at 0 with --emit-relocs) and extracts the code section and
+// relocation table.
 func Convert(path string) (*Code, error) {
 	f, err := elf.Open(path)
 	if err != nil {
@@ -59,7 +62,7 @@ func Convert(path string) (*Code, error) {
 	}
 	defer f.Close()
 	c := &Code{}
-	word := uint32(4) // 地址的字节数
+	word := uint32(4) // bytes in an address
 	switch {
 	case f.Machine == elf.EM_ARM && f.Class == elf.ELFCLASS32:
 		c.Profile = ProfileARMv7EMDP
@@ -135,7 +138,7 @@ func Convert(path string) (*Code, error) {
 	}
 	c.InitCount = (c.InitCount - c.InitArray) / word
 
-	// 重定位项：armv7em-dp 是 REL（8 字节），aarch64 是 RELA（24 字节）。
+	// Relocation entries: REL (8 bytes) for armv7em-dp, RELA (24 bytes) for aarch64.
 	relType, relSize := elf.SHT_REL, 8
 	if word == 8 {
 		relType, relSize = elf.SHT_RELA, 24
@@ -145,7 +148,7 @@ func Convert(path string) (*Code, error) {
 			continue
 		}
 		if int(rs.Info) >= len(f.Sections) || f.Sections[rs.Info].Flags&elf.SHF_ALLOC == 0 {
-			continue // 调试信息等不装进设备的段
+			continue // sections that are not loaded on the device, such as debug information
 		}
 		data, err := rs.Data()
 		if err != nil {
@@ -173,7 +176,8 @@ func Convert(path string) (*Code, error) {
 				continue
 			}
 			if absolute {
-				// 指向绝对符号或未定义（弱）符号的地址不随加载位置变化。
+				// The address of an absolute symbol or an undefined (weak) symbol does not change with the load
+				// address.
 				if symIdx > 0 && symIdx <= len(syms) {
 					sec := syms[symIdx-1].Section
 					if sec == elf.SHN_ABS || sec == elf.SHN_UNDEF {
@@ -193,7 +197,7 @@ func Convert(path string) (*Code, error) {
 	return c, nil
 }
 
-// Bytes 返回代码段的内容：gwp_code 描述加代码和数据。
+// Bytes returns the content of the code section: the gwp_code description followed by the code and data.
 func (c *Code) Bytes() []byte {
 	out := make([]byte, 32, 32+len(c.Image))
 	le := binary.LittleEndian
@@ -206,7 +210,7 @@ func (c *Code) Bytes() []byte {
 	return append(out, c.Image...)
 }
 
-// RelocBytes 返回重定位表段的内容。
+// RelocBytes returns the content of the relocation table section.
 func (c *Code) RelocBytes() []byte {
 	out := make([]byte, 4*len(c.Relocs))
 	for i, r := range c.Relocs {

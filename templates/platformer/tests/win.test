@@ -1,4 +1,4 @@
-# 在坑前起跳，越过坑走到终点旗就过关
+# Jump before the pit, clear it and walk to the goal flag to win
 press start
 hold right 60
 hold a+right 1

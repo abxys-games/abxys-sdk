@@ -20,21 +20,22 @@ type packResult struct {
 	Output  string        `json:"output"`
 	Size    int           `json:"size"`
 	Assets  int           `json:"assets"`
-	Devices []packVariant `json:"devices,omitempty"` // G&W 版的包（兼容 G&W 的游戏才有）
-	Source  string        `json:"source,omitempty"`  // --source 写出的源码包
+	Devices []packVariant `json:"devices,omitempty"` // package of the G&W version (only for games compatible with G&W)
+	Source  string        `json:"source,omitempty"`  // source archive written by --source
 }
 
-// packVariant 是给一款设备的游戏包（现在只有 G&W 版）。
+// packVariant is a game package for one device (currently only the G&W version).
 type packVariant struct {
 	Device string `json:"device"`
 	Output string `json:"output"`
 	Size   int    `json:"size"`
 }
 
-// gnwModel 是 G&W 的设备描述。
+// gnwModel is the device description of the G&W.
 const gnwModel = "gnw-zelda"
 
-// devicePackPath 是给一款设备的游戏包的文件名：通用的包名后面加 @设备 id，例如 build/stackfall@gnw-zelda.gwp。
+// devicePackPath is the file name of the game package for one device: @ and the device id are added to the name
+// of the universal package, for example build/stackfall@gnw-zelda.gwp.
 func devicePackPath(path, device string) string {
 	return strings.TrimSuffix(path, ".gwp") + "@" + device + ".gwp"
 }
@@ -96,7 +97,8 @@ func cmdPack(args []string, stdout, stderr io.Writer) int {
 		out.fail(exitFailed, *p)
 		return finish()
 	}
-	// 兼容 G&W 的现代档游戏另有一个 G&W 版：只带 G&W 的代码和经典档素材，通用的包不再带它们（见 docs/game-package.md）。
+	// A modern game compatible with G&W also has a G&W version, with only the G&W code and the classic assets.
+	// The universal package does not have them (see docs/game-package.md).
 	var devices []string
 	if m.gnwCompatible() {
 		devices = append(devices, gnwModel)
@@ -112,7 +114,8 @@ func cmdPack(args []string, stdout, stderr io.Writer) int {
 		}
 		res.Devices = append(res.Devices, packVariant{Device: dev, Output: path, Size: len(data)})
 	}
-	// 源码包：和 gw publish 附的是同一份（remix.go 的 packSource），官方游戏的发布工具用它。
+	// Source archive: the same one that gw publish attaches (packSource in remix.go). The release tool for
+	// official games uses it.
 	if *source != "" {
 		tgz, _, p := packSource(dir, m)
 		if p != nil {
@@ -127,11 +130,13 @@ func cmdPack(args []string, stdout, stderr io.Writer) int {
 	return finish()
 }
 
-// packProject 校验游戏并生成游戏包的内容，返回内容和资源数；失败时问题记在 out 里，返回 nil。
-// game.json 的 targets 里每个架构档案各一份代码段和重定位表。兼容 G&W 的现代档游戏另有一份经典档格式的素材，
-// G&W 按经典档运行它时用。device 是包给哪款设备："" 是通用的包（像素、高清和原生都在里面）；
-// 兼容 G&W 的现代档游戏，给 G&W（gnwModel）的包是 G&W 版：只有 armv7em-dp 的代码、小封面和经典档格式的素材，
-// G&W 的固件按经典档运行它；通用的包不带 G&W 的代码和经典档素材（见 docs/game-package.md）。
+// packProject validates the game and builds the content of its package. It returns the content and the number
+// of assets; on failure it records the problems in out and returns nil.
+// Each architecture profile in targets of game.json has its own code section and relocation table. device is
+// the device that the package is for: "" is the universal package (with pixel, hd and native). For a modern
+// game compatible with G&W, the package for the G&W (gnwModel) is the G&W version: only the armv7em-dp code,
+// the small cover and the assets in classic format, which the G&W firmware runs in the classic profile. The
+// universal package then has neither the G&W code nor the classic assets (see docs/game-package.md).
 func packProject(dir, device string, out *output, res *validateResult) ([]byte, int) {
 	v := validateProject(dir, out, res)
 	if v == nil || !out.OK {
@@ -145,7 +150,7 @@ func packProject(dir, device string, out *output, res *validateResult) ([]byte, 
 		return nil, 0
 	}
 	if gnw {
-		cover2x = nil // G&W 的屏幕是 1 倍密度，用不上大封面
+		cover2x = nil // the G&W has a 1x screen and does not need the large cover
 	}
 	var sections []packager.Section
 	for _, name := range v.m.Targets {
@@ -157,7 +162,8 @@ func packProject(dir, device string, out *output, res *validateResult) ([]byte, 
 			packager.Section{Type: packager.SectionCode, Profile: t.profile, Data: c.Bytes(), MemSize: uint32(len(c.Image)) + c.BSS},
 			packager.Section{Type: packager.SectionReloc, Profile: t.profile, Data: c.RelocBytes()})
 	}
-	// 封面和资源各档案共用，放在最后。大封面是可选的段，旧系统不认识它，会忽略。
+	// The cover and assets are shared by all profiles and come last. The large cover is an optional section;
+	// older systems do not know it and ignore it.
 	sections = append(sections, packager.Section{Type: packager.SectionCover, Profile: packager.ProfileAny, Data: cover})
 	if cover2x != nil {
 		sections = append(sections, packager.Section{Type: packager.SectionCover2x, Profile: packager.ProfileAny, Data: cover2x})
@@ -173,13 +179,17 @@ func packProject(dir, device string, out *output, res *validateResult) ([]byte, 
 	}
 	assets := int(binary.LittleEndian.Uint32(assetBlob[4:]))
 	sections = append(sections, packager.Section{Type: assetType, Profile: packager.ProfileAny, Data: assetBlob})
-	// 画面段：做了高清或原生才有。旧系统不认识它，只用像素一层。G&W 版只有像素一层。
+	// Screens section: only if the game has hd or native. Older systems do not know it and use only the pixel
+	// mode. The G&W version has only the pixel mode.
 	hd, ratios := v.m.screenLayers()
 	var flags uint32
 	if hd {
 		flags = packager.ScreensHD
 	}
 	flags |= ratios
+	if v.m.HDOnly {
+		flags |= packager.ScreensHDOnly
+	}
 	if flags != 0 && !gnw {
 		sections = append(sections, packager.Section{Type: packager.SectionScreens, Profile: packager.ProfileAny,
 			Data: packager.ScreensBytes(flags)})
@@ -193,11 +203,12 @@ func packProject(dir, device string, out *output, res *validateResult) ([]byte, 
 	if v.m.Netplay != nil {
 		sections = append(sections, packager.Section{Type: packager.SectionNetplay, Profile: packager.ProfileAny, Data: v.m.Netplay.bytes()})
 	}
-	// 签名段的占位总在最后：平台发布时就地签名，包的其余字节不变（见 packager/sign.go）。
+	// The placeholder of the signature section is always last: the platform signs it in place on release and
+	// the other bytes of the package do not change (see packager/sign.go).
 	sections = append(sections, packager.Section{Type: packager.SectionSignature, Profile: packager.ProfileAny, Data: packager.SignaturePlaceholder()})
 	header := v.header
 	if gnw {
-		header.HeapSize = v.m.heapFor("classic") // G&W 版的堆（memory.gnw_heap）
+		header.HeapSize = v.m.heapFor("classic") // heap of the G&W version (memory.gnw_heap)
 	}
 	data, err := packager.Write(header, sections)
 	if err != nil {
@@ -207,9 +218,11 @@ func packProject(dir, device string, out *output, res *validateResult) ([]byte, 
 	return data, assets
 }
 
-// coverPixels 返回封面的 RGB565 原始像素：128×128 的一份，和可选的 256×256 的一份。
-// game.json 的封面是 256×256 时两份都有，小的由大的每 2×2 个像素取平均得到；是 128×128 时只有小的；
-// 没有指定封面时生成一张颜色由游戏 id 决定的纯色封面（只有小的，纯色放大不损失什么）。
+// coverPixels returns the raw RGB565 pixels of the cover: one of 128×128 and an optional one of 256×256.
+// If the cover in game.json is 256×256, both are returned, and each pixel of the small one is the average of
+// 2×2 pixels of the large one. If it is 128×128, only the small one is returned. Without a cover, a plain one
+// is generated (a solid color derived from the game id, with a white border), in the small size only, because
+// enlarging it loses nothing.
 func coverPixels(dir string, m *manifest) (small, large []byte, err error) {
 	if m.Cover != "" {
 		path := filepath.Join(dir, m.Cover)

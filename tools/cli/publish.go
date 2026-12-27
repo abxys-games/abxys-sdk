@@ -1,7 +1,9 @@
 package main
 
-// gw publish：把一版游戏交给 ABXYS 审核（docs/creators.md 的“发布”，接口见 docs/creator-api.md）。跑测试、打包，录演示视频，
-// 取封面、截图和主视觉，连同 store.json 里的商店资料一起上传。上传的只是草稿：玩家本人在给出的网址上看过、点了“提交审核”才算提交。
+// gw publish hands a version of a game to ABXYS for review (docs/creators.md; see docs/creator-api.md for the
+// API). It runs the tests, builds the package, records a demo video, takes the cover, screenshots and key art,
+// and uploads them with the store information in store.json. The upload is only a draft: it is submitted when
+// the player has looked at it at the given address and tapped "Submit for review".
 
 import (
 	"bytes"
@@ -24,22 +26,22 @@ type publishResult struct {
 	Project     string       `json:"project"`
 	ID          string       `json:"id"`
 	Version     string       `json:"version"`
-	Previous    string       `json:"previous_version,omitempty"` // game.json 原来的版本：不比上架的新，gw 往上加了一个修订号
-	Tests       int          `json:"tests"`                      // 通过的测试
+	Previous    string       `json:"previous_version,omitempty"` // version in game.json before gw raised it: it was not newer than the listed one
+	Tests       int          `json:"tests"`                      // number of tests passed
 	Uploaded    bool         `json:"uploaded"`
-	URL         string       `json:"url"`         // 玩家看草稿、点“提交审核”的网址
-	GnW         bool         `json:"gnw"`         // 带了 G&W 版
-	Source      bool         `json:"source"`      // 附了源码：别的玩家可以改编它
-	Media       string       `json:"media"`       // 演示视频、截图和主视觉在哪个目录：交给玩家之前先看一遍
-	Published   string       `json:"published"`   // 上架的最新一版，没有时是空的
-	Submissions []submission `json:"submissions"` // --status：交过的，新的在前
+	URL         string       `json:"url"`         // where the player looks at the draft and taps "Submit for review"
+	GnW         bool         `json:"gnw"`         // the G&W version is included
+	Source      bool         `json:"source"`      // the source is attached: other players can remix the game
+	Media       string       `json:"media"`       // directory with the demo video, screenshots and key art: look at them before handing over to the player
+	Published   string       `json:"published"`   // the latest listed version, empty if there is none
+	Submissions []submission `json:"submissions"` // --status: earlier submissions, newest first
 }
 
-// submission 是交过的一份。
+// submission is one submission.
 type submission struct {
 	Number      int     `json:"number"`
 	Version     string  `json:"version"`
-	State       string  `json:"state"` // draft、pending、approved、rejected、withdrawn
+	State       string  `json:"state"` // draft, pending, approved, rejected or withdrawn
 	URL         string  `json:"url"`
 	SubmittedAt *string `json:"submitted_at"`
 	DecidedAt   *string `json:"decided_at"`
@@ -48,21 +50,23 @@ type submission struct {
 		En   string `json:"en"`
 		Zh   string `json:"zh"`
 	} `json:"reasons"`
-	Note *string `json:"note"` // 审核员写给作者的话
+	Note *string `json:"note"` // what the reviewer wrote to the author
 }
 
-// listing 是项目里的 store.json：游戏在 ABXYS 上的资料，不进游戏包。
+// listing is store.json in the project: the information about the game on ABXYS. It is not put in the game
+// package.
 type listing struct {
 	Category  string `json:"category"`
 	TaglineEn string `json:"tagline_en"`
 	TaglineZh string `json:"tagline_zh"`
 	SummaryEn string `json:"summary_en"`
 	SummaryZh string `json:"summary_zh"`
-	Demo      int    `json:"demo"`  // 演示视频从开机后第几秒录起
-	Price     int    `json:"price"` // 标价（积分），0 是免费
-	Trial     int    `json:"trial"` // 标了价的能试玩几分钟
-	// 改编（docs/abxys.md 的“改编”）：source 是把源码一起交上去、让别的玩家能改编；remix_of 是改编自哪一款的编号（gw remix 写的），
-	// changes 是改了哪几方面。改编版一定附源码。
+	Demo      int    `json:"demo"`  // the second after power-on at which the demo video starts
+	Price     int    `json:"price"` // price in credits, 0 is free
+	Trial     int    `json:"trial"` // minutes of free trial for a game with a price
+	// Remixes (docs/abxys.md): source submits the source too, so that other players can remix the game.
+	// remix_of is the number of the game that this one is a remix of (written by gw remix), and changes lists
+	// what was changed. A remix always includes its source.
 	Source  bool     `json:"source"`
 	RemixOf int      `json:"remix_of"`
 	Changes []string `json:"changes"`
@@ -70,21 +74,22 @@ type listing struct {
 
 const (
 	listingFile = "store.json"
-	demoSeconds = 15  // 演示视频多长
-	demoDefault = 12  // 没写 demo 时从哪里录起：演示模式在闲置约 10 秒后开始
-	demoLatest  = 600 // demo 最大写多少
-	priceMin    = 100 // 标价的范围，积分
+	demoSeconds = 15  // length of the demo video
+	demoDefault = 12  // where recording starts if demo is omitted: demo mode starts after about 10 seconds without input
+	demoLatest  = 600 // highest value of demo
+	priceMin    = 100 // range of prices, in credits
 	priceMax    = 1000
-	trialUsual  = 10 // 没写 trial 时能试玩几分钟
+	trialUsual  = 10 // minutes of trial if trial is omitted
 )
 
-// trials 是能选的试玩时长，分钟。
+// trials are the trial lengths to choose from, in minutes.
 var trials = []int{5, 10, 20}
 
-// categories 是 ABXYS 的分类（abxys 仓库的 worker/src/categories.ts）。
+// categories are the categories on ABXYS (the same list as in the service).
 var categories = []string{"action", "adventure", "arcade", "platformer", "puzzle", "racing", "shooter", "sports", "strategy"}
 
-// loadListing 读 store.json 并核对，也查 game.json 里发布要的几样。长度的上限和服务的一样：早点发现，不用等测试跑完。
+// loadListing reads and checks store.json, and also checks what publishing needs in game.json. The length
+// limits are the same as in the service, so problems are found early, before the tests run.
 func loadListing(dir string, m *manifest) (*listing, []problem) {
 	path := filepath.Join(dir, listingFile)
 	bad := func(format string, a ...any) problem {
@@ -102,7 +107,8 @@ func loadListing(dir string, m *manifest) (*listing, []problem) {
 	if err := dec.Decode(l); err != nil {
 		return nil, []problem{bad("%s: %v", path, err)}
 	}
-	var out []problem
+	// Both files, so that a placeholder in game.json is also found before the tests run.
+	out := append(placeholders(dir, listingFile, "publish.placeholder"), placeholders(dir, "game.json", "publish.placeholder")...)
 	if !slices.Contains(categories, l.Category) {
 		out = append(out, bad("%s: category is %q, must be one of %s", path, l.Category, strings.Join(categories, ", ")))
 	}
@@ -142,7 +148,7 @@ func loadListing(dir string, m *manifest) (*listing, []problem) {
 	case l.RemixOf > 0:
 		l.Source = true
 		var tags []string
-		for _, c := range changeTags { // 按固定的顺序交上去
+		for _, c := range changeTags { // submit them in a fixed order
 			if slices.Contains(l.Changes, c) {
 				tags = append(tags, c)
 			}
@@ -152,7 +158,8 @@ func loadListing(dir string, m *manifest) (*listing, []problem) {
 		}
 		l.Changes = tags
 	}
-	// 经典档的游戏把 G&W 的代码放在通用的包里，没有单独的 G&W 版可以不传。
+	// A classic game has its G&W code in the universal package, so there is no separate G&W version that could
+	// be left out.
 	if l.Price != 0 && m.Tier == "classic" && slices.Contains(m.Targets, "armv7em-dp") {
 		out = append(out, problem{Code: "publish.price", Message: "a game with a price cannot run on Game & Watch, which cannot check purchases",
 			Fix: "set \"targets\" to [\"aarch64\"] in game.json, or remove \"price\" from store.json to make the game free"})
@@ -213,7 +220,8 @@ func cmdPublish(args []string, stdout, stderr io.Writer) int {
 			return fail(ps...)
 		}
 	}
-	// 附的源码先打好：项目里有打不进包的东西，不用等测试和录像跑完才知道。
+	// Pack the attached source first: if something in the project cannot be packed, the player learns it before
+	// the tests and the recording run.
 	var source []byte
 	if l != nil && l.Source {
 		if source, _, p = packSource(dir, m); p != nil {
@@ -244,7 +252,8 @@ func cmdPublish(args []string, stdout, stderr io.Writer) int {
 		res.Submissions = append(res.Submissions, state.Submissions...)
 		return finish()
 	}
-	// 经典档的游戏把 G&W 的代码放在通用的包里，没有单独的 G&W 版可以不传。
+	// A classic game has its G&W code in the universal package, so there is no separate G&W version that could
+	// be left out.
 	if !state.GnW && m.Tier == "classic" && slices.Contains(m.Targets, "armv7em-dp") {
 		return fail(uploadProblem(c, m, "publish", 409, &uploadError{Error: "gnw_not_yet"})...)
 	}
@@ -304,7 +313,7 @@ func cmdPublish(args []string, stdout, stderr io.Writer) int {
 	return finish()
 }
 
-// meta 是随包上传的资料。
+// meta is the information uploaded with the package.
 func (l *listing) meta(m *manifest) string {
 	captions := []map[string]string{}
 	for _, s := range m.Screenshots {
@@ -329,7 +338,8 @@ func (l *listing) meta(m *manifest) string {
 	return string(raw)
 }
 
-// makeMedia 把演示视频、截图和主视觉做到 to 里，返回截图的文件。规格和官方游戏的一样（abxys 仓库的 tools/publish.sh）。
+// makeMedia writes the demo video, screenshots and key art to the directory to and returns the screenshot
+// files. They have the same specifications as those of official games.
 func makeMedia(dir, to string, m *manifest, l *listing, stderr io.Writer) ([]string, *problem) {
 	io := func(err error) *problem { return &problem{Code: "internal.io", Message: err.Error()} }
 	if err := os.RemoveAll(to); err != nil {
@@ -348,7 +358,7 @@ func makeMedia(dir, to string, m *manifest, l *listing, stderr io.Writer) ([]str
 		shots = append(shots, file)
 	}
 	if m.Art != "" {
-		// 卡片在高密度的屏幕上要清楚：宽不到 1000 的放大一倍。
+		// Cards must look sharp on high-density screens: art less than 1000 wide is enlarged 2x.
 		if err := enlarge(golden(m.Art), filepath.Join(to, "art.png"), func(w, _ int) int { return 1 + b2i(w < 1000) }); err != nil {
 			return nil, io(err)
 		}
@@ -391,7 +401,7 @@ func b2i(b bool) int {
 	return 0
 }
 
-// enlarge 把 PNG 按整数倍放大，像素保持方正。
+// enlarge scales a PNG by a whole number, so that pixels stay square.
 func enlarge(from, to string, times func(w, h int) int) error {
 	f, err := os.Open(from)
 	if err != nil {
@@ -417,8 +427,9 @@ func enlarge(from, to string, times func(w, h int) int) error {
 	return os.WriteFile(to, buf.Bytes(), 0o644)
 }
 
-// encodeDemo 编码成 1280×720 的 MP4。画面放大到 720 行（游戏的画面都是 240 行的整数倍，像素大小一致），比例不同时两边留边；
-// 放不下时按整数倍放大。
+// encodeDemo encodes a 1280×720 MP4. The picture is scaled to 720 rows (game pictures have a multiple of 240
+// rows, so all pixels get the same size), with bars on both sides if the aspect ratio differs. If that does not
+// fit, it is scaled by a whole number.
 func encodeDemo(r *recordSpec, to string) *problem {
 	ffmpeg := toolchain.FFmpeg()
 	if ffmpeg == "" {
@@ -465,10 +476,10 @@ func printPublish(w io.Writer, r *publishResult, status bool) {
 		return
 	}
 	fmt.Fprintf(w, "%s %s is uploaded as a draft. It is not submitted yet.\n", r.ID, r.Version)
-	fmt.Fprintf(w, "Ask the player to open %s on their phone, look at the page and tap Submit for review.\n", r.URL)
+	fmt.Fprintf(w, "Ask the player to open %s in a browser, look at the page and choose Submit for review.\n", r.URL)
 }
 
-// explain 是一份的状态和接下来做什么。
+// explain tells the state of a submission and what to do next.
 func (s submission) explain() string {
 	switch s.State {
 	case "draft":

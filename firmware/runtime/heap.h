@@ -1,27 +1,30 @@
-/* 游戏堆：首次适配的空闲链表，按地址排序，释放时与相邻空块合并。
- * 每次分配占用 8 字节块头加上按 8 字节向上取整的大小，heap_free 等于总量减去已分配块的占用之和；
- * Host Runtime 用系统 malloc 实现这组函数（simulator/host.c），按同一规则记账，所以两端的 heap_free 相同
- * （碎片只影响设备上能否分配成功）。 */
+/* The game heap: a first-fit free list, sorted by address; a freed block is merged with its free neighbors.
+ * Each allocation takes an 8-byte block header plus its size rounded up to a multiple of 8, and gw->mem->heap_free
+ * equals the total minus what the allocated blocks take. The Host Runtime implements these functions with the system
+ * malloc (simulator/port.c) and counts by the same rule, so gw->mem->heap_free is the same on both sides
+ * (fragmentation only decides whether an allocation succeeds on the device). */
 #ifndef GWGO_HEAP_H
 #define GWGO_HEAP_H
 
 #include <stdint.h>
 
-/* 一次分配 bytes 字节实际占用的堆空间。 */
+/* The heap space actually taken by an allocation of bytes bytes. */
 #define HEAP_COST(bytes) (8u + (((bytes) + 7u) & ~7u))
 
-/* 用 [start, start + size) 建堆，start 按 8 字节对齐，size 向下取整到 8 的倍数。 */
+/* Builds the heap in [start, start + size); start is aligned to 8 bytes, size is rounded down to a multiple of 8. */
 void heap_init(uintptr_t start, uint32_t size);
 void *heap_alloc(uint32_t bytes);
-/* 释放 heap_alloc 返回的指针；NULL 忽略，不是本堆的指针或重复释放时返回 -1 且不做任何事。 */
+/* Frees a pointer returned by heap_alloc. NULL is ignored; for a pointer that is not from this heap, or a double
+ * free, returns -1 and does nothing. */
 int heap_free(void *ptr);
-/* 总量减去已分配块的占用。 */
+/* The total minus what the allocated blocks take. */
 uint32_t heap_available(void);
-/* 从 heap_init 起，已分配块的占用之和最多到过多少。 */
+/* The highest sum of what the allocated blocks took since heap_init. */
 uint32_t heap_peak(void);
 
-/* 分配器自己的状态（块头都在堆里）：联网对局回退重算（docs/netplay.md 的“本地先算”）时和游戏内存一起存、一起恢复。
- * 只有从游戏包加载代码的平台（HAL_STATIC_GAME 为 0）用 heap.c，也只有它们回退。 */
+/* The allocator's own state (the block headers are all in the heap). When online play rolls back and recomputes
+ * frames (docs/netplay.md), it is saved and restored together with the game's memory. Only platforms that load code
+ * from the game package (HAL_STATIC_GAME is 0) use heap.c, and only they roll back. */
 typedef struct heap_state {
     uintptr_t origin;
     uint32_t start, end, free_head, used;

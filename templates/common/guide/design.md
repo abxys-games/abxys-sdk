@@ -1,108 +1,108 @@
-# 玩法和画风
+# Gameplay and art
 
-新做一款游戏，或者玩家说“不好玩”“像 AI 做的”时，从头读到尾。
+Read this from start to end before making a new game, or when the player says "it isn't fun" or "it looks AI-made".
 
-**玩家说一句想玩什么就够了。** 他没说的玩法、名字、一局多久由你定，画风由你建议。动手前用几句话告诉他：打算做什么；三种左右适合这款游戏的画风，每种一句话说清是什么样子、为什么合适；先按哪一种做。这只是建议，说完直接开始做，不用等他回答；他挑了别的就换，什么时候换都行。
+**One sentence about what they want to play is enough.** You decide what the player leaves open: the gameplay, the name, how long a run takes. You suggest the art. Before you start, say in a few sentences what you are going to make; about three art styles that suit this game, each with one sentence on what it looks like and why it fits; and which one you will start with. These are only suggestions: start right after saying them, without waiting for an answer. If the player picks another one, switch, at any time.
 
-**第一次拿给玩家的，就是画好的、能玩的一版。** 不拿色块和半成品去问他。
+**The first thing you hand to the player is a finished-looking version they can play.** Do not come to them with colored blocks or half-made versions.
 
-## 1. 玩法
+## 1. Gameplay
 
-写代码之前，用自己的话答出下面几条，答不出就换一个玩法：
+Before writing code, answer these in your own words. If you can't, choose another idea:
 
-- **玩家每几秒在选什么？** 至少两种做法都说得通，各有代价：抢这个奖励还是先躲，现在用掉还是再攒一攒，走近路还是走稳路。只有“看见障碍就躲”不算选择。
-- **为什么想再来一局？** 输的时候知道是自己哪一步错了，离目标差多少看得见。
-- **第二局和第一局有什么不同？** 换了打法、换了组合，或者换了局面，不只是数字更大。
-- **一句话说得完规则吗？** 掌机上没人看说明，第一次输之前就要看懂。
+- **What does the player decide every few seconds?** At least two choices must make sense, each with its price: grab the bonus or dodge first, use it now or save up, the short way or the safe way. "See an obstacle, dodge it" is not a decision.
+- **Why play another run?** After losing, they know which move was wrong and can see how close they were.
+- **What is different in the second run?** Another approach, another combination or another situation, not just bigger numbers.
+- **Can the rules be told in one sentence?** Nobody reads instructions on a handheld. They must understand before they lose for the first time.
 
-玩家只说了题材时，想两三个差别大的玩法，做你最有把握好玩的那个；别的记着，他不满意时换。
+If the player only gave a theme, think of two or three very different ideas and make the one you are most sure is fun. Remember the others in case they don't like it.
 
-先把玩法跑起来，自己用测试脚本和截图试过，觉得对了再画。这一步是你自己的事，不用拿给玩家看。动手画之前看一眼他有没有回话，挑了别的画风就按他的画；他说想自己挑的，等他挑。
+Get the gameplay running first, try it yourself with test scripts and screenshots, and draw once it feels right. This step is yours alone; no need to show it. Just before drawing, check whether the player has replied: if they picked another style, draw that; if they said they want to choose, wait for them.
 
-常见的套路单独拿出来都不够：三条命、连击倍数、收集物、越来越快、一排成就。它们只能放大本来就好玩的东西。
+The usual tricks are not enough on their own: three lives, combo multipliers, collectibles, ever faster speed, a row of achievements. They only amplify something that is already fun.
 
-## 2. 手感和难度
+## 2. Feel and difficulty
 
-- **输了马上重来**：从输到重新开始不超过 1 秒，按同一个键就开始。结算画面可以按键跳过。
-- **规则公平**：同样的操作得到同样的结果。危险来之前看得到，留够反应的时间；不靠突然出现的东西让人输。
-- **宽容一点**：晚按几帧、早按几帧都算数（`guide/kit.md` 里有现成的）；碰撞框比画面小一圈。
-- **每个动作都有回应**：当帧就有画面和声音，越要紧的事反应越大。
-- **难度按第一次玩的人来定**。真人看到东西到按下键要 250 毫秒以上，不知道后面会来什么，还没弄清按键。用程序模拟新手时，反应时间按这个算，只让它看屏幕上已经出现的东西；能预知后面的程序再怎么“手慢”也不是新手。模拟只用来发现明显的问题，最后看玩家本人能玩多久。
-- 最有意思的东西第一局就要遇到，不要留到后面。
+- **Restart at once**: no more than 1 second from losing to playing again, with the same button. The results screen can be skipped with a button.
+- **Fair rules**: the same input gives the same result. Danger can be seen coming, with enough time to react. Never make the player lose to something that appears out of nowhere.
+- **Be forgiving**: a press a few frames early or late still counts (`guide/kit.md` has this ready-made), and collision boxes are a little smaller than the picture.
+- **Every action gets a response**: picture and sound in the same frame, and the more it matters, the bigger the response.
+- **Set the difficulty for someone playing for the first time.** A real person needs at least 250 ms from seeing something to pressing a button, does not know what comes next and has not learned the buttons yet. When you simulate a beginner in code, use that reaction time and let it see only what is already on the screen: a program that knows what is coming is not a beginner, however "slow" its hands are. Simulation only finds obvious problems; what counts is how long the player lasts.
+- The most interesting part must appear in the first run. Don't keep it for later.
 
-## 3. 画风
+## 3. Art
 
-### 按这款游戏挑
+### Choose for this game
 
-玩家点了名的照他的。没点名就建议三种左右，差别要大，看三样：镜头多远、东西多大；节奏多快，越快越要轮廓分明、背景安静；是什么气氛。下面是举例，不是清单，有更合适的就用更合适的：
+If the player named a style, use it. If not, suggest about three that differ a lot. Look at three things: how far away the camera is and how large things are; how fast the game is (the faster, the clearer the outlines and the calmer the background); and the mood. These are examples, not a menu. If something else fits better, use that:
 
-| 画风 | 适合 | 怎么画才像 |
+| Style | Suits | What makes it work |
 |---|---|---|
-| 高清手绘 | 角色大、有动作和表情：平台跳跃、冒险、格斗 | 像绘本的一页：形状先准，线有粗有细或者干脆不描边；暗部是一块实的深色，不是渐变 |
-| 高清平涂 | 节奏快：射击、竞速、躲避 | 大块面、少细节，敌我和弹道各占一个颜色；背景压到只有两三阶明暗 |
-| 像素 | 东西小而多、走格子、老街机的手感 | 全部东西用同一种格子大小；颜色总数限死（16～32 个）；一帧一帧摆，不旋转、不缩放 |
-| 2.5D 像素 | 镜头固定、斜着往下看、一屏一关：塔防、战棋、小房间解谜 | 像素感的角色，站在有灯光和软影子的立体场景里。场景、灯光、影子先用脚本渲染成图，游戏里只贴图；比别的画风费时间，先跟玩家说一声 |
-| 剪纸、版画 | 讲故事、气氛重、卡牌 | 剪纸没有轮廓线，靠一层层的颜色和错开的影子；版画两三种颜色，粗黑的块面，边缘不齐 |
-| 纸笔、说明书 | 解谜、机关、规则有意思的 | 线条有轻有重，单色底，标注就是界面 |
-| 实物 | 棋牌、消除、拼图 | 木头、布、铁皮、陶瓷：选一种材料，磨损和接缝画在该有的地方 |
+| HD, hand-drawn | Large characters with movement and expression: platformers, adventures, fighting | Like a page of a picture book. Get the shapes right first; lines vary in weight, or there are none; shadows are a solid dark color, not a gradient |
+| HD, flat color | Fast games: shooters, racing, dodging | Large areas, little detail; your side, the enemy and the bullets each own a color; the background keeps to two or three levels of brightness |
+| Pixel art | Many small things, moving on a grid, the feel of old arcade games | Everything uses the same pixel size; the total number of colors is fixed (16 to 32); every frame is drawn by hand, nothing is rotated or scaled |
+| 2.5D pixel | Fixed camera looking down at an angle, one screen per level: tower defense, tactics, small puzzle rooms | Pixel characters standing in a 3D scene with lighting and soft shadows. Render the scene, lights and shadows to images with a script first; the game only draws images. It takes longer than the other styles, so tell the player beforehand |
+| Paper cutout, printmaking | Stories, strong mood, card games | Cutouts have no outlines and work with layers of color and offset shadows; prints use two or three colors, thick black shapes and uneven edges |
+| Pen and paper, instruction manual | Puzzles, mechanisms, games with interesting rules | Lines with varying pressure, a single background color, and the labels are the interface |
+| Real objects | Board and card games, matching games, jigsaws | Wood, cloth, tin, porcelain: choose one material, with wear and seams where they would really be |
 
-先按哪一种做：挑最适合这款游戏的那种，像素和 2.5D 像素除外。这两种合适时可以列进建议，玩家选了才做；它们的项目设置和别的不同，见 `AGENTS.md` 的“高清和原生”。对玩家说“2.5D 像素”，不说“HD-2D”（别家的商标）。
+Start with the one that suits the game best, except pixel art and 2.5D pixel: suggest those when they fit, but use them only if the player chooses them. Their project settings are different, see `guide/screens.md`. Say "2.5D pixel" to the player, not "HD-2D" (another company's trademark).
 
-### 题材要具体
+### Make the subject specific
 
-不是“一只猫”，是“鱼摊底下缺了半只耳朵的狸花”。从玩家说的话里找，他没说的你来定得具体。下面这些是 AI 最常端出来的，玩家没点名就不用：橘猫、柴犬、小机器人、宇航员、满月下的城市、霓虹街道、红灯笼夜市、发光的水晶、漂浮的小岛、蘑菇森林。
+Not "a cat" but "the tabby with half an ear missing that lives under the fish stall". Look for it in what the player said, and where they said nothing, decide on something specific yourself. AI reaches for the following most often; don't use them unless the player asked: orange cats, Shiba Inus, little robots, astronauts, a city under a full moon, neon streets, night markets with red lanterns, glowing crystals, floating islands, mushroom forests.
 
-### 配色
+### Color
 
-上面的画风是建议；配色和画法这两节默认照做，除非这种画风本来就不这么画（例如版画没有明暗过渡）。
+The styles above are suggestions. Follow this section and the next one by default, unless the style itself works differently (prints, for example, have no shading).
 
-- **从一样真东西上取**：一张老邮票、一个罐头、雨天下午四点的码头。取 4～6 个颜色，说得出每个是哪来的。
-- **底色安静，占大半**。最亮、最艳的只给主角、目标和危险。
-- **先分明暗，再分颜色**：截图去掉颜色，主角、敌人、能踩的地方还分得开。
-- **先定时间和天气**，光有来处：亮的地方都指得出是什么照的。
+- **Take the colors from one real thing**: an old postage stamp, a tin can, a dock at four on a rainy afternoon. Take 4 to 6 colors and be able to say where each comes from.
+- **The base color is calm and covers more than half.** The brightest, most vivid colors belong only to the hero, the goal and danger.
+- **Separate by brightness first, then by hue**: take the color out of a screenshot, and the hero, the enemies and the places to stand can still be told apart.
+- **Decide on the time and the weather first, and light has a source**: for every bright spot you can point at what lights it.
 
-### 画
+### Drawing
 
-- **先看剪影**：涂成全黑也认得出是什么、朝哪边。
-- **结构照真的来**：手脚怎么连、机器的零件在哪，先弄清楚再画，不要凭印象堆圆和矩形。
-- **全部东西守同一套规矩**：线的粗细、光的方向、细节的多少。界面和标题也是。
-- **场景里放这个地方真会有的东西**，疏密不匀；不是均匀撒开的装饰。
-- **没人动的时候画面也是活的**：至少两样东西在动。
+- **Check the silhouette first**: filled in black, you can still tell what it is and which way it faces.
+- **Build things the way they really are**: how limbs connect, where the parts of a machine are. Find out before drawing; don't pile up circles and rectangles from memory.
+- **Everything follows one set of rules**: line weight, direction of light, amount of detail. The interface and the title too.
+- **Put things in the scene that would really be there**, dense here and sparse there, not decoration scattered evenly.
+- **The picture is alive even when nobody touches the buttons**: at least two things are moving.
 
-图用代码画，或者写脚本渲染成 PNG。也可以用许可允许商用和修改的现成素材（例如 CC0），记下来源和许可，全套用同一家的，不要东拼西凑。玩家给了自己画的、拍的，优先用：纸上的涂鸦拍下来就能用，比什么都有他的样子。
+Draw images with code, or write scripts that render PNGs. You can also use existing assets whose license allows commercial use and changes (CC0, for example). Record the source and the license, and use one set by one author instead of mixing. If the player has their own drawings or photos, use those first: a photo of a doodle on paper works, and nothing looks more like them.
 
-### 不要有 AI 味
+### No AI look
 
-这几条是要求，不是建议。除非玩家点名要，不出现：
+These are requirements, not suggestions. Unless the player asks for them, avoid:
 
-- 橙青撞色（橙色主角配深蓝夜空也算）、紫到橙的渐变天空；
-- 没有来处的发光、柔光、模糊的光团、整屏泛光、暗角；
-- 星形的爆炸、满屏一样的圆点粒子；
-- 半透明的玻璃卡片、圆角胶囊按钮、渐变底的通用列表；
-- 粗细一样的轮廓线加两三阶分块明暗加圆角几何形：代码画图最省事的样子，每款都这样就都是一个味。
+- orange against teal (an orange hero against a deep blue night sky counts), and skies fading from purple to orange;
+- glow without a source, soft light, blurry blobs of light, bloom over the whole screen, vignettes;
+- star-shaped explosions, a screen full of identical round particles;
+- translucent glass cards, pill-shaped buttons, generic lists on a gradient;
+- outlines of one weight plus two or three steps of flat shading plus rounded geometric shapes: the easiest way to draw with code, and if every game does it they all look the same.
 
-**标题和菜单也是游戏的一部分。** 菜单做成这个世界里的一样东西（一块钢板、一张告示、作业本的一页），不是浮在画面上的系统列表。选中的那项要看得出来，会动、有声音，宽度不变。
+**The title and the menus are part of the game.** Make the menu an object from this world (a steel plate, a notice, a page of an exercise book), not a system list floating over the picture. The selected item stands out, moves and makes a sound, and its width does not change.
 
-**封面**（做法见 `guide/publish.md`）：一个主角，一件正在发生的事，让人想玩；不是截一张游戏画面加上标题。
+**The cover** (how to make it: `guide/publish.md`): one hero and one thing happening, so that people want to play. Not a screenshot with a title on it.
 
-## 4. 拿给玩家之前，自己先玩、先看
+## 4. Play it and look at it yourself before the player does
 
-有一条不过，改了再给他。
+If any point fails, fix it first.
 
-**玩**，都用测试脚本做，说得出结果才算玩过：
+**Play**, always with test scripts. It counts only if you can state the result:
 
-- 从开局玩到输、从开局玩到赢（没有输赢的，撑满一局），各有一个脚本。
-- 照第 2 节的办法模拟新手玩几局，记下能撑多久、死在哪。一开局就死，或者怎么都死不了，都要改难度。
-- 第 1 节那几条，拿做出来的游戏再答一遍：玩家真的在选吗？有没有一种打法永远最好，别的都不用试？
+- One script plays from the start to losing and one from the start to winning (if the game has no win or loss, one full run).
+- Simulate a beginner as described in section 2 for a few runs, and note how long they last and what kills them. If they die at once, or never, change the difficulty.
+- Answer the questions of section 1 again for the game you made: is the player really deciding? Is there one approach that is always best, so that nothing else is worth trying?
 
-**看**，截标题、玩得最激烈的时候、结算各一张，逐张看：
+**Look**: take a screenshot of the title, of the most intense moment and of the results, and go through them one by one:
 
-- 缩到三分之一宽，还一眼找得到主角、敌人和目标。
-- 遮住名字，还认得出是这一款；换个主角颜色就能变成别的游戏的，重画。
-- 上面“不要有 AI 味”的，一样都没有。
-- 没有还没画的色块，标题不是系统自带的字。
-- 没玩过的人看第一屏，知道按什么。
+- At a third of the width, you still find the hero, the enemies and the goal at a glance.
+- With the name covered, you can still tell which game it is. If another hero color would turn it into a different game, draw it again.
+- Nothing from "No AI look" is in it.
+- No undrawn blocks are left, and the title is not in the system font.
+- Someone who has never played knows from the first screen what to press.
 
-然后打开给他玩，告诉他按哪些键。画风顺带提一句就行：“现在是……，想换成……或者……也可以。”
+Then open it for the player and say which buttons to use. Mention the style in passing: "This is …. It could also be … or …, if you like."
 
-他说不好玩，就改玩法，不要靠加内容、加特效、加画面来补。改了两三轮还不行，换一个玩法。
+If they say it isn't fun, change the gameplay. Don't make up for it with more content, effects or graphics. If two or three rounds don't help, choose another idea.

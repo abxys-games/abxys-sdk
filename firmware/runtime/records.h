@@ -1,6 +1,8 @@
-/* 纪录：游戏的个人最佳和成就（gw_api.h 的 gw_records_api，规则见 docs/records.md）。
- * 声明来自游戏包的纪录段（gwp.h 的 gwp_records）；个人最佳和成就存在当前存档目录的槽 4，第一次用到时才读，
- * 所以重放录制时换了存档目录也读得对。槽 4 和游戏的存档一样录进录制、跟着备份和删除。 */
+/* Records: a game's personal bests and achievements (gw_records_api in gw_api.h; the rules are in docs/records.md).
+ * The declarations come from the records section of the game package (gwp_records in gwp.h). Personal bests and
+ * achievements are kept in slot 4 of the current save directory and read only when first needed, so they are also
+ * right when a replay of a recording has switched the save directory. Slot 4 goes into recordings and is backed up
+ * and deleted just like the game's own save data. */
 #ifndef GWGO_RECORDS_H
 #define GWGO_RECORDS_H
 
@@ -9,55 +11,66 @@
 #include "gw/gw_api.h"
 #include "gw/gwp.h"
 
-#define RECORDS_SLOT 4u /* 存档目录里归系统的槽，游戏的 storage 读写不到 */
+#define RECORDS_SLOT 4u /* the slot in the save directory that belongs to the system; the game's storage
+                         * cannot read or write it */
 
-/* 换游戏时调用：从 path 的 offset 处读纪录段（size 为 0 表示游戏没有声明）；fps 用来把帧数显示成时间。
- * 段不完整时记一行日志、按没有声明处理，返回 -1。 */
+/* Called when the game changes: reads the records section at offset in path (size 0 means the game declares none).
+ * fps is used to show frame counts as time.
+ * When the section is incomplete, logs a line, treats it as not declared and returns -1. */
 int records_start(const char *path, uint32_t offset, uint32_t size, uint32_t fps);
 
-/* 把改过的纪录写进卡（退出游戏、打开系统菜单、休眠时，换游戏前）：游戏运行中改了纪录只记在内存里，免得写卡卡住那一帧。 */
+/* Writes changed records to the card (on leaving the game, opening the system menu, going to sleep, and before changing
+ * games). While the game runs, changes are only kept in memory, so that writing the card does not stall that frame. */
 void records_flush(void);
 
-/* 重放录制时调用：这一次运行的成绩和成就不报给服务。下一次 records_start 恢复。 */
+/* Called when replaying a recording: scores and achievements of this launch are not reported to the service. The next
+ * records_start turns reporting back on. */
 void records_silence(void);
 
-/* 每日一局的日期（gw_records_api.today）：records_start 时取 hal_utc_day()，录进录制；重放时换成录下的。 */
+/* The date of the daily run (gw_records_api.today): taken from hal_utc_day() in records_start and stored in
+ * recordings; a replay sets it to the recorded one. */
 uint32_t records_today(void);
 void records_set_today(uint32_t day);
 
-/* 能联网的掌机端接上这两个，把成绩和成就报给服务（modules/store 的 policy.c，docs/device-api.md 的“纪录”）；
- * 默认什么也不做（弱定义）。path 是游戏包，score 是在范围内的一局（不只是新的个人最佳），achievement 是新解锁的。 */
+/* Handhelds that can go online implement these two to report scores and achievements to the service (policy.c in
+ * modules/store, docs/device-api.md); by default they do nothing (weak definitions). path is the game package, score
+ * is any run within the valid range (not only a new personal best), achievement is a newly unlocked one. */
 void records_scored(const char *path, const char *mode, int32_t score);
 void records_achieved(const char *path, const char *achievement);
 
 extern const gw_records_api records_api;
 
-/* ---- 能联网的掌机端给的榜（modules/store 的 policy.c，docs/device-api.md 的“纪录”） ---- */
+/* ---- Leaderboards, provided by handhelds that can go online (policy.c in modules/store, docs/device-api.md) ---- */
 
-/* 一个模式在当前平衡版本下的榜单摘要（上次同步或这一次运行里上报带回的），加上追的人。 */
+/* The leaderboard summary of a mode for the current balance version (from the last sync, or returned by a report
+ * during this launch), plus the rival. */
 typedef struct records_board {
     uint8_t has_record, has_best, has_rival;
-    int32_t record;                     /* 全球纪录 */
-    int32_t best;                       /* 账号的个人最佳（各台掌机里最好的） */
-    int32_t rival;                      /* 追的人现在的个人最佳 */
-    uint32_t rank, players;             /* 全球榜的名次（0 是没有成绩）和人数 */
-    uint32_t today_rank, today_players; /* 今日榜 */
-    uint32_t rival_avatar;              /* 追的人的像素头像种子 */
+    int32_t record;                     /* the world record */
+    int32_t best;                       /* the account's personal best (the best across its handhelds) */
+    int32_t rival;                      /* the rival's personal best now */
+    uint32_t rank, players;             /* rank on the world board (0: no score yet) and number of players */
+    uint32_t today_rank, today_players; /* today's board */
+    uint32_t rival_avatar;              /* pixel avatar seed of the rival */
     char rival_name[48];
-    uint32_t reported;                  /* 这一次运行里收到这个榜的上报结果的次数：变了就是又报完了一局 */
-    /* 账号在这个模式正在进行的挑战（docs/device-api.md 的“挑战”）：has_room 为 0 时没有 */
+    uint32_t reported;                  /* how many report results for this board arrived during this launch: when it
+                                         * changes, another run has been reported */
+    /* The challenge the account is in for this mode (docs/device-api.md); none when has_room is 0 */
     uint8_t has_room, room_has_rank, room_has_ahead;
-    uint32_t room_code, room_members, room_rank; /* 你在房间里的名次（room_has_rank：有成绩了） */
-    uint32_t room_left;                         /* 还剩多少秒 */
-    int32_t room_score, room_ahead;             /* 你在房间里的成绩、排在你前面的那个人的成绩 */
+    uint32_t room_code, room_members, room_rank; /* your rank in the room (room_has_rank: you have a score) */
+    uint32_t room_left;                         /* seconds left */
+    int32_t room_score, room_ahead;             /* your score in the room, and the score of the
+                                                 * player just ahead of you */
     uint32_t room_ahead_avatar;
     char room_ahead_name[48];
 } records_board;
 
-/* path 这款游戏 mode 模式的榜：离线、没绑定、开发版或者没有时返回 0。每帧都可能调用，要快。弱定义返回 0。 */
+/* The leaderboard of mode in the game at path; returns 0 when offline, not linked to an account, a development build,
+ * or when there is none. May be called every frame, so it must be fast. The weak definition returns 0. */
 int records_board_get(const char *path, const char *mode, uint32_t balance, records_board *out);
 
-/* 纪录面板要的榜（GET /api/device/board）：前三名、你前面的那个人和你自己，全球和今日各一份。 */
+/* The boards for the records panel (GET /api/device/board): the top three, the player just ahead of you, and you; one
+ * world board and one for today. */
 #define RECORDS_ROWS 5u
 typedef struct records_row {
     uint32_t rank;
@@ -68,118 +81,131 @@ typedef struct records_row {
 } records_row;
 
 typedef struct records_detail {
-    uint32_t players[2]; /* 0 全球，1 今日 */
+    uint32_t players[2]; /* 0 world, 1 today */
     uint32_t count[2];
     records_row rows[2][RECORDS_ROWS];
-    uint32_t achievers;  /* 这款游戏的玩家数 */
-    uint32_t achieved[GWP_RECORD_ACHIEVEMENTS]; /* 每个成就（声明的下标）有几个人解锁了 */
+    uint32_t achievers;  /* number of players of this game */
+    uint32_t achieved[GWP_RECORD_ACHIEVEMENTS]; /* how many players unlocked each achievement (by declaration index) */
 } records_detail;
 
-/* 开始取 path 这款游戏 mode 模式的面板数据，返回 0；离线、没绑定时返回 -1。records_fetched 看结果：1 取到了（*out 有效），
- * 0 还在取，-1 失败。都是弱定义（返回 -1）。 */
+/* Starts fetching the panel data of mode in the game at path and returns 0; returns -1 when offline or not linked to
+ * an account. records_fetched gives the result: 1 done (*out is valid), 0 still fetching, -1 failed. Both are weak
+ * definitions (returning -1). */
 int records_fetch(const char *path, const char *mode);
 int records_fetched(records_detail *out);
 
-/* ---- 挑战（docs/device-api.md 的“挑战”）：能联网的掌机端给，都是弱定义（离线） ---- */
+/* ---- Challenges (docs/device-api.md): provided by handhelds that can go online, all weak
+ * definitions (offline) ---- */
 
 typedef struct records_room {
-    uint32_t code;         /* 4 位数 */
+    uint32_t code;         /* a 4-digit number */
     char mode[GWP_RECORD_ID_LEN];
-    char owner[48];        /* 发起人 */
+    char owner[48];        /* who started it */
     uint32_t owner_avatar;
-    int32_t target;        /* 发起人的个人最佳 */
-    uint32_t line;         /* 那句话（records_phrase 的下标） */
+    int32_t target;        /* personal best of the player who started it */
+    uint32_t line;         /* the challenge line (an index for records_phrase) */
     uint32_t members;
-    uint32_t left;         /* 还剩多少秒（取到的时候） */
-    /* 你在的那一场才有： */
-    uint32_t rank;         /* 你的名次，0 是还没有成绩 */
+    uint32_t left;         /* seconds left (when it was fetched) */
+    /* Only for the challenge you are in: */
+    uint32_t rank;         /* your rank; 0: no score yet */
     int32_t score;
-    uint32_t scored;       /* 有成绩的人数 */
+    uint32_t scored;       /* number of players with a score */
     uint8_t has_ahead;
-    int32_t ahead;         /* 排在你前面的那个人的成绩 */
+    int32_t ahead;         /* score of the player just ahead of you */
     char ahead_name[48];
     uint32_t count;
-    records_row rows[RECORDS_ROWS]; /* 房间榜：前三名、你前面的那个人和你 */
-    char url[128];         /* 挑战页的地址（二维码） */
+    records_row rows[RECORDS_ROWS]; /* the room's board: the top three, the player just ahead of you, and you */
+    char url[128];         /* address of the challenge page (for the QR code) */
 } records_room;
 
 #define RECORDS_OPEN_ROOMS 4u
 typedef struct records_rooms {
     uint8_t has_mine;
-    records_room mine;     /* 你在的那一场（发起、加入的结果也在这里） */
+    records_room mine;     /* the one you are in (the results of create and join are also here) */
     uint32_t count;
-    records_room open[RECORDS_OPEN_ROOMS]; /* 这款游戏别的正在进行的挑战；按码查到的那一场放在 open[0] */
-    uint32_t busy;         /* RECORDS_ERR_BUSY：你在的那一场的码 */
+    records_room open[RECORDS_OPEN_ROOMS]; /* other challenges of this game in progress; one looked up
+                                            * by code is in open[0] */
+    uint32_t busy;         /* RECORDS_ERR_BUSY: the code of the challenge you are in */
 } records_rooms;
 
 enum { RECORDS_LIST, RECORDS_FIND, RECORDS_CREATE, RECORDS_JOIN };
 enum {
-    RECORDS_ERR_FAIL = -1,   /* 网络、服务出错，或者离线 */
-    RECORDS_ERR_NONE = -2,   /* 没有这场挑战（或者已经结束） */
-    RECORDS_ERR_FULL = -3,   /* 满 100 人了 */
-    RECORDS_ERR_BUSY = -4,   /* 已经在这款游戏的另一场挑战里（busy 是它的码） */
-    RECORDS_ERR_NOBEST = -5, /* 没有个人最佳，发起不了 */
-    RECORDS_ERR_UNBOUND = -6, /* 这台掌机没绑定 */
+    RECORDS_ERR_FAIL = -1,   /* network or service error, or offline */
+    RECORDS_ERR_NONE = -2,   /* no such challenge (or it has ended) */
+    RECORDS_ERR_FULL = -3,   /* full, 100 players */
+    RECORDS_ERR_BUSY = -4,   /* already in another challenge of this game (busy is its code) */
+    RECORDS_ERR_NOBEST = -5, /* no personal best, so you cannot start one */
+    RECORDS_ERR_UNBOUND = -6, /* this handheld is not linked to an account */
 };
 
-/* 开始一个挑战的请求，交给纪录线程，一次一个（新的顶掉还没回来的）：path 这款游戏（records_path()），
- * RECORDS_LIST 你在的那一场和正在进行的挑战，RECORDS_FIND code 那一场，RECORDS_CREATE 用 mode、line 发起，
- * RECORDS_JOIN 加入 code；leave 为真时先离开你在的那一场。返回 0 开始了，-1 离线、没绑定。 */
+/* Starts a challenge request on the records thread, one at a time (a new one replaces one that has not come back),
+ * for the game at path (records_path()): RECORDS_LIST the challenge you are in and those in progress, RECORDS_FIND
+ * the one with code, RECORDS_CREATE start one with mode and line, RECORDS_JOIN join code; when leave is true, first
+ * leave the one you are in. Returns 0 when started, -1 when offline or not linked to an account. */
 int records_challenge(const char *path, int what, uint32_t code, const char *mode, uint32_t line, int leave);
-/* 结果：1 好了（*out 有效），0 还在做，RECORDS_ERR_* 失败。发起、加入成功后，这款游戏的榜单摘要跟着换成新的挑战。 */
+/* The result: 1 done (*out is valid), 0 still working, RECORDS_ERR_* failed. After a successful create or join, the
+ * game's leaderboard summary switches to the new challenge. */
 int records_challenged(records_rooms *out);
 
-/* 挑战的话：平台的 8 句，接着游戏清单里的（最多 4 句）。 */
+/* Challenge lines: the platform's 8, followed by those in the game's manifest (at most 4). */
 #define RECORDS_PLATFORM_LINES 8u
 uint32_t records_phrase_count(void);
 void records_phrase(uint32_t i, int zh, char *out, uint32_t cap);
 
-/* ---- 系统界面用（apps/records_ui.c、主菜单） ---- */
+/* ---- For the system UI (apps/records_ui.c, the main menu) ---- */
 
 uint32_t records_mode_count(void);
 uint32_t records_achievement_count(void);
 const gwp_mode *records_mode(uint32_t i);
-/* 第 i 个成就（定长的部分：id 和 flags）；没有时返回 NULL。 */
+/* Achievement i (the fixed-size part: id and flags); NULL when there is none. */
 const gwp_achievement *records_achievement(uint32_t i);
-/* 纪录段里的一段文字（gwp_mode.name 这种两种语言的偏移）：按系统的语言取，没有时取英文，从游戏包里读。 */
+/* A text in the records section (offsets for two languages, like gwp_mode.name): in the system language, or English
+ * when that is missing; read from the game package. */
 void records_text(const uint32_t texts[2], int zh, char *out, uint32_t cap);
-/* 这个模式在卡上的个人最佳（当前平衡版本）：有时返回 1。 */
+/* The personal best of this mode on the card (current balance version): returns 1 when there is one. */
 int records_best(uint32_t mode, int32_t *best);
-/* 成就解锁了没有。 */
+/* Whether the achievement is unlocked. */
 int records_is_unlocked(uint32_t achievement);
-/* 成绩按清单的显示方式写成 ASCII（不带单位），同 lines 的标签：58、182,400、1:02.33、S4 182。 */
+/* Writes a score as ASCII in the manifest's display format (without a unit), same as the labels from lines: 58,
+ * 182,400, 1:02.33, S4 182. */
 void records_format(uint32_t mode, int32_t score, char *out, uint32_t cap);
-/* a 比 b 好。 */
+/* a is better than b. */
 int records_beats(uint32_t mode, int32_t a, int32_t b);
-/* 上一次开局的模式（存在槽 4，跨运行）；没有时是 0（主模式）。 */
+/* The mode of the last run started (kept in slot 4, across launches); 0 (the main mode) when there is none. */
 uint32_t records_last_mode(void);
-/* 这款游戏的榜单摘要（records_board_get），mode 是声明的下标。 */
+/* This game's leaderboard summary (records_board_get); mode is the declaration index. */
 int records_board_of(uint32_t mode, records_board *out);
-/* 游戏包的路径（records_start 给的）和游戏的帧率。 */
+/* The path of the game package (as given to records_start) and the game's frame rate. */
 const char *records_path(void);
 uint32_t records_fps(void);
-/* 主菜单上看一款不在运行的游戏：从包里找到纪录段读进来，个人最佳和成就读 /saves/<id>/ 的槽 4。没有声明时返回 -1。 */
+/* For looking at a game that is not running, from the main menu: finds the records section in the package and reads
+ * it; personal bests and achievements come from slot 4 of /saves/<id>/. Returns -1 when nothing is declared. */
 int records_open(const char *path, const char *id);
 
-/* 一局的结果（结算条用）：上报一局时定下来，下一次开局时结束。 */
-enum { RECORDS_PLAIN, RECORDS_BEST, RECORDS_BACK, RECORDS_WORLD }; /* 没刷新、新的个人最佳、抢回来了、新的全球纪录 */
+/* The result of a run (for the results bar): decided when the run's score is submitted, ends
+ * when the next run begins. */
+enum { RECORDS_PLAIN, RECORDS_BEST, RECORDS_BACK, RECORDS_WORLD }; /* not improved, new personal best, taken
+                                                                    * back, new world record */
 typedef struct records_outcome {
-    uint32_t serial;  /* 这次运行里上报过几局；0 是还没有 */
-    int open;         /* 结算中：上报之后、下一次开局之前 */
-    int online;       /* 上报时有联网的榜 */
+    uint32_t serial;  /* how many scores were submitted during this launch; 0: none yet */
+    int open;         /* showing the result: after the submit, before the next run begins */
+    int online;       /* there was an online leaderboard at the submit */
     uint32_t mode;
     int32_t score;
     uint32_t kind;    /* RECORDS_* */
-    int32_t gain;     /* RECORDS_BEST：比原来的个人最佳好多少（绝对值，同成绩的单位）；第一次有成绩时 -1 */
-    char rival[48];   /* RECORDS_BACK：又超过的那个人 */
-    uint32_t reported; /* 上报时榜的 reported：变了就是这一局的排名回来了 */
-    int room;          /* 上报时在这个模式的挑战里 */
-    uint32_t room_rank; /* 上报之前在房间里的名次（0 是还没有成绩）：结算条写“升到第 N 名” */
+    int32_t gain;     /* RECORDS_BEST: how much better than the old personal best (absolute value, in the unit of the
+                       * score); -1 for a first score */
+    char rival[48];   /* RECORDS_BACK: the player you passed again */
+    uint32_t reported; /* the board's reported at the submit: when it changes, the ranking of this run has come back */
+    int room;          /* in a challenge of this mode at the submit */
+    uint32_t room_rank; /* your rank in the room before the submit (0: no score yet), so that the results bar
+                         * can say "up to rank N" */
 } records_outcome;
 
 const records_outcome *records_last(void);
 
-/* 解锁了的成就排队等着出牌子（apps/records_ui.c 取走）：取到时返回 1，id 是声明的下标。 */
+/* Unlocked achievements wait in a queue to be shown as a badge (taken by apps/records_ui.c): returns 1 when it got
+ * one; the value is the declaration index. */
 int records_next_unlock(uint32_t *achievement);
 
 #endif

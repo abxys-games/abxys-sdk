@@ -1,13 +1,23 @@
-/* 工具库·光照：暗处涂上环境光的颜色，灯光照到的地方露出场景。按效果等级用两种做法：
- *   效果等级 2 以上：用一块离屏画布当遮罩，灯光在遮罩上分 4 圈加亮，最后把遮罩乘到画面上（GW_BLEND_MULTIPLY）：
- *                    软边，暗处看得见变暗的场景；
- *   效果等级 1（G&W）或者没给遮罩（mask 为 0）：逐行把灯光圈外面涂成环境色：硬边（边缘那一圈隔行涂），暗处看不见。
- *                    原因：整屏相乘在 G&W 上要用掉约 60% 的绘制预算，直接涂色只要约 20%，也不用占堆。
- *     static gw_handle mask;  // game_init 里：mask = gw_effects() >= GW_EFFECTS_ENHANCED ? gw_canvas(gw_width(), gw_height()) : 0;
- *     gw_light_begin(mask, GW_RGB(40, 40, 70));                 // 环境光：越暗越黑
- *     gw_light_add(mask, hero_x - cam_x, hero_y - cam_y, 60, GW_RGB(255, 230, 180));   // 最多 16 盏
- *     gw_light_apply(mask);                                     // 画完场景之后、画界面之前
- * 灯光的坐标是屏幕坐标（减去镜头）；灯光的颜色只在遮罩的做法里起作用。 */
+/* Kit, lighting: dark places get the ambient color, and the scene shows where the lights reach. There are two methods,
+ * chosen by the effect level:
+ *   Effect level 2 and above: an off-screen canvas is the mask; each light brightens the mask in 4 rings, and at the
+ *     end the mask is multiplied onto the screen (GW_BLEND_MULTIPLY). Soft edges, and the darkened scene is visible in
+ *     dark places;
+ *   Effect level 1 (G&W), or no mask (mask is 0): everything outside the circles of light is filled with the ambient
+ *     color, row by row. Hard edges (the ring at the edge is filled on every other row), and nothing is visible in dark
+ *     places. Reason: multiplying the whole screen would take about 60% of the draw budget on G&W, filling directly
+ *     takes only about 20%, and it needs no heap.
+ *
+ *     static gw_handle mask;
+ *     // in game_init:
+ *     mask = gw_effects() >= GW_EFFECTS_ENHANCED ? gw_canvas(gw_width(), gw_height()) : 0;
+ *     // after drawing the scene, before drawing the interface:
+ *     gw_light_begin(mask, GW_RGB(40, 40, 70));   // ambient light: the darker, the blacker
+ *     gw_light_add(mask, hero_x - cam_x, hero_y - cam_y, 60, GW_RGB(255, 230, 180));
+ *     gw_light_apply(mask);
+ *
+ * Without a mask there can be at most 16 lights, and more are ignored. The coordinates of a light are screen
+ * coordinates (subtract the camera); the color of a light only matters with a mask. */
 #ifndef GW_KIT_LIGHT_H
 #define GW_KIT_LIGHT_H
 
@@ -15,11 +25,12 @@
 
 GW_EXTERN_C_BEGIN
 
-/* 把遮罩填成环境光的颜色。 */
+/* Fill the mask with the color of the ambient light. */
 void gw_light_begin(gw_handle mask, gw_color ambient);
-/* 在遮罩的 (x, y) 加一盏半径 radius 的灯：中心最亮（color），往外渐暗；几盏灯叠在一起更亮。 */
+/* Add a light with the given radius at (x, y) of the mask: brightest at the center (color), getting darker outwards;
+ * several lights on top of each other are brighter. */
 void gw_light_add(gw_handle mask, int32_t x, int32_t y, int32_t radius, gw_color color);
-/* 把暗处画到屏幕上；之后混合方式回到直接覆盖、绘制原点是 (0, 0)。 */
+/* Draw the dark places onto the screen; afterwards the blend mode is overwriting and the drawing origin is (0, 0). */
 void gw_light_apply(gw_handle mask);
 
 GW_EXTERN_C_END

@@ -7,9 +7,10 @@ import (
 	"math"
 )
 
-// 合成器只用整数运算，保证任何平台上的输出逐字节相同（浮点参数在读入时立即换算成整数）。
+// The synthesizer uses only integer arithmetic, so its output is byte-identical on every platform
+// (floating-point parameters are converted to integers as soon as they are read).
 
-// sinQuarter 与 sdk/src/game/gw_math.c 的 sin_table 相同：round(sin(i·π/512)·65536)。
+// sinQuarter is the same as sin_table in sdk/src/game/gw_math.c: round(sin(i·π/512)·65536).
 var sinQuarter = [257]int32{
 	0, 402, 804, 1206, 1608, 2010, 2412, 2814, 3216, 3617, 4019, 4420,
 	4821, 5222, 5623, 6023, 6424, 6824, 7224, 7623, 8022, 8421, 8820, 9218,
@@ -35,7 +36,7 @@ var sinQuarter = [257]int32{
 	65516, 65525, 65531, 65535, 65536,
 }
 
-// sin4096 返回角度（一圈 4096）的正弦，16.16 定点数。
+// sin4096 returns the sine of an angle (4096 per turn) as a 16.16 fixed-point number.
 func sin4096(a uint32) int32 {
 	a &= 4095
 	q, r := a>>10, a&1023
@@ -53,7 +54,7 @@ func sin4096(a uint32) int32 {
 	return v
 }
 
-// 波形
+// Waves
 const (
 	waveSquare = iota
 	waveTriangle
@@ -64,11 +65,12 @@ const (
 
 var waveNames = map[string]int{"square": waveSquare, "triangle": waveTriangle, "saw": waveSaw, "sine": waveSine, "noise": waveNoise}
 
-// osc 是相位累加振荡器，输出 -32767..32767。方波和锯齿波在跳变处用 PolyBLEP 修正（限带）：
-// 朴素的方波在 22050Hz 下高次谐波折返成刺耳的杂音，修正后听起来干净得多。
+// osc is a phase accumulator oscillator with an output of -32767..32767. Square and sawtooth waves are
+// corrected with PolyBLEP at their jumps (band-limited): at 22050 Hz the harmonics of a naive square wave fold
+// back into harsh noise, and the corrected wave sounds much cleaner.
 type osc struct {
 	wave  int
-	duty  uint32 // 方波高电平所占的相位
+	duty  uint32 // phase during which the square wave is high
 	phase uint32
 	lfsr  uint32
 	noise int32
@@ -78,7 +80,8 @@ func newOsc(wave int, dutyQ16 uint32) *osc {
 	return &osc{wave: wave, duty: dutyQ16 << 16, lfsr: 0xACE1}
 }
 
-// polyBLEP 是不连续点附近的修正量（满幅 32767）：t 是相位、dt 是每个采样的相位增量，都是 Q16。
+// polyBLEP is the correction near a discontinuity (full scale 32767). t is the phase and dt the phase step per
+// sample, both in Q16.
 func polyBLEP(t, dt int64) int64 {
 	if dt <= 0 {
 		return 0
@@ -94,7 +97,7 @@ func polyBLEP(t, dt int64) int64 {
 	return 0
 }
 
-// next 用频率 freq（毫赫兹）前进一个采样并返回输出。
+// next advances by one sample at frequency freq (in millihertz) and returns the output.
 func (o *osc) next(freq int64) int32 {
 	inc := uint32(uint64(freq) * (1 << 32) / (SoundRate * 1000))
 	old := o.phase
@@ -119,7 +122,7 @@ func (o *osc) next(freq int64) int32 {
 		return int32(min(max(v, -32767), 32767))
 	case waveSine:
 		return min(sin4096(old>>20)>>1, 32767)
-	default: // 噪声：每个周期换一个随机值，音高越高越“沙”
+	default: // noise: a new random value every period; the higher the pitch, the more it hisses
 		if o.phase < old || o.noise == 0 {
 			bit := (o.lfsr ^ o.lfsr>>2 ^ o.lfsr>>3 ^ o.lfsr>>5) & 1
 			o.lfsr = (o.lfsr>>1 | bit<<15) & 0xFFFF
@@ -129,35 +132,37 @@ func (o *osc) next(freq int64) int32 {
 	}
 }
 
-// sfxLayer 是一层声音。*.sfx.json 没有 layers 时整个文件就是一层（sfxr 风格的参数），有 layers 时每个元素是一层，
-// 各层叠在一起，可以再加回声。
+// sfxLayer is one layer of sound. Without layers, a *.sfx.json file is one layer (sfxr-style parameters). With
+// layers, each element is one layer; the layers are mixed together, and an echo can be added.
 type sfxLayer struct {
 	Wave         string     `json:"wave"`
 	Freq         float64    `json:"freq"`
 	FreqEnd      *float64   `json:"freq_end"`
-	Slide        string     `json:"slide"` // 音高从 freq 到 freq_end：linear（默认）或 fast（先快后慢，像撞击、落下）
+	Slide        string     `json:"slide"` // pitch from freq to freq_end: linear (default) or fast (fast at first and then slowly, like an impact or a fall)
 	Duty         *float64   `json:"duty"`
-	Start        float64    `json:"start"` // 这一层从第几秒开始（只在 layers 里用）
+	Start        float64    `json:"start"` // start of this layer in seconds (only in layers)
 	Attack       float64    `json:"attack"`
 	Sustain      float64    `json:"sustain"`
 	Decay        float64    `json:"decay"`
-	DecayCurve   string     `json:"decay_curve"` // linear（默认）或 smooth（先快后慢，像敲击后的余音）
+	DecayCurve   string     `json:"decay_curve"` // linear (default) or smooth (fast at first and then slowly, like the ring after a hit)
 	VibratoDepth float64    `json:"vibrato_depth"`
 	VibratoHz    float64    `json:"vibrato_hz"`
-	Detune       float64    `json:"detune"` // 音分（-100..100）：再叠一个高这么多的振荡器，声音更厚
+	Detune       float64    `json:"detune"` // in cents (-100..100): adds an oscillator that is this much higher, for a thicker sound
 	Filter       *sfxFilter `json:"filter"`
 	Volume       *float64   `json:"volume"`
 }
 
-// sfxFilter 是一层的滤波器（状态变量滤波器，截止频率可以从 cutoff 扫到 cutoff_end）。
+// sfxFilter is the filter of a layer (a state variable filter whose cutoff can sweep from cutoff to
+// cutoff_end).
 type sfxFilter struct {
-	Type      string   `json:"type"` // lowpass、highpass 或 bandpass
+	Type      string   `json:"type"` // lowpass, highpass or bandpass
 	Cutoff    float64  `json:"cutoff"`
 	CutoffEnd *float64 `json:"cutoff_end"`
-	Q         *float64 `json:"q"` // 0.5..8，默认 0.7；越大在截止频率附近越尖
+	Q         *float64 `json:"q"` // 0.5..8, default 0.7; larger values give a sharper peak near the cutoff
 }
 
-// sfxEcho 是整个音效的回声：每隔 delay 秒重复一次，每次乘 feedback，按 mix 混进去。
+// sfxEcho is the echo of the whole sound effect: it repeats every delay seconds, multiplied by feedback each
+// time, and is mixed in by mix.
 type sfxEcho struct {
 	Delay    float64 `json:"delay"`
 	Feedback float64 `json:"feedback"`
@@ -170,12 +175,13 @@ type sfxFile struct {
 	Echo   *sfxEcho   `json:"echo"`
 }
 
-// fixed 把浮点参数换算成整数：先乘再四舍五入（显式转换阻止编译器合并乘加，结果在各平台一致）。
+// fixed converts a floating-point parameter to an integer: multiply, then round (the explicit conversion keeps
+// the compiler from fusing the multiply and add, so the result is the same on every platform).
 func fixed(v, scale float64) int64 {
 	return int64(math.Round(float64(v * scale)))
 }
 
-// compileSFX 把音效参数合成成采样。
+// compileSFX synthesizes sound effect parameters into samples.
 func compileSFX(file string, data []byte) ([]int16, error) {
 	var p sfxFile
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -232,7 +238,8 @@ func compileSFX(file string, data []byte) ([]int16, error) {
 			return nil, bad("echo: delay must be 0.01..1 seconds, feedback 0..0.8, mix 0..1")
 		}
 		d, fb, wet := fixed(e.Delay, SoundRate), fixed(e.Feedback, 256), fixed(e.Mix, 256)
-		// 回声的尾巴：重复到混进去的回声比原来弱 40dB 为止（最多 3 秒）。原因：音效常驻内存，听不见的尾巴白占地方。
+		// Echo tail: repeat until the echo mixed in is 40 dB below the original (at most 3 seconds). Reason:
+		// sound effects stay in memory, and a tail that cannot be heard wastes space.
 		tail, level := int64(0), int64(65536)*wet>>8
 		for level > 655 && tail < 3*SoundRate {
 			tail += d
@@ -261,7 +268,8 @@ func compileSFX(file string, data []byte) ([]int16, error) {
 	return out, nil
 }
 
-// softLimit 把叠加后的采样压进 16 位：满幅的 75% 以内原样，超出的部分 e 压成 e·R/(e + R)（和混音器的一样）。
+// softLimit fits mixed samples into 16 bits: values within 75% of full scale are unchanged, and the excess e
+// above that becomes e·R/(e + R) (the same as in the mixer).
 func softLimit(x int64) int16 {
 	const knee, r = 24576, 32767 - 24576
 	a := x
@@ -279,7 +287,7 @@ func softLimit(x int64) int16 {
 	return int16(y)
 }
 
-// renderLayer 合成一层（不含起始时间）。
+// renderLayer synthesizes one layer (without its start time).
 func renderLayer(p sfxLayer) ([]int64, error) {
 	wave, ok := waveNames[p.Wave]
 	if !ok {
@@ -340,7 +348,7 @@ func renderLayer(p sfxLayer) ([]int64, error) {
 	if p.Detune != 0 {
 		o2 = newOsc(wave, uint32(fixed(duty, 65536)))
 		o2.lfsr = 0x1D3B
-		ratio = 65536 + fixed(p.Detune, 37.855) // 2^(音分/1200) 在 ±100 音分内的线性近似
+		ratio = 65536 + fixed(p.Detune, 37.855) // linear approximation of 2^(cents/1200) within ±100 cents
 	}
 	var flt *svf
 	if p.Filter != nil {
@@ -385,10 +393,11 @@ func renderLayer(p sfxLayer) ([]int64, error) {
 	return out, nil
 }
 
-// svf 是状态变量滤波器（Zavalishin 的 TPT 结构，截止频率变化时也稳定），定点运算。
+// svf is a state variable filter (the TPT structure by Zavalishin, stable while the cutoff changes) in fixed
+// point.
 type svf struct {
 	kind              string
-	c0, c1, k         int64 // 截止频率（毫赫兹）和阻尼 1/Q（Q16）
+	c0, c1, k         int64 // cutoff (millihertz) and damping 1/Q (Q16)
 	ic1, ic2          int64
 	lastC, a1, a2, a3 int64
 }
@@ -411,13 +420,13 @@ func newSVF(f sfxFilter) (*svf, error) {
 	return &svf{kind: f.Type, c0: fixed(f.Cutoff, 1000), c1: fixed(end, 1000), k: fixed(1/q, 65536), lastC: -1}, nil
 }
 
-// next 过滤第 i 个（共 n 个）采样。
+// next filters sample i of n.
 func (f *svf) next(x, i, n int64) int64 {
 	c := f.c0 + (f.c1-f.c0)*i/n
 	if c != f.lastC {
-		// g = tan(π·fc/fs)：角度一圈 4096，π·fc/fs 就是 fc/fs·2048
+		// g = tan(π·fc/fs): with 4096 per turn, π·fc/fs is fc/fs·2048
 		ang := uint32(c * 2048 / (SoundRate * 1000))
-		ang = min(ang, 1000) // 不超过约 0.49 倍采样率
+		ang = min(ang, 1000) // at most about 0.49 times the sample rate
 		sn, cs := int64(sin4096(ang)), int64(sin4096(ang+1024))
 		g := sn * 65536 / max(cs, 1)
 		f.a1 = int64(1<<32) / (65536 + g*(g+f.k)>>16) // Q16

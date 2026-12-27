@@ -1,4 +1,4 @@
-/* 单元测试：直接调用游戏里的函数检查规则。gw test 会运行 tests/<名字>_test.c 里的每个 GW_TEST。 */
+/* Unit tests: check the rules by calling functions of the game directly. gw test runs every GW_TEST in tests/<name>_test.c. */
 #include <gw/gw_test.h>
 
 #include "game.h"

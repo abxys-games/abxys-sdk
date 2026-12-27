@@ -14,30 +14,42 @@ import (
 	"strings"
 )
 
-// CompileDir 编译 dir 下的全部素材（含子目录），按文件类型处理：
+// CompileDir compiles all assets under dir, including subdirectories, according to the file type:
 //
-//	*.txt           文本像素图：调色板、精灵、字体、地图（见 text.go；变宽和 Unicode 的字体见 font.go）
-//	NAME.bdf        BDF 点阵字体，只留用到的字形（见 font.go）；NAME.chars 列出另外要保留的字符
-//	NAME.sdkfont    随 SDK 提供的字体（内容是字体的名字，平滑字再加字号，见 font.go），另外附上它的许可证原文
-//	NAME@SIZE.ttf   平滑字：TrueType 字体按字号 SIZE 画成 8 位覆盖率的字形（见 aafont.go），裁剪规则同 NAME.bdf
-//	NAME@native.sdkfont、NAME@native@SIZE.ttf  原生模式的平滑字：字号按 480 行的原生画布，和高清的一样存轮廓、按本机倍数现画；
-//	                经典档的资源段里是空的占位，句柄编号不变
-//	NAME.png        PNG，自带调色板，按原图的颜色显示（经典档截成 RGB565；超过 255 种颜色时减色）；alpha 小于 128 的像素透明。
-//	                NAME@WxH.png 按 W×H 切成多帧（从左到右、从上到下）
-//	NAME@2x.png     高清图像，真彩色加 8 位 alpha（见 hdimage.go）；NAME@3x.png 同理，NAME@WxH@2x.png 切成多帧
-//	NAME@native.png  原生模式的图像（见 nativeName）：按 480 行的原生画布画的高清图像，NAME@native@2x.png 是 2 倍的一份；
-//	                NAME@WxH@native.png 切成多帧；经典档的资源段里是空的占位
-//	NAME.sfx.json   音效参数（见 synth.go）
-//	NAME.mml        音乐（见 mml.go）
-//	NAME.wav        WAV 音效；NAME.music.wav 是音乐
-//	其他文件         原样作为数据资源，名字保留扩展名
+//	*.txt           text pixel art: palettes, sprites, fonts and maps (see text.go; for proportional and Unicode fonts
+//	                see font.go)
+//	NAME.bdf        BDF bitmap font, only the glyphs in use are kept (see font.go); NAME.chars lists more characters to
+//	                keep
+//	NAME.sdkfont    a font that comes with the SDK (the file holds the name of the font, plus a size for smooth fonts,
+//	                see font.go); the text of its license is added to the package
+//	NAME@SIZE.ttf   smooth font: a TrueType font drawn at size SIZE as glyphs with 8-bit coverage (see aafont.go);
+//	                glyphs are selected as for NAME.bdf
+//	NAME@native.sdkfont, NAME@native@SIZE.ttf  smooth font for native mode: the size is for the 480-line native canvas;
+//	                outlines are stored as for hd and drawn at the scale of the device; the asset section of the classic
+//	                profile holds an empty placeholder, so handle numbers stay the same
+//	NAME.png        PNG with its own palette, shown in its original colors (truncated to RGB565 in the classic profile;
+//	                reduced when there are more than 255 colors); pixels with alpha below 128 are transparent.
+//	                NAME@WxH.png is cut into frames of W×H (left to right, top to bottom)
+//	NAME@2x.png     hd image, true color with 8-bit alpha (see hdimage.go); also NAME@3x.png; NAME@WxH@2x.png is cut
+//	                into frames
+//	NAME@native.png  image for native mode (see nativeName): an hd image drawn for the 480-line native canvas;
+//	                NAME@native@2x.png is the version at 2x and NAME@WxH@native.png is cut into frames; the asset
+//	                section of the classic profile holds an empty placeholder
+//	NAME.sfx.json   sound effect parameters (see synth.go)
+//	NAME.mml        music (see mml.go)
+//	NAME.wav        WAV sound effect; NAME.music.wav is music
+//	other files     stored unchanged as data assets; the name keeps the extension
 //
-// 资源名是相对 dir 的路径（用 / 分隔）去掉上面的后缀，最长 23 字节。dir 不存在时返回空列表。
-// tier 是游戏的档位：PNG 自带的调色板按它存（见 sdk/include/gw/gwa.h）。
-// 输出只取决于文件内容、相对路径和档位，任何平台上都逐字节相同。
+// The asset name is the path relative to dir (separated by /) without the suffixes above, at most 23 bytes. If
+// dir does not exist, the list is empty.
+// tier is the profile of the game; it determines how the palettes of PNG images are stored (see
+// sdk/include/gw/gwa.h).
+// The output depends only on the file contents, the relative paths and the profile, and is byte-identical on
+// every platform.
 func CompileDir(dir string, tier Tier) ([]Asset, error) { return CompileDirDensities(dir, tier, 1) }
 
-// CompileDirDensities 和 CompileDir 一样，平滑字另外画出 2 到 densities 倍的字形（做了高清的现代档游戏是 3）。
+// CompileDirDensities is like CompileDir. If densities is greater than 1 (3 for modern games that support hd),
+// it also stores the glyph outlines of smooth fonts, which are drawn at the scale of the device in hd mode.
 func CompileDirDensities(dir string, tier Tier, densities int) ([]Asset, error) {
 	if _, err := os.Stat(dir); os.IsNotExist(err) {
 		return nil, nil
@@ -59,9 +71,9 @@ func CompileDirDensities(dir string, tier Tier, densities int) ([]Asset, error) 
 	sort.Strings(files)
 	var out []Asset
 	var blocks []*textBlock
-	licenses := map[string]bool{}  // 用到的 SDK 字体要附带的许可证文件
-	hd := map[string][]hdSource{}  // 高清图像：资源名（可以带 @WxH）→ 各种密度（见 hdimage.go）
-	nat := map[string][]hdSource{} // 原生模式的图像：资源名（可以带 @WxH，不带 @native）→ 各种密度
+	licenses := map[string]bool{}  // license files that must go with the SDK fonts in use
+	hd := map[string][]hdSource{}  // hd images: asset name (may include @WxH) → the densities (see hdimage.go)
+	nat := map[string][]hdSource{} // native images: asset name (may include @WxH, without @native) → the densities
 	for _, rel := range files {
 		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
 		if err != nil {
@@ -149,7 +161,8 @@ var frameSuffix = regexp.MustCompile(`@(\d+)x(\d+)$`)
 func compileFile(assetDir, rel string, data []byte, blocks *[]*textBlock, licenses map[string]bool, tier Tier, densities int) ([]Asset, error) {
 	dir, base := path.Split(rel)
 	name := func(suffix string) string { return dir + strings.TrimSuffix(base, suffix) }
-	// 只有图像和平滑字能是原生模式的：别的素材写了 @native 也不会只给原生用，报错免得以为生效了。
+	// Only images and smooth fonts can be for native mode. @native on any other asset would not restrict it to
+	// native mode, so report an error rather than let the author believe it works.
 	for _, ext := range []string{".txt", ".bdf", ".sfx.json", ".mml", ".wav"} {
 		if strings.HasSuffix(base, ext) && IsNative(name(ext)) {
 			return nil, &Error{rel, 0, "only images (.png) and smooth fonts (.sdkfont, NAME@SIZE.ttf) can be for the native screen; drop the " + NativeSuffix}
@@ -179,7 +192,8 @@ func compileFile(assetDir, rel string, data []byte, blocks *[]*textBlock, licens
 				return nil, &Error{rel, 0, fmt.Sprintf("image is %dx%d, not a whole number of %dx%d frames", b.Dx(), b.Dy(), fw, fh)}
 			}
 		}
-		// 整张图共用一个自带的调色板，再按帧切开（从左到右、从上到下）。
+		// All frames of the image share one palette of its own. Then cut it into frames (left to right, top to
+		// bottom).
 		all, colors := ownPalette(img, tier)
 		var px []byte
 		frames := 0
@@ -209,11 +223,11 @@ func compileFile(assetDir, rel string, data []byte, blocks *[]*textBlock, licens
 		}
 		return []Asset{{Name: name(".mml"), Type: TypeSound, Data: EncodeSoundLoop(s, SoundMusic, loop), Note: note}}, nil
 	case strings.HasSuffix(base, ".chars"):
-		return nil, nil // BDF 字体要保留的字符，由 NAME.bdf 读
+		return nil, nil // characters to keep in a BDF font, read by NAME.bdf
 	case strings.HasSuffix(base, ".sdkfont"):
 		n := name(".sdkfont")
-		if IsNative(n) && tier != Modern { /* 原生模式的：经典档（G&W）用不到，放空的占位 */
-			if f, ok := sdkFonts[strings.Fields(string(data) + " ")[0]]; ok { /* 许可证照样登记：两个资源段的资源一一对应 */
+		if IsNative(n) && tier != Modern { /* for native mode: the classic profile (G&W) does not use it, so store an empty placeholder */
+			if f, ok := sdkFonts[strings.Fields(string(data) + " ")[0]]; ok { /* list the licenses anyway: the assets of the two sections match one to one */
 				for _, l := range f.licenses {
 					licenses[l] = true
 				}
@@ -235,7 +249,7 @@ func compileFile(assetDir, rel string, data []byte, blocks *[]*textBlock, licens
 			return nil, &Error{rel, 0, "write the font size in the file name, e.g. NAME@16.ttf (pixels per em at density 1)"}
 		}
 		n = n[:at]
-		if IsNative(n) && tier != Modern { /* 原生模式的：经典档放空的占位（同 .sdkfont） */
+		if IsNative(n) && tier != Modern { /* for native mode: an empty placeholder in the classic profile (as for .sdkfont) */
 			return []Asset{{Name: n, Type: TypeData, Native: true}}, nil
 		}
 		chars, _ := os.ReadFile(filepath.Join(assetDir, filepath.FromSlash(n+".chars")))

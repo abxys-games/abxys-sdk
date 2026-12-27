@@ -1,7 +1,7 @@
-/* 工具库·镜头和视差（见 gw/kit/camera.h）。 */
+/* Kit: camera and parallax (see gw/kit/camera.h). */
 #include "gw/gw.h"
 
-/* 镜头左上角的合法范围：世界比视野小时居中。 */
+/* The valid range of the camera's top-left corner: centered when the world is smaller than the view. */
 static gw_fixed clamp_axis(gw_fixed v, int32_t view, int32_t world)
 {
     if (world <= view) {
@@ -33,7 +33,7 @@ void gw_camera_center(gw_camera *c, int32_t tx, int32_t ty)
     c->y = clamp_axis(gw_fx_from_int(ty - c->view_h / 2), c->view_h, c->world_h);
 }
 
-/* 一个方向：目标出了死区就把镜头往它那边推，再按 smooth 靠近。 */
+/* One axis: when the target leaves the dead zone, the camera is pushed toward it and then approaches by smooth. */
 static gw_fixed follow_axis(gw_fixed cur, int32_t target, int32_t view, int32_t dead, int32_t world, gw_fixed smooth)
 {
     int32_t left = gw_fx_floor(cur) + (view - dead) / 2, right = left + dead;

@@ -7,7 +7,7 @@
 
 #include <string.h>
 
-static char dir[7 + 1 + GWP_ID_LEN]; /* "/saves/<id>" 或 "/saves/~<id>" */
+static char dir[7 + 1 + GWP_ID_LEN]; /* "/saves/<id>" or "/saves/~<id>" */
 static size_t dir_len;
 static hal_file file;
 
@@ -20,7 +20,7 @@ void save_own_copy(void)
 
 const char *save_id(const char *game_id)
 {
-    static char own[1 + GWP_ID_LEN]; /* '~' 加游戏 id */
+    static char own[1 + GWP_ID_LEN]; /* '~' plus the game id */
     if (!own_copy) {
         return game_id;
     }
@@ -63,7 +63,7 @@ int save_select_dir(const char *path)
     return 0;
 }
 
-/* 一组 A/B 文件的公共前缀，后面接 ".a" 或 ".b"。 */
+/* The common prefix of a pair of A/B files; ".a" or ".b" is added to it. */
 typedef struct {
     char path[sizeof(dir) + 24];
     size_t len;
@@ -91,8 +91,10 @@ static int32_t io_read(void *ctx, uint32_t copy, uint32_t off, void *buf, uint32
     return r == 0 ? (int32_t)got : -1;
 }
 
-/* 原地覆盖：文件只在不够长时加长（加长会改文件分配表，只发生在存档第一次变大时），之后写入只改数据扇区。
- * 写完立即关闭（关闭时同步），gw_save_store 先写文件头再写数据，断电时最多让这一份校验失败。 */
+/* Overwrites in place: the file is only extended when it is too short (extending changes the file allocation table
+ * and only happens the first time the save data grows); after that, writes only change data sectors. The file is
+ * closed right after writing (closing syncs it). gw_save_store writes the header first and then the data, so a power
+ * loss can at most make this copy fail its check. */
 static int32_t io_write(void *ctx, uint32_t copy, uint32_t off, const void *buf, uint32_t len)
 {
     if (hal_file_open(&file, copy_path(ctx, copy), HAL_OPEN_UPDATE) != 0) {
@@ -131,7 +133,7 @@ int32_t save_store_files(const char *prefix, const void *buf, uint32_t len)
     return set_prefix(&f, prefix) == 0 ? gw_save_store(&io, buf, len) : -1;
 }
 
-/* "<dir>/slot-<十进制>"。 */
+/* "<dir>/slot-<decimal number>". */
 static void slot_prefix(char *out, uint32_t slot)
 {
     char digits[10];
@@ -174,7 +176,7 @@ int32_t save_store(uint32_t slot, const void *buf, uint32_t len)
 void save_erase(uint32_t slot)
 {
     char path[sizeof(dir) + 24];
-    if (dir[0] == '\0' || slot > 4) { /* 槽 4 归系统：纪录（runtime/records.h） */
+    if (dir[0] == '\0' || slot > 4) { /* slot 4 belongs to the system: records (runtime/records.h) */
         return;
     }
     slot_prefix(path, slot);

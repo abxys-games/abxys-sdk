@@ -1,5 +1,5 @@
-/* Host Runtime 的移植层（port.c）给入口程序用的接口：host.c 运行单个游戏，launcher.c 运行启动器；
- * libretro 核心（platforms/libretro/core.c）的子进程也用它。 */
+/* The interface of the Host Runtime's port layer (port.c) for the entry programs: host.c runs a single game,
+ * launcher.c runs the launcher. The child process of the libretro core (platforms/libretro/core.c) uses it too. */
 #ifndef GW_HOST_PORT_H
 #define GW_HOST_PORT_H
 
@@ -7,59 +7,70 @@
 
 #define PORT_SCRIPT_MAX 64u
 
-/* 跨“重启”保留的状态。launcher.c 把它放在父子进程共享的内存里；host.c 不重启，用普通的静态变量。 */
+/* State kept across a "restart". launcher.c puts it in memory shared by the parent and child processes; host.c does
+ * not restart and uses an ordinary static variable. */
 typedef struct port_shared {
-    uint64_t clock_us;               /* 虚拟时钟：只在 hal_delay_ms 和 hal_display_show 里前进 */
-    uint32_t script[PORT_SCRIPT_MAX]; /* 待按的键，一个一个按 */
+    uint64_t clock_us;               /* the virtual clock: only advances in hal_delay_ms and hal_display_show */
+    uint32_t script[PORT_SCRIPT_MAX]; /* the keys to press, one after another */
     uint32_t script_len;
-    uint64_t script_start;           /* 第一个键开始的时刻 */
-    uint32_t hold_key;               /* hold 动作：从 hold_from 到 hold_until 一直按着的键 */
+    uint64_t script_start;           /* when the first key starts */
+    uint32_t hold_key;               /* the hold action: the keys held from hold_from to hold_until */
     uint64_t hold_from, hold_until;
-    uint32_t boot_len;               /* 启动参数；0 表示没有 */
+    uint32_t boot_len;               /* boot arguments; 0 means none */
     uint8_t boot_args[240];
-    uint8_t plugged;                 /* 脚本里插上了电源（plug、unplug）：有 --battery 时报充电中 */
-    uint8_t battery;                 /* 脚本改的电量（battery:N）加 1；0 表示没改 */
-    uint8_t rumble;                  /* 这一帧马达的强度（hal_rumble）：libretro 核心的外壳读它，交给 RetroArch */
+    uint8_t plugged;                 /* the script has plugged in the power (plug, unplug): reports charging
+                                      * when --battery is given */
+    uint8_t battery;                 /* the battery level set by the script (battery:N) plus 1; 0 means not changed */
+    uint8_t rumble;                  /* motor strength in this frame (hal_rumble): the shell of the libretro core
+                                      * reads it and passes it to RetroArch */
 } port_shared;
 
-/* 设备参数的命令行选项（来自设备描述文件，由 gw 传入；不给时是 gnw-zelda 的值）：
- *   --screen 宽x高      屏幕的像素数
- *   --width 宽          现代档的画面宽度（240–427）；不给时设备不能运行现代档
- *   --buttons 掩码      设备有哪些游戏按键（GW_BUTTON_* 位掩码，十六进制）
- *   --game-ram 字节数   游戏区的大小（启动器借它放游戏库和封面缓存）
- *   --today 天数        每日一局的日期（hal_utc_day：1970-01-01 起的天数，0 是不知道）；不给时看电脑的时钟
- *   --rumble on|pass    有震动马达：on 是设置里有 Vibration（预览 RG34XX），pass 是交给别人（libretro 核心交给 RetroArch）；
- *                       不给时没有马达
- * 是这些选项时记下来并返回 1，否则返回 0。要在 port_init 之前调用。 */
+/* Command-line options for device parameters (passed by gw from the device description file; without them the values
+ * are those of gnw-zelda):
+ *   --screen WxH        size of the screen in pixels
+ *   --width W           modern-profile picture width (240-427); without it the device cannot run the modern profile
+ *   --buttons MASK      which game buttons the device has (GW_BUTTON_* bit mask, hexadecimal)
+ *   --game-ram BYTES    size of the game area (the launcher uses it for the game library and the cover cache)
+ *   --today DAYS        date of the daily run (hal_utc_day: days since 1970-01-01, 0 is unknown); without it the
+ *                       computer's clock is used
+ *   --rumble on|pass    has a rumble motor: with on the settings have Vibration (previewing the RG34XX); pass leaves it
+ *                       to someone else (the libretro core passes it to RetroArch); without it there is no motor
+ * When it is one of these options, records it and returns 1; otherwise returns 0. Call it before port_init. */
 int port_option(const char *name, const char *value);
 
-/* 开始使用移植层。card 是存储卡的根目录（文件接口的路径都在它下面），为 NULL 时路径原样使用，
- * 只有 "@saves" 换成 save_dir；frame_prefix 非 0 时日志每行前面加 "[frame N] "；
- * clock_audio 非 0 时随虚拟时钟取走声音（相当于设备的音频中断，启动器用），为 0 时由调用者用 port_audio 取。 */
+/* Starts using the port layer. card is the root directory of the card (all paths of the file interface are under
+ * it); when it is NULL, paths are used as they are, except that "@saves" is replaced by save_dir. When frame_prefix
+ * is non-zero, "[frame N] " is put in front of every log line. When clock_audio is non-zero, audio is taken as the
+ * virtual clock advances (like the audio interrupt on the device; used by the launcher); when it is 0, the caller
+ * takes it with port_audio. */
 void port_init(port_shared *shared, const char *card, const char *save_dir, int frame_prefix, int clock_audio);
-/* clock_audio 时把取走的声音（22050Hz 单声道 16 位，本机字节序）写进 fd（gw launcher --audio）。 */
+/* With clock_audio, writes the audio taken (22050 Hz, mono, 16-bit, native byte order) to fd (gw launcher --audio). */
 void port_audio_out(int fd);
-/* 下一次存档写到这个百分比时“断电”：进程以退出码 75 结束。 */
+/* The next save "loses power" when it has written this percentage: the process ends with exit code 75. */
 void port_powercut(int percent);
-/* 取 n 个音频采样（音频没有开始时是静音）。 */
+/* Gets n audio samples (silence when audio has not started). */
 void port_audio(int16_t *out, uint32_t n);
-/* 接着按这些键（HAL_KEY_* 位掩码）：每个键先松开 60ms 再按住 60ms。 */
+/* Presses these keys next (HAL_KEY_* bit masks): each is released for 60 ms and then held for 60 ms. */
 void port_press(const uint32_t *keys, uint32_t n);
-/* 排好的键按完以后按住 keys 这么久（虚拟时间），再松开。 */
+/* After the queued keys, holds keys for this long (virtual time), then releases them. */
 void port_hold(uint32_t keys, uint64_t us);
-/* 排好的键都按完了。 */
+/* All queued keys have been pressed. */
 int port_keys_done(void);
-/* 按键改由 fn 给出（libretro 核心：RetroArch 每帧读到的键），不再用脚本。 */
+/* Keys now come from fn (the libretro core: the keys RetroArch reads each frame) instead of the script. */
 void port_keys_from(uint32_t (*fn)(void));
-/* 有存储卡目录时，路径以 prefix + "/" 开头的文件改到 dir 下（libretro 核心把内容所在的目录挂在 "/content"，核心所在的目录挂在 "/core"）；最多两处。 */
+/* With a card directory, files whose path starts with prefix + "/" are redirected to dir (the libretro core mounts
+ * the directory of the content at "/content" and that of the core at "/core"); at most two. */
 void port_mount(const char *prefix, const char *dir);
-/* 正在显示的帧缓冲（最近一次 hal_display_show 的参数）：屏幕的像素数个 0x00RRGGBB。 */
+/* The framebuffer being shown (the argument of the last hal_display_show): one 0x00RRGGBB for
+ * each pixel of the screen. */
 const uint32_t *port_shown(void);
-/* 显示过几次帧缓冲（hal_display_show、hal_display_on 各算一次）：没变说明画面和上次看时一样（libretro 核心据此交重复帧）。 */
+/* How many times a framebuffer has been shown (hal_display_show and hal_display_on each count once): when it has not
+ * changed, the picture is the same as at the last look (the libretro core uses this to submit duplicate frames). */
 uint32_t port_show_count(void);
-/* 虚拟时钟每次前进之后调用 fn（launcher.c 用它发现界面已经空闲）。 */
+/* Calls fn each time the virtual clock has advanced (launcher.c uses it to notice that the UI is idle). */
 void port_on_tick(void (*fn)(void));
-/* 重启、关机和回到别的系统时调用 fn（不返回）：kind 是 PORT_RESTART、PORT_POWER_OFF 或 PORT_EXIT。 */
+/* Calls fn on restart, power off and return to another system (it does not return): kind is PORT_RESTART,
+ * PORT_POWER_OFF or PORT_EXIT. */
 enum { PORT_RESTART = 80, PORT_POWER_OFF = 81, PORT_EXIT = 82 };
 void port_on_exit(void (*fn)(int kind));
 

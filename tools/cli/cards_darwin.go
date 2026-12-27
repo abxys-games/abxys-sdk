@@ -10,7 +10,8 @@ import (
 
 var volumeUUID = regexp.MustCompile(`<key>VolumeUUID</key>\s*<string>([^<]+)</string>`)
 
-// systemVolumes 列出 /Volumes 里的卡。只排除 Mac 自己的文件系统和网络盘：FAT、exFAT 在不同的 macOS 上名字不一样。
+// systemVolumes lists the cards in /Volumes. It only leaves out the Mac's own file systems and network drives,
+// because the names of FAT and exFAT differ between versions of macOS.
 func systemVolumes() ([]volume, error) {
 	entries, err := os.ReadDir("/Volumes")
 	if err != nil {

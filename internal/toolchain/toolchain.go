@@ -1,21 +1,35 @@
-// Package toolchain 查找 gwgo 固定版本的外部工具，查找顺序与 cmake/arm-none-eabi.cmake 一致。
+// Package toolchain finds the external tools whose versions gwgo pins, in the same order as
+// cmake/arm-none-eabi.cmake.
 package toolchain
 
 import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 )
 
-// 固定的版本，与安装脚本和 CMake 的检查一致（由 gw 的测试比对）。
+// The pinned versions, the same as in the setup script and the CMake check (compared by the tests of gw).
 const (
-	ArmRelease = "14.3.rel1" // tools/setup-toolchain.sh
-	GCCVersion = "14.3.1"    // CMakeLists.txt 的 GWGO_GCC_VERSION
-	DesktopKit = "desktop-1" // tools/make-setup-kits.py 的 DESKTOP
-	VideoKit   = "video-1"   // 同上的 VIDEO
+	DesktopKit = "desktop-1" // DESKTOP in tools/make-setup-kits.py
+	VideoKit   = "video-1"   // VIDEO in the same file
 )
 
-// ToolsDir 是安装脚本存放固定版本工具的目录：$GWGO_TOOLS，默认 ~/.cache/gwgo。
+// ArmRelease and GCCVersion are the cross compilers used on this computer: the release of the Arm GNU Toolchain and
+// what gcc -dumpversion prints.
+var ArmRelease, GCCVersion = CrossGCC(runtime.GOOS + "/" + runtime.GOARCH)
+
+// CrossGCC returns the cross compilers for a system. Macs with an Intel chip use 14.2, the last release Arm made for
+// them.
+func CrossGCC(host string) (release, gcc string) {
+	if host == "darwin/amd64" {
+		return "14.2.rel1", "14.2.1" // MAC_X64_ARM in tools/make-setup-kits.py
+	}
+	return "14.3.rel1", "14.3.1" // tools/setup-toolchain.sh; GWGO_GCC_VERSION in CMakeLists.txt
+}
+
+// ToolsDir is the directory where the setup script puts the pinned tools: $GWGO_TOOLS, by default
+// ~/.cache/gwgo.
 func ToolsDir() string {
 	if d := os.Getenv("GWGO_TOOLS"); d != "" {
 		return d
@@ -26,12 +40,14 @@ func ToolsDir() string {
 	return ""
 }
 
-// ArmBin 返回 Arm GNU Toolchain（arm-none-eabi）的 bin 目录：先找安装脚本装的版本，再找 PATH；找不到返回空串。
+// ArmBin returns the bin directory of the Arm GNU Toolchain (arm-none-eabi): first the version from the setup
+// script, then PATH. It returns an empty string if none is found.
 func ArmBin() string {
 	return GnuBin("arm-none-eabi")
 }
 
-// GnuBin 返回 Arm GNU Toolchain 里某个目标（arm-none-eabi、aarch64-none-elf）的 bin 目录，查找顺序同上。
+// GnuBin returns the bin directory for one target of the Arm GNU Toolchain (arm-none-eabi, aarch64-none-elf),
+// searching in the same order as ArmBin.
 func GnuBin(triple string) string {
 	if tools := ToolsDir(); tools != "" {
 		matches, _ := filepath.Glob(filepath.Join(tools, "arm-gnu-toolchain-"+ArmRelease+"-*-"+triple, "bin", triple+"-gcc"))
@@ -47,7 +63,8 @@ func GnuBin(triple string) string {
 	return ""
 }
 
-// Desktop 返回 gw setup 装的桌面包的目录，没装时是空串。里面有 SDL3；Linux 的还有 C 编译器 bin/cc。
+// Desktop returns the directory of the desktop kit installed by gw setup, or an empty string if it is not
+// installed. The kit contains SDL3; on Linux it also has the C compiler bin/cc.
 func Desktop() string {
 	matches, _ := filepath.Glob(filepath.Join(ToolsDir(), DesktopKit+"-*", "include", "SDL3", "SDL.h"))
 	if ToolsDir() == "" || len(matches) == 0 {
@@ -56,7 +73,8 @@ func Desktop() string {
 	return filepath.Dir(filepath.Dir(filepath.Dir(matches[0])))
 }
 
-// FFmpeg 返回编码演示视频用的 ffmpeg：先找 gw setup 装的，再找 PATH；找不到返回空串。
+// FFmpeg returns the ffmpeg used to encode preview videos: first the one installed by gw setup, then PATH. It
+// returns an empty string if none is found.
 func FFmpeg() string {
 	if tools := ToolsDir(); tools != "" {
 		matches, _ := filepath.Glob(filepath.Join(tools, VideoKit+"-*", "bin", "ffmpeg"))
@@ -70,7 +88,7 @@ func FFmpeg() string {
 	return p
 }
 
-// IsExecutable 判断 path 是可执行的普通文件。
+// IsExecutable reports whether path is an executable regular file.
 func IsExecutable(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0

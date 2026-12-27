@@ -5,7 +5,8 @@ import (
 	"fmt"
 )
 
-// parseWAV 读 PCM WAV（8 位或 16 位，单声道或立体声，任意采样率），混成单声道并重采样到 22050Hz。
+// parseWAV reads a PCM WAV file (8 or 16 bits, mono or stereo, any sample rate), mixes it to mono and resamples
+// it to 22050 Hz.
 func parseWAV(file string, data []byte) ([]int16, error) {
 	bad := func(msg string) error { return &Error{file, 0, msg} }
 	if len(data) < 12 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
@@ -59,11 +60,11 @@ func parseWAV(file string, data []byte) ([]int16, error) {
 	if n > int(rate)*60 {
 		return nil, bad("longer than 60 seconds")
 	}
-	// 线性插值重采样到 22050Hz。
+	// Resample to 22050 Hz with linear interpolation.
 	outN := int(int64(n) * SoundRate / int64(rate))
 	out := make([]int16, outN)
 	for i := range outN {
-		pos := int64(i) * int64(rate) // 以 1/22050 秒为单位的源位置
+		pos := int64(i) * int64(rate) // source position in units of 1/22050 second
 		idx, frac := pos/SoundRate, pos%SoundRate
 		a := int64(mono[idx])
 		b := a

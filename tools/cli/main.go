@@ -1,7 +1,8 @@
-// gw 是 gwgo 的开发命令行工具，开发者和 AI Agent 的所有开发操作都通过它完成。
+// gw is the development command line tool of gwgo. Developers and AI agents do all development work with it.
 //
-// 约定：所有命令都不交互；加 --json 时标准输出只有一个 JSON 对象（格式见 output.go 和 schemas/），
-// 否则输出给人看的文本，错误写到标准错误；退出码见下面的常量。
+// Conventions: no command is interactive. With --json, standard output is a single JSON object (see output.go
+// and schemas/ for the format); otherwise it is text for people, and errors go to standard error. The exit
+// codes are the constants below.
 package main
 
 import (
@@ -14,15 +15,15 @@ import (
 	"strings"
 )
 
-// Version 与 CMakeLists.txt 里的 project VERSION 一致，由测试检查。
-const Version = "0.2.32"
+// Version is the same as the project VERSION in CMakeLists.txt, checked by a test.
+const Version = "0.2.34"
 
-// 退出码，所有命令通用。
+// Exit codes, the same for all commands.
 const (
-	exitOK       = 0 // 成功
-	exitFailed   = 1 // 检查或测试没有通过
-	exitUsage    = 2 // 命令或参数用错
-	exitInternal = 3 // gw 自身出错
+	exitOK       = 0 // success
+	exitFailed   = 1 // a check or test did not pass
+	exitUsage    = 2 // wrong command or arguments
+	exitInternal = 3 // an error in gw itself
 )
 
 type command struct {
@@ -31,7 +32,7 @@ type command struct {
 	run     func(args []string, stdout, stderr io.Writer) int
 }
 
-// commands 按名字排好，version 和 help 在最后。
+// commands returns the commands sorted by name, with version and help last.
 func commands() []command {
 	all := append([]command{
 		{"agents", "rewrite the project's AGENTS.md, CLAUDE.md, GEMINI.md and guide/ for this gw version (--check only reports)", cmdAgents},
@@ -115,15 +116,15 @@ func cmdVersion(args []string, stdout, stderr io.Writer) int {
 	})
 }
 
-// newFlagSet 建立命令的参数集，每个命令都带 --json。
+// newFlagSet creates the flag set of a command. Every command has --json.
 func newFlagSet(name string) (*flag.FlagSet, *bool) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	return fs, fs.Bool("json", false, "print one JSON object to stdout")
 }
 
-// parseArgs 解析参数，允许最多 maxArgs 个位置参数（写在参数前面或后面都行）。
-// done 为 true 时，帮助或用法错误已经输出，调用方直接返回 code。
+// parseArgs parses the arguments and allows at most maxArgs positional arguments (before or after the flags).
+// If done is true, the help or the usage error has already been printed and the caller returns code directly.
 func parseArgs(fs *flag.FlagSet, name string, args []string, maxArgs int, stdout, stderr io.Writer) (pos []string, code int, done bool) {
 	for len(args) > 0 && !strings.HasPrefix(args[0], "-") && len(pos) < maxArgs {
 		pos, args = append(pos, args[0]), args[1:]

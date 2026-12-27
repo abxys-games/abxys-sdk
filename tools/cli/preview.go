@@ -1,7 +1,9 @@
 package main
 
-// gw preview：把游戏发到作者自己的掌机上试玩（docs/creators.md 的“预发布”，接口见 docs/creator-api.md）。
-// 先问服务这个 id 能不能用，再跑 gw test 和 gw pack，都通过了才上传。给了 --card 时不经过服务，拷进玩家确认过的那张卡。
+// gw preview sends the game to the author's own handhelds to try it (docs/creators.md; see docs/creator-api.md
+// for the API). It first asks the service whether the id can be used, then runs gw test and gw pack, and
+// uploads only if both pass. With --card it does not use the service but copies the game to the card that the
+// player confirmed.
 
 import (
 	"bytes"
@@ -20,37 +22,40 @@ type previewResult struct {
 	Project   string       `json:"project"`
 	ID        string       `json:"id"`
 	Version   string       `json:"version"`
-	Previous  string       `json:"previous_version,omitempty"` // game.json 原来的版本：不比上次上传的（--card 时是卡上那份）新，gw 往上加了一个修订号
-	Tests     int          `json:"tests"`                      // 通过的测试
+	Previous  string       `json:"previous_version,omitempty"` // version in game.json before gw raised it: it was not newer than the last upload (or the copy on the card with --card)
+	Tests     int          `json:"tests"`                      // number of tests passed
 	Uploaded  bool         `json:"uploaded"`
 	Size      int          `json:"size"`
-	Handhelds []string     `json:"handhelds"`      // 会收到它的掌机
-	Cannot    []cannotPlay `json:"cannot_play"`    // 玩不了这一版的掌机和原因
-	Card      *cardCopy    `json:"card,omitempty"` // 拷进了哪张卡（--card）
-	GnW       bool         `json:"gnw"`            // 带 G&W 版：在 page 下载，拷进卡
-	Page      string       `json:"page"`           // 网站上我的游戏和预览
+	Handhelds []string     `json:"handhelds"`             // handhelds that will receive it
+	Updating  []string     `json:"after_update"`          // handhelds with an old ABXYS: they get it after they update themselves
+	Cannot    []cannotPlay `json:"cannot_play"`           // handhelds that cannot play this version, and why
+	Card      *cardCopy    `json:"card,omitempty"`        // the card it was copied to (--card)
+	GnW       bool         `json:"gnw"`                   // has a G&W version: download it from page and copy it to the card
+	Tell      string       `json:"tell_player,omitempty"` // the one thing to tell the player now
+	Page      string       `json:"page"`                  // my games and previews on the website
 }
 
-// cannotPlay 是玩不了这一版的一台掌机。
+// cannotPlay is a handheld that cannot play this version.
 type cannotPlay struct {
 	Name   string `json:"name"`
-	Reason string `json:"reason"` // "system"：掌机上的 ABXYS 太旧；"code"：没有这种掌机的代码；"screen"：屏幕太小
+	Reason string `json:"reason"` // "code": no code for this kind of handheld; "screen": the screen is too small; "sandbox": its system cannot run games made by players safely
 }
 
-// explain 是告诉玩家的原因和怎么办。
+// explain gives the reason.
 func (c cannotPlay) explain() string {
 	switch c.Reason {
-	case "system":
-		return "ABXYS on it is too old for this game: update it on the handheld (Settings, System, System update)"
 	case "code":
-		return "the game is not built for it: check \"targets\" in game.json"
+		return "the game is not built for it"
 	case "screen":
-		return "its screen is too small for this game"
+		return "its screen is too small"
+	case "sandbox":
+		return "its system can't run games made by players"
 	}
 	return "it cannot play this version (" + c.Reason + ")"
 }
 
-// uploadProblem 把服务的错误换成 AI 能照着做的说明；cmd 是在运行的命令（"preview" 或 "publish"），也是错误代码的前半段。
+// uploadProblem turns an error from the service into instructions that AI can follow. cmd is the command being
+// run ("preview" or "publish") and also the first part of the error code.
 func uploadProblem(c *siteClient, m *manifest, cmd string, status int, e *uploadError) []problem {
 	one := func(code, message, fix string) []problem { return []problem{{Code: code, Message: message, Fix: fix}} }
 	again := "run 'gw " + cmd + "' again"
@@ -140,7 +145,7 @@ type uploadError struct {
 	} `json:"problems"`
 }
 
-// newerVersion 说明 a 比 b 新（都是 主.次.修订）。
+// newerVersion reports whether a is newer than b (both are major.minor.patch).
 func newerVersion(a, b string) bool {
 	va, vb := semver.FindStringSubmatch(a), semver.FindStringSubmatch(b)
 	if va == nil || vb == nil {
@@ -162,12 +167,12 @@ func nextPatch(v string) string {
 	return fmt.Sprintf("%s.%s.%d", s[1], s[2], n+1)
 }
 
-// setVersion 把 game.json 的 version 换成 v。
+// setVersion changes version in game.json to v.
 func setVersion(dir, v string) error {
 	return setManifestString(dir, "version", v)
 }
 
-// sub 运行另一条 gw 命令，取它的 JSON 结果；失败时把它的错误搬到 out。
+// sub runs another gw command and takes its JSON result. If it fails, its errors are copied to out.
 func sub(cmd func([]string, io.Writer, io.Writer) int, dir string, out *output, stderr io.Writer, result any) bool {
 	var buf bytes.Buffer
 	code := cmd([]string{dir, "--json"}, &buf, stderr)
@@ -196,7 +201,7 @@ func cmdPreview(args []string, stdout, stderr io.Writer) int {
 		dir = pos[0]
 	}
 	out := newOutput("preview")
-	res := &previewResult{Project: dir, Handhelds: []string{}, Cannot: []cannotPlay{}}
+	res := &previewResult{Project: dir, Handhelds: []string{}, Updating: []string{}, Cannot: []cannotPlay{}}
 	out.Result = res
 	finish := func() int {
 		if !out.OK {
@@ -205,6 +210,9 @@ func cmdPreview(args []string, stdout, stderr io.Writer) int {
 				what = " (nothing was copied)"
 			}
 			out.Errors[len(out.Errors)-1].Message += what
+		}
+		if out.OK {
+			res.Tell = tellPreview(res)
 		}
 		return out.write(*jsonOut, stdout, stderr, func(w io.Writer) { printPreview(w, res) })
 	}
@@ -224,12 +232,15 @@ func cmdPreview(args []string, stdout, stderr io.Writer) int {
 		return fail(*p)
 	}
 	if *cardID != "" {
-		// 先认一遍再跑测试：卡不对时不用等几分钟才知道。
+		// Recognize the card before running the tests: if the card is wrong, the player learns it without
+		// waiting several minutes.
 		c, p := findCard(*cardID, m)
 		if p == nil && !*replace {
 			p = c.published(m.ID)
 		}
-		// 版本要比卡上那份新：一样的话，联网的掌机会把没签名的这份换成账号里签过名的旧内容，看起来像改了没生效。
+		// The version must be newer than the copy on the card. If it is the same, a handheld that is online
+		// replaces this unsigned copy with the older signed content from the account, and the change seems to
+		// have no effect.
 		if p == nil {
 			res.Previous, p = raiseVersion(dir, m, c.version(m.ID), "preview", stderr)
 		}
@@ -252,7 +263,7 @@ func cmdPreview(args []string, stdout, stderr io.Writer) int {
 	}
 	res.Page = c.server + "/devices"
 
-	// 先问 id 能不能用：不用跑几分钟测试才知道。
+	// First ask whether the id can be used, rather than learn it after several minutes of tests.
 	var state struct {
 		uploadError
 	}
@@ -282,24 +293,29 @@ func cmdPreview(args []string, stdout, stderr io.Writer) int {
 		uploadError
 		Size      int          `json:"size"`
 		Handhelds []string     `json:"handhelds"`
+		Updating  []string     `json:"after_update"`
 		Cannot    []cannotPlay `json:"cannot_play"`
 	}
 	st, p = form.post(c, "/api/device/previews", &r, &r.uploadError, stderr)
 	if p != nil {
 		return fail(*p)
 	}
-	// 断在收响应的时候：上一次其实传上去了，再传时服务说这一版已经有了。
+	// The connection broke while receiving the response: the last upload did arrive, and now the service says
+	// that it already has this version.
 	already := st == 409 && r.Error == "old_version" && r.Latest == m.Version
 	if st/100 != 2 && !already {
 		return fail(uploadProblem(c, m, "preview", st, &r.uploadError)...)
 	}
 	res.Uploaded, res.Size = true, r.Size
 	res.Handhelds = append(res.Handhelds, r.Handhelds...)
+	res.Updating = append(res.Updating, r.Updating...)
 	res.Cannot = append(res.Cannot, r.Cannot...)
 	return finish()
 }
 
-// exampleID 拦下 com.example.（gw new 默认的）和 org.example.（说明里举例的）：id 第一次上传时归这个账号，两个人用同一个会撞上。
+// exampleID rejects com.example. (the default of gw new) and org.example. (used in examples in the
+// documentation): an id belongs to the account that uploads it first, so two people who use the same one would
+// collide.
 func exampleID(m *manifest, cmd string) *problem {
 	if !strings.HasPrefix(m.ID, "com.example.") && !strings.HasPrefix(m.ID, "org.example.") {
 		return nil
@@ -318,8 +334,9 @@ func loggedInSite(server, cmd string) (*siteClient, *problem) {
 	return c, nil
 }
 
-// raiseVersion 让 game.json 的版本比服务上或卡上的 latest 新：没改版本号的替作者加一个修订号，改游戏的人不用记着它。
-// 改了时返回原来的版本。
+// raiseVersion makes the version in game.json newer than latest, the version on the service or the card. If the
+// author did not change it, gw raises the patch number, so that nobody has to remember it. It returns the old
+// version if it made a change.
 func raiseVersion(dir string, m *manifest, latest, cmd string, stderr io.Writer) (string, *problem) {
 	if latest == "" || !semver.MatchString(m.Version) || newerVersion(m.Version, latest) {
 		return "", nil
@@ -333,7 +350,8 @@ func raiseVersion(dir string, m *manifest, latest, cmd string, stderr io.Writer)
 	return old, nil
 }
 
-// testAndPack 跑测试、打包，都通过才返回 true；passed 是通过的测试数。
+// testAndPack runs the tests and builds the package. It returns true only if both succeed. passed is the number
+// of tests that passed.
 func testAndPack(dir string, out *output, passed *int, stderr io.Writer) (*packResult, bool) {
 	fmt.Fprintln(stderr, "running the tests...")
 	var tests testResult
@@ -346,7 +364,7 @@ func testAndPack(dir string, out *output, passed *int, stderr io.Writer) (*packR
 	return &packed, sub(cmdPack, dir, out, stderr, &packed)
 }
 
-// uploadForm 是要上传的 multipart 正文，中途的错误留到 post 时报。
+// uploadForm is the multipart body to upload. Errors on the way are kept and reported by post.
 type uploadForm struct {
 	buf bytes.Buffer
 	w   *multipart.Writer
@@ -372,7 +390,7 @@ func (f *uploadForm) file(field, path string) {
 	}
 }
 
-// data 和 file 一样，内容是现成的。
+// data is like file, but with the content given directly.
 func (f *uploadForm) data(field, name string, data []byte) {
 	part, err := f.w.CreateFormFile(field, name)
 	if err == nil {
@@ -389,7 +407,8 @@ func (f *uploadForm) field(name, value string) {
 	}
 }
 
-// post 上传，网断了再试两次；result 是返回的内容，e 是它里面的错误，每次重试前清掉。
+// post uploads the form and tries two more times if the connection breaks. result is the response and e is the
+// error in it, cleared before each try.
 func (f *uploadForm) post(c *siteClient, path string, result any, e *uploadError, stderr io.Writer) (int, *problem) {
 	if err := f.w.Close(); err != nil && f.err == nil {
 		f.err = err
@@ -398,7 +417,7 @@ func (f *uploadForm) post(c *siteClient, path string, result any, e *uploadError
 		return 0, &problem{Code: "internal.io", Message: f.err.Error()}
 	}
 	fmt.Fprintf(stderr, "uploading %.1f MB...\n", float64(f.buf.Len())/1e6)
-	c.http.Timeout = 20 * time.Minute // 慢的上行每秒几十 KB
+	c.http.Timeout = 20 * time.Minute // a slow uplink sends some tens of KB per second
 	for try := 1; ; try++ {
 		*e = uploadError{}
 		st, err := c.send("POST", path, f.w.FormDataContentType(), f.buf.Bytes(), result)
@@ -415,30 +434,45 @@ func (f *uploadForm) post(c *siteClient, path string, result any, e *uploadError
 }
 
 func printPreview(w io.Writer, r *previewResult) {
-	if c := r.Card; c != nil && c.Copied {
-		fmt.Fprintf(w, "%s %s is on the card (%s).\n", r.ID, r.Version, c.File)
-		if c.Ejected {
-			fmt.Fprintln(w, "The card is ejected: take it out, put it back into the handheld and turn it on.")
-		} else {
-			fmt.Fprintln(w, "Eject the card on this computer first, then take it out, put it back into the handheld and turn it on.")
+	if r.Uploaded {
+		fmt.Fprintf(w, "%s %s is uploaded as a preview: only you can see it.\n", r.ID, r.Version)
+	} else if r.Card != nil && r.Card.Copied {
+		fmt.Fprintf(w, "%s %s is on the card (%s).\n", r.ID, r.Version, r.Card.File)
+	}
+	if r.Tell != "" {
+		fmt.Fprintln(w, r.Tell)
+	} else if r.Uploaded {
+		fmt.Fprintln(w, "No handheld gets it: it is not built for them. Add them to \"targets\" in game.json and run 'gw preview' again.")
+	}
+}
+
+// tellPreview is what the player should do now: one action, the fastest way. When a handheld gets the game, the
+// others do not matter; the reasons are in the result for the AI.
+func tellPreview(r *previewResult) string {
+	names := func(list []string) string { return strings.Join(list, ", ") }
+	switch c := r.Card; {
+	case c != nil && c.Copied:
+		say := "Put the card back into the handheld and turn it on."
+		if !c.Ejected {
+			say = "Eject the card on the computer, put it back into the handheld and turn it on."
 		}
 		if c.System != "Game & Watch" {
-			fmt.Fprintln(w, "The first time it opens, the handheld says it has no platform signature and asks whether to run it: press A.")
+			say += " If it says the game has no platform signature, press A to run it."
 		}
+		return say
+	case !r.Uploaded:
+		return ""
+	case len(r.Handhelds) > 0:
+		return "Sent to your " + names(r.Handhelds) + ". Open ABXYS on it: the game is on the LOCAL page."
+	case len(r.Updating) > 0:
+		return "Update ABXYS on your " + names(r.Updating) + " first: Settings > System > System update. Then the game arrives by itself."
+	case len(r.Cannot) > 0:
+		for _, c := range r.Cannot {
+			if c.Reason != "code" {
+				return "Your " + c.Name + " can't play this game: " + c.explain() + "."
+			}
+		}
+		return "" // not built for these handhelds: for the AI to fix, not for the player to hear
 	}
-	if !r.Uploaded {
-		return
-	}
-	fmt.Fprintf(w, "%s %s is uploaded as a preview: only you can see it.\n", r.ID, r.Version)
-	if len(r.Handhelds) > 0 {
-		fmt.Fprintf(w, "%s: it shows up under My games within seconds when the handheld is on and online.\n", strings.Join(r.Handhelds, ", "))
-	} else if len(r.Cannot) == 0 {
-		fmt.Fprintln(w, "No handheld of this account can receive it yet: open gwgo on the handheld, scan its code with a phone and sign in to the same account.")
-	}
-	for _, c := range r.Cannot {
-		fmt.Fprintf(w, "%s will not get it: %s.\n", c.Name, c.explain())
-	}
-	if r.GnW {
-		fmt.Fprintf(w, "Game & Watch: put its card into this computer and run 'gw cards', or download the G&W version at %s.\n", r.Page)
-	}
+	return "Open ABXYS on your handheld and scan the code on its home page with your phone. Then the game arrives by itself."
 }

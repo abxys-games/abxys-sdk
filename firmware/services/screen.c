@@ -6,36 +6,44 @@
 
 #include <string.h>
 
-static gwr_canvas canvas;      /* 经典档和系统的画布：320×240，RGB565 */
-static gwr_canvas ui_canvas;   /* 密度 2 时界面的画布：屏幕的原生分辨率，画在后缓冲上 */
-static gwr_canvas *active;     /* 正在显示的画布：经典档的，或者现代档的 */
-static void *front, *back, *spare; /* spare：平台有第三块缓冲时三块轮转（hal_display_buffer），没有是 NULL */
-static uint32_t dev_w, dev_h, dev_bpp; /* 屏幕的像素数和每像素的字节数 */
+static gwr_canvas canvas;      /* the canvas of the classic profile and the system: 320x240, RGB565 */
+static gwr_canvas ui_canvas;   /* the UI canvas at density 2: the screen's native resolution,
+                                * drawn on the back buffer */
+static gwr_canvas *active;     /* the canvas being shown: the classic one or the modern one */
+static void *front, *back, *spare; /* spare: when the platform has a third buffer the three rotate
+                                    * (hal_display_buffer); NULL when it does not */
+static uint32_t dev_w, dev_h, dev_bpp; /* pixels of the screen and bytes per pixel */
 static int lit;
 
 #if HAL_SCALED_SCREEN
-/* 画布和屏幕不一样大或者像素格式不同时，画布单独一块，显示时放大 scale 倍、换成屏幕的格式画到帧缓冲的 (off_x, off_y) 处。
- * 一块缓冲按最大的现代档画面（427×240，32 位）准备，经典档也用它。scale 为 0 表示画布就是后缓冲。 */
+/* When the canvas and the screen differ in size or pixel format, the canvas is a separate block. When shown, it is
+ * scaled up by scale, converted to the screen's format and drawn at (off_x, off_y) in the framebuffer.
+ * One buffer is sized for the largest modern-profile picture (427x240, 32-bit), and the classic profile uses it too.
+ * scale 0 means the canvas is the back buffer. */
 #define LOGICAL_MAX (SCREEN_MODERN_MAX_W * SCREEN_H)
 HAL_BULK_BSS static uint32_t logical[LOGICAL_MAX];
-static gwr_canvas modern;      /* 现代档的画布：宽度由设备给出，高 240，32 位 */
+static gwr_canvas modern;      /* the modern-profile canvas: width given by the device, 240 high, 32-bit */
 static uint32_t scale, off_x, off_y;
-/* 放大时一行先在内存里拼好，再整行复制 scale 次到帧缓冲：帧缓冲一般不经缓存，读它很慢（RG34XX 上约 200MB/s，
- * 原来从帧缓冲读上一行再复制，放大一屏要 10ms），逐像素零散地写也慢。放大后的一行放不下时放大倍数相应减小。 */
+/* When scaling up, a row is first put together in memory and then copied whole to the framebuffer scale times. The
+ * framebuffer is usually uncached, so reading it is slow (about 200 MB/s on the RG34XX; reading the previous row back
+ * from the framebuffer to copy it took 10 ms for a full screen), and writing it in scattered pixels is slow too. When
+ * a scaled row does not fit, the scale is reduced to match. */
 static uint32_t row_buf[2048];
 
-/* 放大滤镜（docs/launcher.md 的“放大滤镜”）：每个放大块的最后一行（扫描线），或者最后一列和最后一行（液晶格）压暗，
- * 压暗的部分只在显示前算，不碰画布。块左上角的像素不变，unscale 照样取回原来的画面。 */
-#define SCANLINE_SHADE 141u /* 压暗到 55% */
-#define LCD_SHADE      200u /* 压暗到 78% */
-static uint32_t shade_buf[2048]; /* 块的最后一行 */
+/* Upscaling filters (docs/launcher.md): the last row of each scaled block (scanlines), or its last column and last
+ * row (LCD grid), is darkened. This is only computed just before showing and does not touch the canvas. The top-left
+ * pixel of a block is unchanged, so unscale still gets the original picture back. */
+#define SCANLINE_SHADE 141u /* darkened to 55% */
+#define LCD_SHADE      200u /* darkened to 78% */
+static uint32_t shade_buf[2048]; /* the last row of the blocks */
 
 static uint32_t shade(uint32_t v, uint32_t k)
 {
     return (((v & 0xFF00FFu) * k >> 8) & 0xFF00FFu) | (((v & 0x00FF00u) * k >> 8) & 0x00FF00u);
 }
 
-/* row_buf 里是放大后的一行（n 个像素）：算出块的最后一行，液晶格再把每块的最后一列压暗。 */
+/* row_buf holds a scaled row (n pixels): computes the last row of the blocks; for the LCD grid it also darkens the
+ * last column of each block. */
 static void shade_row(uint32_t filter, uint32_t n)
 {
     uint32_t k = filter == SETTINGS_FILTER_LCD ? LCD_SHADE : SCANLINE_SHADE;
@@ -50,32 +58,36 @@ static void shade_row(uint32_t filter, uint32_t n)
     }
 }
 
-/* 密度 2 时界面画在内存里的这块画布上，显示时整屏写进后缓冲，不从帧缓冲读回。原因：帧缓冲一般不经缓存，读一整屏很慢
- * （RG34XX 上约 7ms），原来每显示一次界面都要把前缓冲读回后缓冲，启动器每翻一页都付这个代价；内存里的画布一直是最近
- * 一次的画面，界面照样可以接着往上画。按较大的屏幕准备，只用到屏幕那么大的一块（Linux 上没碰过的页不占内存）；
- * 屏幕更大时退回原来的做法。 */
+/* At density 2 the UI is drawn on this canvas in memory; to show it, the whole screen is written to the back buffer,
+ * and nothing is read back from the framebuffer. Reason: the framebuffer is usually uncached and reading a full
+ * screen is slow (about 7 ms on the RG34XX). Reading the front buffer into the back buffer each time the UI is shown
+ * would cost that on every page turn in the launcher. The canvas in memory always holds the latest picture, so the UI
+ * can keep drawing on top of it. It is sized for a large screen and only the part the size of the actual screen is
+ * used (on Linux, pages never touched take no memory); a larger screen falls back to drawing on the back buffer. */
 #define UI_COPY_MAX (1920u * 1200u)
 HAL_BULK_BSS static uint32_t ui_copy[UI_COPY_MAX];
 static int ui_in_ram;
 
-/* 现代档游戏的画面模式（gw_api.h 的“画面模式”）：高清和原生模式的画面在 hd_pixels 里（物理像素，不超过屏幕那么大），
- * 显示时 1 倍居中；倍数大于 1 时原来的绘制先画进暂存区 stage（逻辑大小，最大是 16:9 的原生画布），倍数大于 1 的画布
- * 也共用它（一次只画一个目标）。一行最多 2048 个物理像素（row_buf）。 */
+/* Screen modes of modern-profile games (see gw_api.h): pictures of the hd and native modes are in hd_pixels (physical
+ * pixels, no larger than the screen) and are shown centered at 1x. When the scale is above 1, the original drawing
+ * calls first draw into the scratch area stage (logical size, at most the 16:9 native canvas); canvases with a scale
+ * above 1 share it too (only one target is drawn at a time). A row has at most 2048 physical pixels (row_buf). */
 #define STAGE_MAX (GW_NATIVE_WIDTH_16_9 * GW_NATIVE_HEIGHT)
 HAL_BULK_BSS static uint32_t hd_pixels[UI_COPY_MAX];
 HAL_BULK_BSS static uint32_t stage[STAGE_MAX];
-/* 高清模式的倍数 hd_num / hd_den：屏幕高 ÷ 240 和屏幕宽 ÷ 画面宽里小的那个，约成最简分数，可以是小数
- * （1080 行的屏是 9/2，docs/sdk-and-abi.md 的“高清的倍数可以是小数”）；不大于 1 时没有高清模式。 */
+/* The scale hd_num / hd_den of the hd mode: the smaller of screen height / 240 and screen width / picture width, in
+ * lowest terms. It may be fractional (9/2 on a screen with 1080 rows, docs/sdk-and-abi.md). There is no hd mode
+ * when it is not above 1. */
 static uint32_t modern_w, hd_num = 1, hd_den = 1, screen_mode;
-/* 原生模式（docs/sdk-and-abi.md 的“原生按屏幕比例排版”）：选上的那一档画布的宽（0 是这个游戏用不了原生）和画布放大到
- * 屏幕的倍数 nat_num / nat_den（不小于 1，可以是小数）。 */
+/* Native mode (docs/sdk-and-abi.md): the width of the canvas of the chosen ratio (0: this game cannot use native) and
+ * the scale nat_num / nat_den from the canvas to the screen (not below 1, may be fractional). */
 static uint32_t native_w, nat_num = 1, nat_den = 1;
 #define ROW_MAX (sizeof(row_buf) / sizeof(row_buf[0]))
-/* 逻辑长度在倍数 n / d 下的物理像素数：round(v × n / d)，和 gwr_px 一样。 */
+/* Physical pixels of a logical length at scale n / d: round(v * n / d), the same as gwr_px. */
 static uint32_t px(uint32_t v, uint32_t n, uint32_t d) { return (uint32_t)(((uint64_t)v * n * 2u + d) / (2u * d)); }
 static uint32_t hd_px(uint32_t v) { return px(v, hd_num, hd_den); }
 
-/* 约成最简分数。 */
+/* Reduces to lowest terms. */
 static void reduce(uint32_t *n, uint32_t *d)
 {
     uint32_t a = *n, b = *d;
@@ -88,8 +100,9 @@ static void reduce(uint32_t *n, uint32_t *d)
     *d /= a;
 }
 
-/* 把 cw × ch 的画面等比放进屏幕的倍数 n / d（屏幕宽 ÷ cw 和屏幕高 ÷ ch 里小的那个），约成最简分数；
- * 小于 1、大于 6 或者放大后放不下（一行超过 row_buf、整屏超过 hd_pixels）时返回 0。 */
+/* The scale n / d that fits a cw x ch picture into the screen with its aspect ratio kept (the smaller of screen width
+ * / cw and screen height / ch), in lowest terms. Returns 0 when it is below 1, above 6, or the result does not fit (a
+ * row larger than row_buf, or the whole larger than hd_pixels). */
 static int fit(uint32_t cw, uint32_t ch, uint32_t *n, uint32_t *d)
 {
     if ((uint64_t)dev_h * cw <= (uint64_t)dev_w * ch) {
@@ -104,7 +117,7 @@ static int fit(uint32_t cw, uint32_t ch, uint32_t *n, uint32_t *d)
     return *n >= *d && *n <= 6u * *d && pw <= ROW_MAX && pw <= dev_w && ph <= dev_h && (uint64_t)pw * ph <= UI_COPY_MAX;
 }
 
-/* 画面整块按最近的像素缩放到新的大小（换模式时保留原来的画面）。 */
+/* Resamples a whole picture to a new size by nearest pixel (keeps the old picture when the mode changes). */
 static void resample(const uint32_t *src, uint32_t sw, uint32_t sh, uint32_t *dst, uint32_t dw, uint32_t dh)
 {
     for (uint32_t y = 0; y < dh; y++) {
@@ -135,11 +148,13 @@ static void layout(void)
     off_y = (dev_h - h * scale) / 2u;
 }
 
-/* 放大的画面里屏幕第 y0 到 y1 行（不含 y1，都在画面里）写进 fb 的同样位置。 */
+/* Writes screen rows y0 to y1 (y1 not included, all inside the picture) of the scaled picture to
+ * the same position in fb. */
 static void blit_rows(void *fb, uint32_t y0, uint32_t y1)
 {
     uint32_t w = (uint32_t)active->width, bytes = w * scale * dev_bpp;
-    /* 放大滤镜只加在整数放大的像素层上：经典档，或者现代档的 Pixel 模式（高清、原生模式按 1 倍贴，不加） */
+    /* The upscaling filter is only applied to a pixel layer scaled by an integer: the classic profile, or the pixel
+     * mode of the modern profile (the hd and native modes are copied at 1x without it) */
     int pixel_layer = active == &canvas || (active == &modern && screen_mode == GW_SCREEN_PIXEL);
     uint32_t filter = pixel_layer && dev_bpp == 4u && scale >= 2u ? settings_filter() : SETTINGS_FILTER_SHARP;
     for (uint32_t y = (y0 - off_y) / scale; off_y + y * scale < y1; y++) {
@@ -180,20 +195,21 @@ static void blit_scaled(void *fb)
     blit_rows(fb, off_y, off_y + (uint32_t)active->height * scale);
 }
 
-/* 内存里的界面画布整屏写进后缓冲（只写帧缓冲）。 */
+/* Writes the whole UI canvas in memory to the back buffer (the framebuffer is only written). */
 static void ui_copy_to_back(void)
 {
     memcpy(back, ui_copy, dev_w * dev_h * dev_bpp);
 }
 
-/* 叠加层开始：内存里的界面画布换成游戏最后一帧放大后的画面；黑边可能留着上一次叠加层的内容，先清掉。 */
+/* Start of an overlay: the UI canvas in memory becomes the scaled last frame of the game. The black borders may still
+ * hold the previous overlay, so they are cleared first. */
 static void ui_copy_from_game(void)
 {
     memset(ui_copy, 0, dev_w * dev_h * dev_bpp);
     blit_scaled(ui_copy);
 }
 
-/* 帧缓冲 fb 里放大的画面以外的部分（黑边）清零：只写不读。 */
+/* Clears the part of framebuffer fb outside the scaled picture (the black borders): only writes, no reads. */
 static void clear_borders(void *fb)
 {
     uint32_t h = (uint32_t)active->height * scale, w = (uint32_t)active->width * scale, row = dev_w * dev_bpp;
@@ -206,7 +222,8 @@ static void clear_borders(void *fb)
     }
 }
 
-/* 放大的逆运算：每 scale 个像素取一个，换回画布的格式（屏幕的格式不比画布的粗，换回来不丢信息）。 */
+/* The reverse of scaling up: takes one of every scale pixels and converts it back to the canvas format (the screen's
+ * format is no coarser than the canvas's, so nothing is lost). */
 static void unscale(const void *fb)
 {
     uint32_t w = (uint32_t)active->width, h = (uint32_t)active->height;
@@ -239,7 +256,7 @@ gwr_canvas *screen_init(void)
 {
     if (!lit) {
         const hal_device *dev = hal_device_info();
-        gwr_select_costs(dev->draw_costs); /* 之后建的画布都按这台设备的权重记绘制量 */
+        gwr_select_costs(dev->draw_costs); /* canvases created from now on count draw cost by this device's weights */
         dev_w = dev->screen_width;
         dev_h = dev->screen_height;
         dev_bpp = dev->display_bpp;
@@ -298,14 +315,15 @@ gwr_canvas *screen_game(uint32_t tier, uint32_t ratios)
     if (tier == GW_TIER_MODERN && w >= SCREEN_MODERN_MIN_W && w <= SCREEN_MODERN_MAX_W) {
         gwr_init(&modern, logical, (int32_t)w, SCREEN_H, 4);
         memset(logical, 0, w * SCREEN_H * 4u);
-        memset(stage, 0xFF, sizeof(stage)); /* 全是 GWR_STAGE_EMPTY */
+        memset(stage, 0xFF, sizeof(stage)); /* all GWR_STAGE_EMPTY */
         active = &modern;
         layout();
         modern_w = w;
         if (dev_bpp != 4u || !fit(w, SCREEN_H, &hd_num, &hd_den) || hd_num == hd_den) {
             hd_num = hd_den = 1;
         }
-        /* 原生：在游戏做了的档里取放大后占屏幕最多的一档，画布放不进屏幕的档不用。 */
+        /* Native: of the ratios the game has, take the one that covers the most of the screen when scaled; ratios
+         * whose canvas does not fit the screen are not used. */
         static const uint32_t bits[3] = {GWP_SCREENS_4_3, GWP_SCREENS_3_2, GWP_SCREENS_16_9};
         static const uint32_t widths[3] = {GW_NATIVE_WIDTH_4_3, GW_NATIVE_WIDTH_3_2, GW_NATIVE_WIDTH_16_9};
         uint64_t best = 0;
@@ -376,7 +394,7 @@ uint32_t screen_set_mode(uint32_t mode)
         return GW_SCREEN_PIXEL;
     }
     if (mode == GW_SCREEN_HD && native_w != 0) {
-        mode = GW_SCREEN_NATIVE; /* 能用原生的游戏高于像素的一层只有原生 */
+        mode = GW_SCREEN_NATIVE; /* for a game that can use native, native is the only layer above pixel */
     }
     if (mode > screen_best_mode()) {
         mode = screen_best_mode();
@@ -409,10 +427,11 @@ uint32_t screen_set_mode(uint32_t mode)
     modern.pixels = pixels;
     modern.width = (int32_t)w;
     modern.height = (int32_t)h;
-    memset(stage, 0xFF, sizeof(stage)); /* 逻辑大小变了，暂存区重新全是 GWR_STAGE_EMPTY */
+    memset(stage, 0xFF, sizeof(stage)); /* the logical size changed: fill the scratch area with GWR_STAGE_EMPTY again */
     gwr_set_scale(&modern, n, d, (int32_t)lw, (int32_t)lh, stage);
     screen_mode = mode;
-    memset(front, 0, dev_w * dev_h * dev_bpp); /* 画面的位置和大小变了，黑边重新清 */
+    memset(front, 0, dev_w * dev_h * dev_bpp); /* the picture's position and size changed: clear
+                                                * the black borders again */
     memset(back, 0, dev_w * dev_h * dev_bpp);
     if (spare != 0) {
         memset(spare, 0, dev_w * dev_h * dev_bpp);
@@ -467,7 +486,8 @@ gwr_canvas *screen_ui(void)
     return screen_density() == 2 ? &ui_canvas : active;
 }
 
-/* 刚显示的后缓冲成了前缓冲；新的后缓冲是离开屏幕最久的那块（有第三块时是它，旧的前缓冲排到最后）。 */
+/* The back buffer just shown becomes the front buffer. The new back buffer is the one off the screen the longest (the
+ * third buffer when there is one; the old front buffer goes to the end of the line). */
 static void swap(void)
 {
     void *shown = back;
@@ -480,30 +500,35 @@ static void swap(void)
     front = shown;
 }
 
-/* ---- 叠在最上面的提示（音量提示，apps/ui.c）：显示之前画在后缓冲上，不碰界面和游戏的画布 ---- */
+/* ---- Notice on top (the volume notice, apps/ui.c): drawn on the back buffer before showing, without touching the
+ * canvases of the UI and the game ---- */
 static void (*osd_draw)(gwr_canvas *c);
 static gwr_canvas osd_canvas;
 enum { SHOWN_NONE, SHOWN_UI, SHOWN_GAME, SHOWN_OVERLAY };
-static int last_shown; /* 最近一次显示的是什么：重新显示（screen_redisplay）时照原样再来一次 */
+static int last_shown; /* what was last shown: screen_redisplay shows the same again */
 
 void screen_set_osd(void (*draw)(gwr_canvas *c))
 {
     osd_draw = draw;
 }
 
-/* ---- 盖在游戏画面上的一层（纪录的结算条和成就牌子，apps/records_ui.c） ----
- * 显示游戏的一帧之前画，只画在游戏的画面里（放大时不碰黑边：黑边只在初始化时清过）。画之前先报要盖住的行
- * （screen_layer_rows）：
- * - 游戏的画面放大显示时，把这几行的画面拼进内存里的界面画布，在那上面画，画完整行写进后缓冲。原因：磨砂玻璃和文字要读
- *   底下的画面，帧缓冲不经缓存，逐像素读很慢（RG34XX 上直接画在后缓冲上，结算条每帧要 8 毫秒以上）。游戏运行时这块画布没人用，
- *   打开系统菜单时整块重写；
- * - 游戏直接画在后缓冲上时（没有放大），存下这几行，显示后还原，游戏的画布上没有它。 */
+/* ---- A layer over the game's picture (the records results bar and achievement badges, apps/records_ui.c) ----
+ * Drawn before a game frame is shown, only inside the game's picture (when scaled it does not touch the black borders,
+ * which are only cleared at initialization). Before drawing, the rows to be covered are reported (screen_layer_rows):
+ * - When the game's picture is shown scaled, these rows of it are put together in the UI canvas in memory, the layer
+ *   is drawn there, and the finished rows are written to the back buffer whole. Reason: frosted glass and text need to
+ *   read the picture below, and the framebuffer is uncached, so reading it pixel by pixel is slow (on the RG34XX,
+ *   drawing directly on the back buffer made the results bar take over 8 ms per frame). Nobody uses this canvas while
+ *   a game runs, and it is rewritten as a whole when the system menu opens.
+ * - When the game draws directly on the back buffer (not scaled), these rows are saved and restored after showing, so
+ *   nothing of the layer is left on the game's canvas. */
 static void (*layer_draw)(gwr_canvas *c);
 static gwr_canvas layer_canvas;
 #if HAL_SCALED_SCREEN
 #define LAYER_SAVE_MAX (1920u * 4u * 200u)
 #else
-#define LAYER_SAVE_MAX (320u * 2u * 48u) /* G&W：结算条和成就牌子各 22 行（AHB SRAM 紧） */
+#define LAYER_SAVE_MAX (320u * 2u * 48u) /* G&W: the results bar and the achievement badge take 22 rows
+                                          * each (AHB SRAM is tight) */
 #endif
 HAL_BULK_BSS static uint8_t layer_save[LAYER_SAVE_MAX];
 static int32_t layer_rows[4][2];
@@ -521,7 +546,8 @@ static int scaled_rows(int32_t y0, int32_t y1)
     y0 = y0 < top ? top : y0;
     y1 = y1 > end ? end : y1;
     if (y1 <= y0 || !ui_in_ram) {
-        return 0; /* 界面画布不在内存里的屏幕：直接画在后缓冲上，游戏的画面每帧整块贴上，不用存 */
+        return 0; /* screens whose UI canvas is not in memory: draw directly on the back buffer; the game's picture is
+                   * copied whole every frame, so there is nothing to save */
     }
     if (layer_bands == 4u) {
         return -1;
@@ -533,7 +559,7 @@ static int scaled_rows(int32_t y0, int32_t y1)
     return 0;
 }
 
-/* 画好的行写进后缓冲（只写帧缓冲，不碰黑边）。 */
+/* Writes the finished rows to the back buffer (only writes the framebuffer, and leaves the black borders alone). */
 static void scaled_rows_to_back(void)
 {
     size_t row = (size_t)dev_w * dev_bpp, x = (size_t)off_x * dev_bpp, n = (size_t)active->width * scale * dev_bpp;
@@ -592,7 +618,8 @@ static void draw_layer(void)
 #endif
 }
 
-/* 显示之后：后缓冲换成了刚显示的那一帧的副本，把盖住的行还原成游戏画的样子。 */
+/* After showing: the back buffer is now a copy of the frame just shown; restores the covered rows
+ * to what the game drew. */
 static void restore_layer(void)
 {
     size_t row = (size_t)dev_w * dev_bpp, at = 0;
@@ -604,7 +631,8 @@ static void restore_layer(void)
     layer_bands = layer_used = 0;
 }
 
-/* 只在后缓冲每次都整块重写的时候画（密度 2，界面在内存里或游戏放大后贴上去）：提示不会留在画面里。 */
+/* Only drawn when the whole back buffer is rewritten every time (density 2, with the UI in memory or the game scaled
+ * onto it), so the notice does not stay in the picture. */
 static void draw_osd(int rewritten)
 {
     if (osd_draw != 0 && rewritten && screen_density() == 2) {
@@ -626,7 +654,7 @@ void screen_redisplay(void)
         draw_osd(1);
         hal_display_show(back);
         if (last_shown == SHOWN_UI) {
-            swap(); /* 叠加层不交换：前缓冲一直是游戏的最后一帧 */
+            swap(); /* an overlay does not swap: the front buffer stays the last frame of the game */
         }
     }
 }
@@ -656,11 +684,12 @@ void screen_overlay_begin(void)
     if (screen_density() != 2) {
         return;
     }
-    if (ui_in_ram) { /* 叠加层画在内存里游戏最后一帧放大后的画面上 */
+    if (ui_in_ram) { /* the overlay is drawn on the scaled last frame of the game in memory */
         ui_copy_from_game();
         return;
     }
-    blit_scaled(back); /* 后缓冲现在是游戏的最后一帧，叠加层按原生分辨率画在它上面 */
+    blit_scaled(back); /* the back buffer now holds the last frame of the game, and the overlay is drawn on
+                        * it at native resolution */
     ui_canvas.pixels = back;
 }
 
@@ -668,7 +697,8 @@ void screen_present(void)
 {
     last_shown = SHOWN_GAME;
     if (scale != 0) {
-        blit_scaled(back); /* 黑边在初始化时清过，之后没有人画（提示画在画面中间，不碰黑边） */
+        blit_scaled(back); /* the black borders were cleared at initialization and nothing draws there since (notices
+                            * are drawn in the middle of the picture and do not touch them) */
     }
     draw_layer();
     draw_osd(scale != 0);
@@ -707,51 +737,16 @@ void screen_show_overlay(void)
 void screen_close_overlay(void)
 {
     if (ui_in_ram) {
-        /* 叠加层整屏写过后缓冲：游戏画面的部分下一帧会重画，只要把黑边清掉；前缓冲还是游戏的最后一帧 */
+        /* The overlay wrote the whole back buffer: the next frame redraws the game's picture, so only the black
+         * borders need clearing. The front buffer is still the last frame of the game */
         clear_borders(back);
     } else if (screen_density() == 2) {
-        memcpy(back, front, dev_w * dev_h * dev_bpp); /* 界面画在后缓冲上，画布（游戏的最后一帧）没动过 */
+        memcpy(back, front, dev_w * dev_h * dev_bpp); /* the UI was drawn on the back buffer; the canvas (the last
+                                                       * frame of the game) was not touched */
     } else if (scale != 0) {
         unscale(front);
     } else {
         memcpy(back, front, dev_w * dev_h * dev_bpp);
     }
     hal_display_show(front);
-}
-
-void screen_message(const char *title, const char *text)
-{
-    /* 提示画在经典档的画布上（逻辑分辨率，大屏上放大）：它只在出错时出现，不值得为它再准备一套原生分辨率的画法。 */
-    gwr_canvas *c = screen_game(GW_TIER_CLASSIC, 0);
-    gwr_set_clip(c, (gw_rect){0, 0, SCREEN_W, SCREEN_H});
-    gwr_clear(c, 0x000084u); /* 深蓝 */
-    gwr_draw_text(c, 16, 96, title, 0xFFFFFFu);
-    /* 按空格换行，每行最多 48 个字符。 */
-    char line[49];
-    int32_t y = 116;
-    const char *p = text;
-    while (*p != '\0' && y < SCREEN_H - 8) {
-        uint32_t n = 0, cut = 0;
-        while (p[n] != '\0' && n < sizeof(line) - 1) {
-            if (p[n] == ' ') {
-                cut = n;
-            }
-            n++;
-        }
-        if (p[n] != '\0' && cut > 0) {
-            n = cut;
-        }
-        memcpy(line, p, n);
-        line[n] = '\0';
-        gwr_draw_text(c, 16, y, line, 0xFFFF00u);
-        p += n;
-        while (*p == ' ') {
-            p++;
-        }
-        y += 12;
-    }
-    if (screen_density() == 2) {
-        memset(back, 0, dev_w * dev_h * dev_bpp); /* 四周可能留着界面的内容 */
-    }
-    screen_present();
 }

@@ -1,7 +1,8 @@
 package main
 
-// gw setup：把做游戏要的编译器等下载到用户目录（docs/creators.md 的“装环境是一条命令”）。
-// 包由 tools/make-setup-kits.py 制作，摘要在 kits.json 里，跟着 gw 的版本走。不用管理员权限，不动系统。
+// gw setup downloads the compilers and other tools needed to make games into the user's directory
+// (docs/creators.md). The packages are built by tools/make-setup-kits.py, and their digests are in kits.json,
+// which goes with the version of gw. It needs no administrator rights and does not change the system.
 
 import (
 	"archive/tar"
@@ -29,7 +30,7 @@ import (
 //go:embed kits.json
 var kitsJSON []byte
 
-// kit 是一个依赖包：解开后是 ToolsDir 下的一个目录 Name。
+// kit is one package of dependencies. It is unpacked into a directory called Name under ToolsDir.
 type kit struct {
 	Name     string `json:"name"`
 	File     string `json:"file"`
@@ -38,14 +39,15 @@ type kit struct {
 	Unpacked int64  `json:"unpacked"`
 }
 
-// kitURLs 是放依赖包的地方：第二个是香港的下载镜像，内容相同，在大陆快得多。
+// kitURLs are the places that hold the packages. The second one is a download mirror in Hong Kong with the same
+// content, much faster from mainland China.
 var kitURLs = []string{"https://abxys.com/download", "https://dl-hk.abxys.com:8443/download"}
 
 type setupResult struct {
 	ToolsDir   string       `json:"tools_dir"`
-	Installed  []string     `json:"installed"`  // 这次装的
-	Downloaded int64        `json:"downloaded"` // 下载的字节数
-	Doctor     doctorResult `json:"doctor"`     // 装完再检查一遍
+	Installed  []string     `json:"installed"`  // installed by this run
+	Downloaded int64        `json:"downloaded"` // number of bytes downloaded
+	Doctor     doctorResult `json:"doctor"`     // checked again after the installation
 }
 
 func cmdSetup(args []string, stdout, stderr io.Writer) int {
@@ -77,7 +79,7 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	if out.OK {
 		for i := range res.Doctor.Checks {
 			c := &res.Doctor.Checks[i]
-			if c.Fix == "run 'gw setup'" { // 刚装过
+			if c.Fix == "run 'gw setup'" { // it was just installed
 				c.Fix = "send the output of 'gw doctor --json' to support@abxys.com"
 			}
 			if c.Status != "ok" {
@@ -93,7 +95,8 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	})
 }
 
-// neededKits 列出还缺的包：aarch64-none-elf、arm-none-eabi（两种架构的游戏）、desktop（桌面运行环境要的）、video（编码演示视频）。
+// neededKits lists the packages that are still missing: aarch64-none-elf and arm-none-eabi (games for the two
+// architectures), desktop (needed by the desktop runtime) and video (encoding the demo video).
 func neededKits() []string {
 	var need []string
 	for _, triple := range []string{"aarch64-none-elf", "arm-none-eabi"} {
@@ -101,7 +104,7 @@ func neededKits() []string {
 			need = append(need, triple)
 		}
 	}
-	// macOS 的编译器是系统的命令行工具，包里只有 SDL3。
+	// On macOS the compiler is the command line tools of the system, and the package has only SDL3.
 	if checkSDL3().Status != "ok" || runtime.GOOS == "linux" && checkHostCC().Status != "ok" {
 		need = append(need, "desktop")
 	}
@@ -121,14 +124,14 @@ func findKit(need string) (*kit, *problem) {
 		return k, nil
 	}
 	return nil, &problem{Code: "setup.unsupported", Message: "there are no packages for " + host,
-		Fix: "use a Mac with an Apple chip, Linux on x86_64 or arm64, or Windows with WSL2"}
+		Fix: "use a Mac, Linux on x86_64 or arm64, or Windows with WSL2"}
 }
 
 type setup struct {
 	tools string
-	urls  []string // 第一次下载时按快慢排好
+	urls  []string // sorted by speed at the first download
 	raced bool
-	pause time.Duration // 重试前等多久：第一次一倍，第二次两倍，以后三倍
+	pause time.Duration // wait before trying again: once this long the first time, twice the second time, three times after that
 	log   io.Writer
 }
 
@@ -146,7 +149,8 @@ func (s *setup) install(k *kit) *problem {
 		return p
 	}
 	defer os.Remove(archive)
-	// 先解到旁边再改名：中断了不会留下半套。
+	// Unpack next to the destination first and then rename, so that an interruption does not leave half a
+	// package.
 	tmp, err := os.MkdirTemp(s.tools, "setup-")
 	if err != nil {
 		return io(err)
@@ -156,7 +160,7 @@ func (s *setup) install(k *kit) *problem {
 		return io(err)
 	}
 	dest := filepath.Join(s.tools, k.Name)
-	if err := os.RemoveAll(dest); err != nil { // 在、但是用不了的
+	if err := os.RemoveAll(dest); err != nil { // present but not usable
 		return io(err)
 	}
 	if err := os.Chmod(tmp, 0o755); err != nil {
@@ -168,7 +172,8 @@ func (s *setup) install(k *kit) *problem {
 	return nil
 }
 
-// race 从每个地址各取开头的一小段，按先取完的排。
+// race downloads a small piece from the start of the file from each address and puts the address that finishes
+// first in front.
 func (s *setup) race(k *kit) {
 	if s.raced || len(s.urls) < 2 {
 		return
@@ -200,7 +205,8 @@ func (s *setup) race(k *kit) {
 	}
 }
 
-// download 下载一个包并核对摘要，返回它的路径。断了从断点接着下，一个地址不行换另一个。
+// download downloads a package, verifies its digest and returns its path. After an interruption it continues
+// where it stopped, and if one address fails it switches to the other.
 func (s *setup) download(k *kit) (string, *problem) {
 	s.race(k)
 	path := filepath.Join(s.tools, k.File+".part")
@@ -217,7 +223,7 @@ func (s *setup) download(k *kit) (string, *problem) {
 		if err == nil && sum == k.SHA256 {
 			return path, nil
 		}
-		os.Remove(path) // 内容不对：从头来
+		os.Remove(path) // wrong content: start over
 		last = errors.New("the downloaded file is damaged")
 		if err != nil {
 			last = err
@@ -227,7 +233,7 @@ func (s *setup) download(k *kit) (string, *problem) {
 		Fix: "check the network and run 'gw setup' again; it continues where it stopped"}
 }
 
-// stall 是多久没收到数据就当作断了。
+// stall is how long without data counts as a broken connection.
 const stall = 20 * time.Second
 
 func (s *setup) fetch(url, path string, k *kit) error {
@@ -261,7 +267,7 @@ func (s *setup) fetch(url, path string, k *kit) error {
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusPartialContent:
-	case http.StatusOK: // 从头给的
+	case http.StatusOK: // sent from the beginning
 		if err := f.Truncate(0); err != nil {
 			return err
 		}
@@ -307,7 +313,8 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// unpackKit 把 .tar.bz2 解到 dir。包的摘要核对过，这里仍不许写到 dir 外面。
+// unpackKit unpacks a .tar.bz2 into dir. The digest of the package has been verified, but writing outside dir
+// is still not allowed.
 func unpackKit(archive, dir string) error {
 	f, err := os.Open(archive)
 	if err != nil {
@@ -335,7 +342,8 @@ func unpackKit(archive, dir string) error {
 			if filepath.IsAbs(h.Linkname) || !filepath.IsLocal(filepath.Join(filepath.Dir(h.Name), h.Linkname)) {
 				return fmt.Errorf("%s links to %s", h.Name, h.Linkname)
 			}
-			// 前面的名字都由 root 建，不会是指向外面的链接。
+			// All names before this one were created through root, so none of them is a link that points
+			// outside.
 			err = os.Symlink(h.Linkname, filepath.Join(dir, h.Name))
 		case tar.TypeReg:
 			var w *os.File
@@ -354,7 +362,8 @@ func unpackKit(archive, dir string) error {
 	}
 }
 
-// ccProbe 是试编译器的小程序：不带参数时正常退出，带参数时在堆上越界写一个字节。
+// ccProbe is a small program to try the compiler with: without arguments it exits normally, with arguments it
+// writes one byte out of bounds on the heap.
 const ccProbe = `#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -369,7 +378,8 @@ int main(int argc, char **argv) {
 }
 `
 
-// probeHostCC 真的编译、运行一次：有的编译器装得不全（没有 libasan），有的会悄悄忽略越界检查，只看版本发现不了。
+// probeHostCC really compiles and runs a program: some compilers are incomplete (no libasan) and some silently
+// skip the bounds checks, which the version alone does not show.
 func probeHostCC() error {
 	dir, err := os.MkdirTemp("", "gw-cc-")
 	if err != nil {
@@ -390,7 +400,8 @@ func probeHostCC() error {
 		cmd.Env = hostEnv()
 		return cmd.Run()
 	}
-	// 几次：旧的 ASan 和新内核的地址随机化合不来，时好时坏。
+	// Several times: an old ASan and the address randomization of a new kernel do not work together and fail
+	// only some of the time.
 	for range 4 {
 		if err := run(); err != nil {
 			return fmt.Errorf("programs built with address checks do not run (%w)", err)

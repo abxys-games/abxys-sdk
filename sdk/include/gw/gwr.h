@@ -1,15 +1,22 @@
-/* 输入录制 .gwr 的二进制格式（格式版本 3）：游戏、种子、开始时的存档、每帧的按键和系统发给游戏的事件；对局还有对局信息和每个席位的按键。
- * 设备每次运行游戏都录到 /system/replays/last.gwr；gw replay 在桌面重放，gw replay --emu 在 gwemu 里重放。
- * 所有整数都是小端，桌面和设备上的布局相同。说明见 docs/sdk-and-abi.md 的“确定性”。
+/* Binary format of .gwr input recordings (format version 3): the game, the seed, the save data at the start, the
+ * buttons of every frame and the events the system sent to the game; for a match also the match information and the
+ * buttons of every seat.
+ * In developer mode, a device records every run of a game to /system/replays/last.gwr; gw replay replays it on the
+ * desktop, and gw replay --emu replays it in gwemu.
+ * All integers are little-endian, and the layout is the same on the desktop and on devices. See docs/sdk-and-abi.md.
  *
- * 文件内容依次是：
+ * The file contains, in this order:
  *   gwr_header
- *   flags 有 GWR_FLAG_MATCH 时：gw_match（gw_api.h，sizeof(gw_match) 字节），这是一局对局（docs/netplay.md）
- *   save_bytes 字节的存档快照：若干个 gwr_save，每个后面紧跟 len 字节数据，再补 0 到 4 字节对齐（对局不读存档，是 0）
- *   每帧两个字节：这一帧的逻辑按键（GW_BUTTON_* 位掩码，uint16_t）；对局是每帧 gw_match.seats 个，按席位排，
- *   某个席位的值带 GWR_SEAT_LEFT 时它从这一帧起离开（之后每帧都带），重放时系统在这一帧之前发 GW_EVENT_SEAT_LEFT
- *   flags 有 GWR_FLAG_EVENTS 时：4 字节的事件个数，再接这么多个 gwr_event（按帧号排列）
- * 录制中途断电时 frames 是 GWR_FRAMES_UNKNOWN，帧数按文件长度算，没有事件表。 */
+ *   if flags has GWR_FLAG_MATCH: gw_match (gw_api.h, sizeof(gw_match) bytes); the recording is a match
+ *     (docs/netplay.md)
+ *   a snapshot of the save data, save_bytes bytes: a number of gwr_save, each followed directly by len bytes of data
+ *     and then zeros up to 4-byte alignment (a match does not read save data, so it is 0)
+ *   two bytes per frame: the logical buttons of that frame (GW_BUTTON_* bit mask, uint16_t); a match has gw_match.seats
+ *     of them per frame, in seat order. If the value of a seat has GWR_SEAT_LEFT, that seat has left from this frame on
+ *     (it is set in every later frame too), and in a replay the system sends GW_EVENT_SEAT_LEFT before this frame
+ *   if flags has GWR_FLAG_EVENTS: the number of events in 4 bytes, then that many gwr_event (ordered by frame number)
+ * If the power fails during recording, frames is GWR_FRAMES_UNKNOWN; the number of frames then follows from the file
+ * length, and there is no event table. */
 #ifndef GW_GWR_H
 #define GW_GWR_H
 
@@ -20,34 +27,38 @@ GW_EXTERN_C_BEGIN
 #define GWR_MAGIC          0x50525747u /* "GWRP" */
 #define GWR_FORMAT         3u
 #define GWR_FRAMES_UNKNOWN 0xFFFFFFFFu
-#define GWR_FLAG_SAVES_INCOMPLETE 1u   /* 有存档太大没录进快照，重放结果可能不同 */
-#define GWR_FLAG_EVENTS           2u   /* 帧数据后面有事件表 */
-#define GWR_FLAG_EVENTS_INCOMPLETE 4u  /* 事件太多，后面的没有录下，重放结果可能不同 */
-#define GWR_FLAG_MATCH            8u   /* 对局：文件头后面跟 gw_match，每帧按席位录 */
-#define GWR_MAX_EVENTS            64u  /* 设备一次最多录这么多个事件 */
-#define GWR_SEAT_LEFT        0x8000u   /* 对局的按键里：这个席位已经离开 */
+#define GWR_FLAG_SAVES_INCOMPLETE 1u   /* Some save data was too large for the snapshot; the replay may give different
+                                        * results */
+#define GWR_FLAG_EVENTS           2u   /* An event table follows the frame data */
+#define GWR_FLAG_EVENTS_INCOMPLETE 4u  /* There were too many events and the later ones were not recorded; the replay
+                                        * may give different results */
+#define GWR_FLAG_MATCH            8u   /* Match: gw_match follows the file header, and every frame is recorded per
+                                        * seat */
+#define GWR_MAX_EVENTS            64u  /* The maximum number of events a device records in one run */
+#define GWR_SEAT_LEFT        0x8000u   /* In the buttons of a match: this seat has left */
 
 typedef struct gwr_header {
     uint32_t magic;          /* GWR_MAGIC */
     uint16_t format;         /* GWR_FORMAT */
     uint16_t header_size;    /* sizeof(gwr_header) */
-    char     game_id[64];    /* 与游戏包的 id 相同，NUL 补齐 */
+    char     game_id[64];    /* Same as the id of the game package, padded with NUL */
     uint16_t game_version[3];
     uint8_t  fps;
     uint8_t  flags;          /* GWR_FLAG_* */
     uint32_t seed;           /* gw->time->seed() */
-    uint32_t save_bytes;     /* 存档快照的字节数 */
-    uint32_t frames;         /* 帧数；未知时为 GWR_FRAMES_UNKNOWN */
-    uint32_t day;            /* gw->records->today()：每日一局的日期，0 是不知道 */
+    uint32_t save_bytes;     /* Number of bytes of the save data snapshot */
+    uint32_t frames;         /* Number of frames; GWR_FRAMES_UNKNOWN if not known */
+    uint32_t day;            /* gw->records->today(): the date of the daily run, 0 if not known */
 } gwr_header;
 
-/* 存档快照里的一个槽：游戏开始时这个槽里有效的数据。 */
+/* One slot in the save data snapshot: the valid data in this slot when the game started. */
 typedef struct gwr_save {
     uint32_t slot;
     uint32_t len;
 } gwr_save;
 
-/* 一个事件：运行第 frame 帧（从 0 数）之前，系统向游戏发送了 event（目前只有 GW_EVENT_MENU_CLOSED）。 */
+/* One event: before running frame number frame (counted from 0), the system sent event to the game
+ * (GW_EVENT_MENU_CLOSED or GW_EVENT_RESUME). */
 typedef struct gwr_event {
     uint32_t frame;
     uint32_t event;

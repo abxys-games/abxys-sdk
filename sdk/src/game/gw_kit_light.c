@@ -1,7 +1,12 @@
-/* 工具库·光照（见 gw/kit/light.h）。两种做法：
- *   效果等级 2 以上、有遮罩画布：遮罩填环境光，灯光一圈圈加亮，最后整块乘到画面上（软边，暗处看得见变暗的场景）；
- *   否则：记下灯光，最后逐行把所有灯光圈外面涂成环境色（硬边，灯光边缘那一圈隔行涂，暗处看不见）。
- *   原因：整屏相乘在 G&W 上要用掉约 60% 的绘制预算，直接涂色只要约 20%，也不用占 150KB 的堆。 */
+/* Kit: lighting (see gw/kit/light.h). Two methods:
+ *   Effects level 2 or higher with a mask canvas: the mask is filled with the ambient light, lights are added to it
+ *   ring by ring, and finally the whole mask is multiplied onto the picture (soft edges; the darkened scene is
+ *   visible in dark places).
+ *   Otherwise: lights are remembered, and finally everything outside all light circles is painted with the ambient
+ *   color row by row (hard edges; the ring at the edge of a light is painted every other row; nothing is visible in
+ *   dark places).
+ *   Reason: on the G&W, multiplying the full screen takes about 60% of the draw budget, while painting directly takes
+ *   only about 20% and does not need 150 KB of heap. */
 #include "gw/gw.h"
 
 #define MAX_LIGHTS 16
@@ -45,7 +50,7 @@ void gw_light_add(gw_handle mask, int32_t x, int32_t y, int32_t radius, gw_color
         }
         return;
     }
-    /* 由外往里一圈圈加亮：越靠里叠的圈越多，所以越亮 */
+    /* Add light ring by ring from the outside in: further in, more rings overlap, so it is brighter */
     gw_set_target(mask);
     gw_set_origin(0, 0);
     gw_blend_add(64);
@@ -56,7 +61,8 @@ void gw_light_add(gw_handle mask, int32_t x, int32_t y, int32_t radius, gw_color
     gw_set_target(0);
 }
 
-/* 第 y 行上被灯光照到的区间，scale 是半径的比例（256 是整个半径）；返回区间数，按左端排好。 */
+/* The spans of row y reached by lights; scale is the fraction of the radius (256 is the full radius). Returns the
+ * number of spans, sorted by their left ends. */
 static uint32_t lit_spans(int32_t y, int32_t scale, int32_t *x0, int32_t *x1)
 {
     uint32_t n = 0;
@@ -78,7 +84,7 @@ static uint32_t lit_spans(int32_t y, int32_t scale, int32_t *x0, int32_t *x1)
     return n;
 }
 
-/* 把这一行里没有被照到的部分涂成环境色。 */
+/* Paints the parts of this row that no light reaches with the ambient color. */
 static void fill_outside(int32_t y, const int32_t *x0, const int32_t *x1, uint32_t n)
 {
     int32_t x = 0;
@@ -105,7 +111,8 @@ void gw_light_apply(gw_handle mask)
     gw_blend_none();
     int32_t x0[MAX_LIGHTS], x1[MAX_LIGHTS];
     for (int32_t y = 0; y < gw_height(); y++) {
-        /* 偶数行按整个半径算，奇数行按 3/4 的半径：灯光边缘那一圈隔行变暗 */
+        /* Even rows use the full radius and odd rows 3/4 of it: the ring at the edge of a light
+         * darkens every other row */
         uint32_t n = lit_spans(y, (y & 1) ? 192 : 256, x0, x1);
         fill_outside(y, x0, x1, n);
     }

@@ -1,6 +1,7 @@
 package main
 
-// macOS 和 Linux 上的卡：系统已经把它挂成一个目录，直接读写文件。
+// Cards on macOS and Linux: the system has already mounted the card as a directory, so files are read and
+// written directly.
 
 import (
 	"bytes"
@@ -11,13 +12,15 @@ import (
 	"strings"
 )
 
-// mountedFiles 是挂在 dir 的卡；ejectWith 是弹出它的命令，依次试，成功一条就行。
+// mountedFiles is a card mounted at dir. ejectWith holds the commands to eject it, tried in order until one
+// succeeds.
 type mountedFiles struct {
 	dir       string
 	ejectWith [][]string
 }
 
-// find 把卡上的路径换成这台电脑上的路径，不分大小写（FAT 上 System 和 system 是同一个）。没有时返回空。
+// find converts a path on the card to a path on this computer, ignoring case (on FAT, System and system are the
+// same). It returns an empty string if there is none.
 func (f *mountedFiles) find(path string) string {
 	at := f.dir
 	for _, part := range strings.Split(path, "/") {
@@ -80,7 +83,8 @@ func (f *mountedFiles) put(path string, data []byte) (err error) {
 		if err != nil {
 			os.Remove(tmp)
 		}
-		// macOS 会在 FAT 卡上给新文件配一个 ._ 开头的附属文件，掌机用不上。
+		// On a FAT card macOS adds a companion file starting with ._ to a new file; the handheld has no use for
+		// it.
 		for _, p := range []string{dst, tmp} {
 			os.Remove(filepath.Join(at, "._"+filepath.Base(p)))
 		}

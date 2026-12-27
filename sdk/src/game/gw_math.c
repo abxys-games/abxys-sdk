@@ -1,8 +1,9 @@
-/* gw_math.h 的实现。只用整数和 IEEE 754 基本运算，不调用系统数学库；
- * 表格是离线算好的常量，所以桌面和设备上的结果逐位相同。 */
+/* Implementation of gw_math.h. It only uses integers and basic IEEE 754 operations and does not call the system
+ * math library; the tables are constants computed offline, so results on the desktop and the device are
+ * identical bit for bit. */
 #include "gw/gw_math.h"
 
-/* sin 的四分之一周期：sin_table[i] = round(sin(i·π/512)·65536)，i = 0..256。 */
+/* A quarter period of sin: sin_table[i] = round(sin(i*pi/512) * 65536), i = 0..256. */
 static const int32_t sin_table[257] = {
     0, 402, 804, 1206, 1608, 2010, 2412, 2814, 3216, 3617,
     4019, 4420, 4821, 5222, 5623, 6023, 6424, 6824, 7224, 7623,
@@ -32,7 +33,7 @@ static const int32_t sin_table[257] = {
     65492, 65505, 65516, 65525, 65531, 65535, 65536,
 };
 
-/* atan 在 [0, 1] 上的值：atan_table[i] = round(atan(i/256)·4096/(2π)·64)，单位是 1/64 个角度单位。 */
+/* atan on [0, 1]: atan_table[i] = round(atan(i/256) * 4096/(2*pi) * 64), in 1/64 of an angle unit. */
 static const uint16_t atan_table[257] = {
     0, 163, 326, 489, 652, 815, 978, 1141, 1303, 1466, 1629, 1792,
     1954, 2117, 2279, 2442, 2604, 2767, 2929, 3091, 3253, 3415, 3577, 3738,
@@ -58,7 +59,7 @@ static const uint16_t atan_table[257] = {
     32439, 32522, 32604, 32686, 32768,
 };
 
-/* ---- 整数三角函数 ---- */
+/* ---- Integer trigonometry ---- */
 
 gw_fixed gw_sin(int32_t angle)
 {
@@ -81,7 +82,7 @@ gw_fixed gw_cos(int32_t angle)
     return gw_sin((int32_t)((uint32_t)angle + GW_ANGLE_QUARTER));
 }
 
-/* 0 ≤ num ≤ den 时 atan(num/den)，单位 1/64 个角度单位。 */
+/* atan(num/den) for 0 <= num <= den, in 1/64 of an angle unit. */
 static uint32_t atan_ratio(uint32_t num, uint32_t den)
 {
     uint32_t t = (uint32_t)(((uint64_t)num << 16) / den); /* 0..65536 */
@@ -110,7 +111,7 @@ int32_t gw_atan2(int32_t y, int32_t x)
     return (int32_t)(((a + 32u) >> 6) & (GW_ANGLE_FULL - 1));
 }
 
-/* ---- 平方根 ---- */
+/* ---- Square root ---- */
 
 uint32_t gw_isqrt(uint32_t v)
 {
@@ -151,11 +152,11 @@ gw_fixed gw_fx_sqrt(gw_fixed v)
     return (gw_fixed)res;
 }
 
-/* ---- 浮点版本 ----
- * 每一步都是 IEEE 754 单精度的基本运算，编译时用 -ffp-contract=off 禁止合并乘加，
- * 所以桌面（SSE）和设备（FPv5）的结果相同。 */
+/* ---- Floating-point versions ----
+ * Every step is a basic IEEE 754 single-precision operation, and -ffp-contract=off keeps the compiler from fusing
+ * multiply and add, so results on the desktop (SSE) and the device (FPv5) are the same. */
 
-/* |x| ≤ π/2 时的 sin，泰勒展开到 x^11，误差小于 1e-7。 */
+/* sin for |x| <= pi/2: Taylor series up to x^11, error below 1e-7. */
 static float sin_poly(float x)
 {
     float x2 = x * x;
@@ -167,15 +168,16 @@ static float sin_poly(float x)
     return x + x * x2 * p;
 }
 
-/* 把 x 化到 [-π, π]。超出 ±1e6 时单精度已经无法表示一圈内的位置，返回 0。 */
+/* Reduces x to [-pi, pi]. Beyond +/-1e6 single precision can no longer represent a position within a
+ * turn, so it returns 0. */
 static float reduce(float x)
 {
     if (!(x > -1.0e6f && x < 1.0e6f)) {
         return 0.0f;
     }
-    float k = x * 0.15915494f; /* 1/(2π) */
+    float k = x * 0.15915494f; /* 1/(2*pi) */
     int32_t n = (int32_t)(k + (k >= 0.0f ? 0.5f : -0.5f));
-    /* 2π 拆成两段，减法时少丢精度。 */
+    /* 2*pi is split into two parts, so the subtraction loses less precision. */
     return (x - (float)n * 6.28125f) - (float)n * 1.9353072e-3f;
 }
 
@@ -193,11 +195,11 @@ float gw_sinf(float x)
 float gw_cosf(float x)
 {
     float r = reduce(x);
-    /* cos(r) = sin(π/2 - |r|)，参数落在 [-π/2, π/2]。 */
+    /* cos(r) = sin(pi/2 - |r|), with the argument in [-pi/2, pi/2]. */
     return sin_poly(1.5707964f - (r < 0.0f ? -r : r));
 }
 
-/* |t| ≤ tan(π/8) 时的 atan，泰勒展开到 t^15。 */
+/* atan for |t| <= tan(pi/8): Taylor series up to t^15. */
 static float atan_poly(float t)
 {
     float t2 = t * t;
@@ -211,7 +213,7 @@ static float atan_poly(float t)
     return t + t * t2 * p;
 }
 
-/* 0 ≤ z ≤ 1 时的 atan。 */
+/* atan for 0 <= z <= 1. */
 static float atan_unit(float z)
 {
     if (z > 0.41421356f) {
@@ -242,14 +244,14 @@ float gw_sqrtf(float x)
     return __builtin_sqrtf(x);
 }
 
-/* ---- 随机数 ---- */
+/* ---- Random numbers ---- */
 
 static uint32_t rotl(uint32_t x, int k)
 {
     return (x << k) | (x >> (32 - k));
 }
 
-/* 用 MurmurHash3 的混合函数把一个种子展开成四个状态字。 */
+/* Expands one seed into four state words with the mixing function of MurmurHash3. */
 static uint32_t mix(uint32_t *z)
 {
     uint32_t v = (*z += 0x9E3779B9u);
@@ -294,7 +296,7 @@ int32_t gw_rng_range(gw_rng *rng, int32_t lo, int32_t hi)
         return lo;
     }
     uint32_t span = (uint32_t)hi - (uint32_t)lo + 1u;
-    if (span == 0) { /* lo..hi 覆盖整个 int32 范围 */
+    if (span == 0) { /* lo..hi covers the whole int32 range */
         return (int32_t)gw_rng_next(rng);
     }
     return (int32_t)((uint32_t)lo + gw_rng_below(rng, span));

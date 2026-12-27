@@ -1,7 +1,8 @@
 package main
 
-// gw assets：编译 assets/，列出每个资源，并把全部图像画成一张总览图（build/assets.png），
-// 给人和 AI 检查素材画得对不对、帧切得对不对、动画和元数据写得对不对，不用写代码把它们画出来。
+// gw assets compiles assets/, lists every asset and draws all images on one overview sheet (build/assets.png).
+// People and AI can check that the assets are drawn right, that frames are cut right, and that animations and
+// metadata are right, without writing code to draw them.
 
 import (
 	"encoding/binary"
@@ -17,38 +18,42 @@ import (
 
 type assetItem struct {
 	Name   string `json:"name"`
-	Const  string `json:"const"` // assets.h 里的常量名
-	Type   string `json:"type"`  // image、palette、sound、map、font、data
-	Bytes  int    `json:"bytes"` // 资源数据的大小（进游戏包的字节数）
+	Const  string `json:"const"` // name of the constant in assets.h
+	Type   string `json:"type"`  // image, palette, sound, map, font, data
+	Bytes  int    `json:"bytes"` // size of the asset data (bytes in the game package)
 	Width  int    `json:"width,omitempty"`
 	Height int    `json:"height,omitempty"`
 	Frames int    `json:"frames,omitempty"`
-	Colors int    `json:"colors,omitempty"` // 调色板的颜色数；自带调色板的图像也有
-	// 高清图像（NAME@2x.png）：包里有哪几种密度；像素放在系统的高清内存里，不占游戏的堆（HeapBytes 是 0）
+	Colors int    `json:"colors,omitempty"` // number of colors in the palette, also for images with their own palette
+	// hd images (NAME@2x.png): the densities in the package. Their pixels go to the HD memory of the system,
+	// not to the heap of the game (HeapBytes is 0)
 	Densities []int `json:"densities,omitempty"`
-	// 地图：Width、Height 是列数和行数
+	// Maps: Width and Height are columns and rows
 	Objects int `json:"objects,omitempty"`
-	// 点阵字体：Height 是行高；源码里用到、字体里却没有的字符（画出来是空心框）
+	// Fonts: Height is the line height; Missing holds the characters that the source code uses but the font
+	// does not have (drawn as an empty box)
 	Glyphs  int    `json:"glyphs,omitempty"`
 	Missing string `json:"missing,omitempty"`
-	// 声音
-	Kind       string `json:"kind,omitempty"` // sfx（常驻内存）或 music（流式播放）
+	// Sounds
+	Kind       string `json:"kind,omitempty"` // sfx (stays in memory) or music (streamed)
 	DurationMS int    `json:"duration_ms,omitempty"`
-	LoopMS     int    `json:"loop_ms,omitempty"` // 循环点（音乐的前奏之后），0 是从头循环
-	Note       string `json:"note,omitempty"`    // 可疑之处，例如各声部长短不一
-	// 图像的元数据（素材里写的）
+	LoopMS     int    `json:"loop_ms,omitempty"` // loop point (after the intro of a piece of music), 0 loops from the beginning
+	Note       string `json:"note,omitempty"`    // something suspicious, for example voices of different lengths
+	// Metadata of images (written in the assets)
 	Origin []int         `json:"origin,omitempty"`
 	Box    []int         `json:"box,omitempty"`
 	Anims  []assets.Anim `json:"anims,omitempty"`
-	// 堆：图像和音效第一次用到时，系统把它缓存进游戏的堆，占这么多字节（音乐和数据不缓存）。
+	// Heap: the system caches an image or sound effect in the heap of the game when it is first used, taking
+	// this many bytes (music and data are not cached).
 	HeapBytes int `json:"heap_bytes,omitempty"`
 }
 
 type assetsResult struct {
 	Project string      `json:"project"`
-	Image   string      `json:"image"` // 总览图
+	Image   string      `json:"image"` // overview sheet
 	Assets  []assetItem `json:"assets"`
-	// 全部图像和音效都缓存后占用的堆（gw_preload_all 之后），game.json 的 heap 至少要这么多。
+	// Heap used when all images and sound effects are cached (after gw_preload_all). heap in game.json must be
+	// at least this much.
 	HeapBytes int `json:"heap_bytes"`
 }
 
@@ -69,7 +74,7 @@ func cmdAssets(args []string, stdout, stderr io.Writer) int {
 	finish := func() int {
 		return out.write(*jsonOut, stdout, stderr, func(w io.Writer) { printAssets(w, res) })
 	}
-	m, p := loadManifest(dir) // 档位决定图像的颜色怎么存
+	m, p := loadManifest(dir) // the profile determines how image colors are stored
 	if p != nil {
 		out.fail(exitFailed, *p)
 		return finish()
@@ -106,7 +111,8 @@ func cmdAssets(args []string, stdout, stderr io.Writer) int {
 			hd := false
 			if err != nil {
 				if w, h, frames, it.Densities, px, own, err = assets.ParseImageRGBA(a.Data); err != nil {
-					continue
+					out.fail(exitFailed, problem{Code: "assets.failed", Message: a.Name + ": " + err.Error(), Fix: "report this to gwgo: the image was compiled wrong"})
+					return finish()
 				}
 				hd = true
 			}
@@ -158,7 +164,7 @@ func cmdAssets(args []string, stdout, stderr io.Writer) int {
 			it.Type = "smooth font"
 			if f := a.Font; f != nil {
 				it.Height, it.Glyphs, it.Missing = f.Height, f.Glyphs, string(f.Missing)
-				if m.Tier != "modern" { // 现代档的平滑字放在系统的高清内存里，不占游戏的堆
+				if m.Tier != "modern" { // in the modern profile smooth text is in the HD memory of the system, not in the heap of the game
 					it.HeapBytes = heapCost(len(a.Data) + 16)
 				}
 				rows = append(rows, tfontRow(a))
@@ -189,7 +195,8 @@ func cmdAssets(args []string, stdout, stderr io.Writer) int {
 	return finish()
 }
 
-// heapCost 与 firmware/runtime/heap.h 的 HEAP_COST 相同：8 字节块头加按 8 向上取整的大小。
+// heapCost is the same as HEAP_COST in firmware/runtime/heap.h: an 8-byte block header plus the size rounded up
+// to a multiple of 8.
 func heapCost(bytes int) int { return 8 + (bytes+7)&^7 }
 
 func printAssets(w io.Writer, res *assetsResult) {
@@ -231,7 +238,8 @@ func printAssets(w io.Writer, res *assetsResult) {
 	fmt.Fprintf(w, "overview: %s\n", res.Image)
 }
 
-// ---- 总览图：每个图像一行，先写名字和大小，再把各帧放大画出来（透明处是棋盘格）；调色板画成色块 ----
+// ---- Overview sheet: one row per image, with its name and size first and then its frames enlarged
+// (transparent parts are a checkerboard); palettes are drawn as color swatches ----
 
 type overviewRow struct {
 	label  string
@@ -241,8 +249,8 @@ type overviewRow struct {
 
 const overviewWidth = 960
 
-// imageRow 把一张图像的各帧画出来。颜色：自带调色板的用它自己的；文本像素图写了 palette= 的先套上那个调色板；
-// 字体的笔画画成白色。
+// imageRow draws the frames of an image. Colors: an image with its own palette uses that one; text pixel art
+// with palette= uses the palette it names; the strokes of a font are white.
 func imageRow(a assets.Asset, w, h, frames int, px []byte, own []uint32, palettes map[string][]uint32) overviewRow {
 	def := assets.DefaultPalette()
 	var pal [256]uint32
@@ -280,7 +288,8 @@ func imageRow(a assets.Asset, w, h, frames int, px []byte, own []uint32, palette
 				fr.Pix[i] = pal[v]
 			}
 		}
-		// 元数据：原点画成品红的点，碰撞框画成青色的框（只在第一帧上画，免得挡住画面）。
+		// Metadata: the origin is a magenta dot and the collision box a cyan frame (only on the first frame, to
+		// keep the others clear).
 		if f == 0 && a.Image != nil {
 			if b := a.Image.Box; b != nil {
 				for x := b[0]; x < b[0]+b[2]; x++ {
@@ -321,7 +330,7 @@ func checker(x, y int) uint32 {
 }
 
 func overview(rows []overviewRow) *fb.Frame {
-	// 先排版：每行的帧从左到右，放不下时换行。
+	// Layout first: the frames of each row go from left to right and wrap when they do not fit.
 	type placed struct {
 		f    *fb.Frame
 		x, y int
@@ -366,7 +375,8 @@ func overview(rows []overviewRow) *fb.Frame {
 	return out
 }
 
-// mapRow 用地图的瓦片图（tiles=NAME）把整张地图画出来，物体画成它的字符；没有瓦片图时非空的格子画成灰块。
+// mapRow draws the whole map with its tile image (tiles=NAME), and objects as their characters. Without a tile
+// image, cells that are not empty are gray blocks.
 func mapRow(a assets.Asset, images map[string]assets.Asset, palettes map[string][]uint32) overviewRow {
 	d := a.Data
 	w, h := int(binary.LittleEndian.Uint16(d[4:])), int(binary.LittleEndian.Uint16(d[6:]))
@@ -404,7 +414,8 @@ func mapRow(a assets.Asset, images map[string]assets.Asset, palettes map[string]
 					if cell&0x2000 != 0 {
 						sy = th - 1 - y
 					}
-					// imageRow 把透明画成了棋盘格：地图上透明处保留底下的棋盘格，效果相同
+					// imageRow drew the transparent parts as a checkerboard, so they look the same as the
+					// checkerboard below the map
 					setPixel(out, c*tw+x, r*th+y, src.Pix[sy*tw+sx])
 				}
 			}
@@ -420,8 +431,7 @@ func mapRow(a assets.Asset, images map[string]assets.Asset, palettes map[string]
 	return overviewRow{label: label, frames: []*fb.Frame{out}, scale: 1}
 }
 
-// fontRow 把点阵字体的全部字形排成一行（白字），每个字形按它的宽度画。
-// tfontRow 把平滑字 1 倍的字形画成灰度，每个字形一格（行高 × 前进宽度）。
+// tfontRow draws the 1x glyphs of a smooth font in grayscale, one cell per glyph (line height × advance).
 func tfontRow(a assets.Asset) overviewRow {
 	d := a.Data
 	line, n := int(binary.LittleEndian.Uint16(d[6:])), int(binary.LittleEndian.Uint16(d[10:]))
@@ -454,6 +464,7 @@ func tfontRow(a assets.Asset) overviewRow {
 	return row
 }
 
+// fontRow draws all glyphs of a bitmap font in one row (white strokes), each at its own width.
 func fontRow(a assets.Asset) overviewRow {
 	d := a.Data
 	h, n := int(binary.LittleEndian.Uint16(d[4:])), int(binary.LittleEndian.Uint16(d[6:]))

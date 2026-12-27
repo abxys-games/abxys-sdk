@@ -12,13 +12,15 @@ import (
 	"github.com/abxys-games/abxys-sdk/tools/assets"
 )
 
-// assetCall 匹配源码里的 gw_asset("名字")。直接调 gw->assets->open 的不检查：那是有意按名字试探。
+// assetCall matches gw_asset("name") in source code. Direct calls to gw->assets->open are not checked: they try
+// a name on purpose.
 var assetCall = regexp.MustCompile(`\bgw_asset\(\s*"((?:[^"\\]|\\.)*)"\s*\)`)
 
-// prepareAssets 编译 assets/，生成资源头文件 build/gen/assets.h（内容不变时不重写，免得触发重新编译），
-// 并检查 srcs 里 gw_asset("名字") 写的名字都存在。返回头文件所在的目录，编译游戏时加进 -I。
+// prepareAssets compiles assets/ and generates the asset header build/gen/assets.h (it is not rewritten if its
+// content is unchanged, to avoid a recompilation). It also checks that every name in gw_asset("name") in srcs
+// exists. It returns the directory of the header, to be added to -I when compiling the game.
 func prepareAssets(dir string, srcs []string) (string, *problem) {
-	m, p := loadManifest(dir) // 档位决定图像的颜色怎么存
+	m, p := loadManifest(dir) // the profile determines how image colors are stored
 	if p != nil {
 		return "", p
 	}
@@ -76,7 +78,8 @@ func prepareAssets(dir string, srcs []string) (string, *problem) {
 	return gen, nil
 }
 
-// assetScanSources 是要检查 gw_asset 名字的源文件：src/ 下的 .c 和 .h，加上 extra（单元测试）。
+// assetScanSources returns the source files in which to check gw_asset names: the .c and .h files under src/,
+// plus extra (unit tests).
 func assetScanSources(dir string, extra []string) []string {
 	var out []string
 	_ = filepath.WalkDir(filepath.Join(dir, "src"), func(p string, d os.DirEntry, err error) error {
@@ -88,8 +91,9 @@ func assetScanSources(dir string, extra []string) []string {
 	return append(out, extra...)
 }
 
-// linkSDKHeaders 让 build/sdk-include 指向这个 gw 自带的 SDK 头文件（符号链接），开发者和 AI 可以直接读
-// gw/gw.h、gw/gw_api.h 和 gw/kit/*.h 里的说明。建不了链接时不算错：它只是给人看的。
+// linkSDKHeaders makes build/sdk-include a symbolic link to the SDK headers that come with this gw, so that
+// developers and AI can read the documentation in gw/gw.h, gw/gw_api.h and gw/kit/*.h. Failing to create the
+// link is not an error: it is only for reading.
 func linkSDKHeaders(dir string) {
 	sdk, err := sdkRoot()
 	if err != nil {

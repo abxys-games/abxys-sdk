@@ -15,39 +15,44 @@ import (
 	"os"
 )
 
-// 平台签名（格式见 sdk/include/gw/gwp.h 的 gwp_signature）：gw pack 在包的最后写一个未签名的占位段，
-// 平台发布时就地填写这一段和它在段目录里的 crc32，包的其余字节不变。
-// 签名的消息是从文件开头到签名段数据之前的全部字节，其中签名段目录条目的 crc32 按 0 计。
+// Platform signature (see gwp_signature in sdk/include/gw/gwp.h for the format): gw pack writes an unsigned
+// placeholder section at the end of the package. On release the platform fills in this section and its crc32 in
+// the section directory, and the other bytes of the package do not change.
+// The signed message is every byte from the start of the file up to the data of the signature section, with the
+// crc32 in the directory entry of the signature section taken as 0.
 
 const (
 	SignatureSize = 128
-	// SigNone 是未签名的占位；SigECDSAP256 是 ECDSA P-256，摘要用 SHA-256，r 和 s 各 32 字节大端。
+	// SigNone is the unsigned placeholder. SigECDSAP256 is ECDSA P-256 with SHA-256 as the digest, with r and s
+	// as 32 big-endian bytes each.
 	SigNone      = 0
 	SigECDSAP256 = 1
 )
 
-// SignatureStatus 是验签的结果。
+// SignatureStatus is the result of verifying a signature.
 type SignatureStatus string
 
 const (
-	SigMissing    SignatureStatus = "missing"     // 没有签名段：旧版 gw 打的包
-	SigUnsigned   SignatureStatus = "unsigned"    // 有占位段，没有签名：本地 gw pack 打的包
-	SigValid      SignatureStatus = "valid"       // 用已知的平台密钥验证通过
-	SigPlayer     SignatureStatus = "player"      // 用玩家作品的密钥验证通过：玩家做的，审核后上架的（gw inspect 用）
-	SigPersonal   SignatureStatus = "personal"    // 用已知的个人密钥验证通过：玩家自己的预览，没有审核过（gw inspect 用）
-	SigUnknownKey SignatureStatus = "unknown_key" // 签了名，但不是已知的平台密钥
-	SigInvalid    SignatureStatus = "invalid"     // 签名不对：包被改过，或者签名段的位置不对
+	SigMissing    SignatureStatus = "missing"     // no signature section: the package was built by an old version of gw
+	SigUnsigned   SignatureStatus = "unsigned"    // a placeholder without a signature: the package was built locally with gw pack
+	SigValid      SignatureStatus = "valid"       // verified with a known platform key
+	SigPlayer     SignatureStatus = "player"      // verified with the key for games by players: made by a player and listed after review (used by gw inspect)
+	SigPersonal   SignatureStatus = "personal"    // verified with a known personal key: a player's own preview that has not been reviewed (used by gw inspect)
+	SigUnknownKey SignatureStatus = "unknown_key" // signed, but not with a known platform key
+	SigInvalid    SignatureStatus = "invalid"     // wrong signature: the package was changed, or the signature section is in the wrong place
 )
 
-// anyKeyID 是 AnyKeyID 返回的表里唯一的键：表示“不管签名写的是哪个编号，都用这把钥匙验”。
+// anyKeyID is the only key in the map returned by AnyKeyID. It means "verify with this public key, whatever key
+// number the signature has".
 const anyKeyID = ^uint32(0)
 
-// AnyKeyID 返回一张只有 key 的公钥表，验签时不看签名里的密钥编号。gw inspect --key 用它。
+// AnyKeyID returns a map with only this public key, for verifying without looking at the key number in the
+// signature. gw inspect --key uses it.
 func AnyKeyID(key *ecdsa.PublicKey) map[uint32]*ecdsa.PublicKey {
 	return map[uint32]*ecdsa.PublicKey{anyKeyID: key}
 }
 
-// ReadPublicKey 读 PEM 格式的 ECDSA P-256 公钥（SubjectPublicKeyInfo）。
+// ReadPublicKey reads an ECDSA P-256 public key in PEM format (SubjectPublicKeyInfo).
 func ReadPublicKey(path string) (*ecdsa.PublicKey, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -60,7 +65,7 @@ func ReadPublicKey(path string) (*ecdsa.PublicKey, error) {
 	return key, nil
 }
 
-// ParsePublicKey 读 PEM 格式的 P-256 公钥（平台公钥的格式）。
+// ParsePublicKey parses a P-256 public key in PEM format (the format of the platform keys).
 func ParsePublicKey(data []byte) (*ecdsa.PublicKey, error) { return parsePublicKey(data) }
 
 func parsePublicKey(data []byte) (*ecdsa.PublicKey, error) {
@@ -79,8 +84,9 @@ func parsePublicKey(data []byte) (*ecdsa.PublicKey, error) {
 	return key, nil
 }
 
-// platformKeyPEM 是 ABXYS 的平台公钥（PEM），按编号：在用的和备用的。私钥只在签名服务里（docs/signing-keys.md）。
-// 在后台生成新的备用以后加进来，和 modules/store/keys.c 一起改。
+// platformKeyPEM holds the platform public keys of ABXYS (PEM) by number: the one in use and the spare. The
+// private keys exist only in the signing service (docs/signing-keys.md). When a new spare has been generated,
+// add it here and in modules/store/keys.c together.
 var platformKeyPEM = map[uint32]string{
 	1: `-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIq3gNK2ETHF0Pzv4bK+tPAsWqHKL
@@ -94,7 +100,8 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEC7FfwEbRvXPImDcjhvcPfdAeyG0T
 `,
 }
 
-// playerKeyPEM 是给审核上架的玩家作品签名的公钥，编号 501–750（docs/signing-keys.md）。
+// playerKeyPEM holds the public keys for games by players that are listed after review, with numbers 501–750
+// (docs/signing-keys.md).
 var playerKeyPEM = map[uint32]string{
 	501: `-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEHkGGxZVse1kmb715zqH3qzbba5X+
@@ -103,7 +110,7 @@ cPVlWbeynvl3J0OOMqfvzopSWMoyXnTf8bmE8NRpkdRqLlj+/4aaTur9cQ==
 `,
 }
 
-// personalKeyPEM 是给玩家的预览签名的公钥，编号从 1001 起（docs/signing-keys.md）。
+// personalKeyPEM holds the public keys for players' previews, with numbers from 1001 up (docs/signing-keys.md).
 var personalKeyPEM = map[uint32]string{
 	1001: `-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIOdivbkFarazm4Yaujjb8A1NqdoR
@@ -112,14 +119,16 @@ fI//P9rVOhSyQ/fHHENLJbXHxzqGeMmz8BVg9uXDBmz94CSc7RMKJOEifw==
 `,
 }
 
-// PlatformKeys 是解析好的平台公钥，按编号。对战节点的自动更新也用它验签，所以个人公钥不能放进来：
-// 用个人密钥签的只是没审核过的预览。
+// PlatformKeys are the parsed platform public keys by number. The automatic updates of the online play nodes
+// are also verified with them, so personal keys must not be added: what they sign is only previews that have
+// not been reviewed.
 var PlatformKeys = parseKeys("platform", platformKeyPEM)
 
-// PlayerKeys 是解析好的给玩家作品签名的公钥，按编号。也不能放进 PlatformKeys：审核过的游戏不能冒充节点和系统的更新。
+// PlayerKeys are the parsed public keys for games by players, by number. They must not be added to PlatformKeys
+// either: a reviewed game must not be able to pass as an update for a node or the system.
 var PlayerKeys = parseKeys("player", playerKeyPEM)
 
-// PersonalKeys 是解析好的个人公钥，按编号（掌机端怎么用它见 docs/creators.md 的“预发布”）。
+// PersonalKeys are the parsed personal public keys by number (see docs/creators.md for how handhelds use them).
 var PersonalKeys = parseKeys("personal", personalKeyPEM)
 
 func parseKeys(kind string, pems map[uint32]string) map[uint32]*ecdsa.PublicKey {
@@ -134,11 +143,12 @@ func parseKeys(kind string, pems map[uint32]string) map[uint32]*ecdsa.PublicKey 
 	return keys
 }
 
-// SignaturePlaceholder 是 gw pack 写的签名段内容。
+// SignaturePlaceholder is the content of the signature section written by gw pack.
 func SignaturePlaceholder() []byte { return make([]byte, SignatureSize) }
 
-// locateSignature 找到签名段：它必须是段目录的最后一条，数据正好是文件的最后 SignatureSize 字节。
-// 返回目录条目和数据在文件中的偏移；没有签名段时 found 为 false。
+// locateSignature finds the signature section. It must be the last entry in the section directory, and its data
+// must be exactly the last SignatureSize bytes of the file. It returns the offsets of the directory entry and
+// of the data in the file; found is false if there is no signature section.
 func locateSignature(data []byte) (entry, offset int, found bool, err error) {
 	le := binary.LittleEndian
 	if len(data) < HeaderSize {
@@ -164,7 +174,7 @@ func locateSignature(data []byte) (entry, offset int, found bool, err error) {
 	return entry, offset, true, nil
 }
 
-// signedDigest 是签名消息的 SHA-256。
+// signedDigest is the SHA-256 of the signed message.
 func signedDigest(data []byte, entry, offset int) [32]byte {
 	h := sha256.New()
 	h.Write(data[:entry+16])
@@ -175,7 +185,8 @@ func signedDigest(data []byte, entry, offset int) [32]byte {
 	return sum
 }
 
-// Sign 返回签了名的包：填写签名段和它的 crc32。云端用同样的规则签名（WebCrypto 的 ECDSA P-256），这里给测试和本地工具用。
+// Sign returns the signed package, with the signature section and its crc32 filled in. The cloud signs by the
+// same rules (ECDSA P-256 in WebCrypto); this one is for tests and local tools.
 func Sign(data []byte, key *ecdsa.PrivateKey, keyID uint32) ([]byte, error) {
 	entry, offset, found, err := locateSignature(data)
 	if err != nil {
@@ -204,7 +215,8 @@ func Sign(data []byte, key *ecdsa.PrivateKey, keyID uint32) ([]byte, error) {
 	return out, nil
 }
 
-// Verify 检查包的签名，keys 为 nil 时用 PlatformKeys。返回结果和签名用的密钥编号。
+// Verify checks the signature of a package, with PlatformKeys if keys is nil. It returns the result and the
+// number of the key used for signing.
 func Verify(data []byte, keys map[uint32]*ecdsa.PublicKey) (SignatureStatus, uint32, error) {
 	if keys == nil {
 		keys = PlatformKeys

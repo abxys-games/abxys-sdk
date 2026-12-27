@@ -13,51 +13,62 @@ import (
 	"github.com/abxys-games/abxys-sdk/tools/packager"
 )
 
-// manifest 是游戏项目的 game.json（格式见 docs/game-package.md）。
+// manifest is the game.json of a game project (see docs/game-package.md for the format).
 type manifest struct {
 	Format  int      `json:"format"`
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
-	NameZh  string   `json:"name_zh"` // 简体中文的名字（可选）：写进游戏包，中文界面的掌机和网站显示它
+	NameZh  string   `json:"name_zh"` // name in Simplified Chinese (optional): written to the game package, shown on the website and on handhelds with a Chinese UI
 	Version string   `json:"version"`
 	ABI     int      `json:"abi"`
 	Targets []string `json:"targets"`
-	// 档位："classic"（320×240，G&W 也能运行）或 "modern"（高 240、宽度由设备给出，32 位颜色，更多按键），
-	// 见 docs/sdk-and-abi.md 的“档位”。
+	// Profile: "classic" (320×240, also runs on the G&W) or "modern" (height 240, width given by the device,
+	// 32-bit color, more buttons), see docs/sdk-and-abi.md.
 	Tier    string   `json:"tier"`
 	FPS     int      `json:"fps"`
 	Buttons []string `json:"buttons"`
 	Cover   string   `json:"cover"`
-	// 画面做了哪几层（docs/sdk-and-abi.md 的“画面分三层”）：像素一层总是有；"hd" 是高清；其余每项是一款设备的 id，
-	// 表示做了这款的专属版（原生模式）。只有现代档的游戏能写。
+	// Which screen modes the game has (docs/sdk-and-abi.md): pixel is always there unless hd_only is set, "hd"
+	// is hd, and each other item is a screen ratio ("4:3", "3:2" or "16:9") that has a native version. Only
+	// modern games can have this field.
 	Screens []string `json:"screens"`
-	// 宣传截图：ABXYS 的游戏页按顺序展示，不进游戏包。
+	// The game has no pixel layer: it only runs on screens where hd or one of its native versions fits, and
+	// players cannot switch it to Pixel.
+	HDOnly bool `json:"hd_only"`
+	// Promotional screenshots, shown in order on the ABXYS page of the game. They are not put in the game
+	// package.
 	Screenshots []screenshot `json:"screenshots"`
-	// 主视觉：tests/golden/ 里一张 3:2 的基准图的名字（游戏场景加标题字），ABXYS 的游戏卡片和分享卡片用它；不进游戏包。
+	// Key art: the name of a 3:2 reference image in tests/golden/ (a scene of the game plus its title), used by
+	// ABXYS for the game card and the share card. It is not put in the game package.
 	Art string `json:"art"`
-	// 游戏做了哪些语言（languageCodes 里的码，要有 "en"；不写就是只有英文）：gw test 在各语言下核对逻辑，
-	// ABXYS 的游戏页写着；不进游戏包。
+	// The languages of the game (codes in languageCodes, must include "en"; English only if omitted). gw test
+	// checks the logic in each language, and the ABXYS page of the game lists them. They are not put in the
+	// game package.
 	Languages []string `json:"languages"`
 	Memory    struct {
 		Heap  string `json:"heap"`
 		Stack string `json:"stack"`
-		// 兼容 G&W 的现代档游戏在 G&W 版里的堆（可选，不写就是 heap）：现代掌机上大块的画布、缓存要的堆，G&W 的游戏区放不下。
+		// Heap of a modern game compatible with G&W in its G&W version (optional, same as heap if omitted): the
+		// heap that a modern handheld needs for large canvases and caches does not fit in the game area of the
+		// G&W.
 		GnwHeap string `json:"gnw_heap"`
 	} `json:"memory"`
-	// 上榜的模式和成就（records.go）：写进游戏包的纪录段，ABXYS 的榜单和成就按它来。
+	// Ranked modes and achievements (records.go): written to the record section of the game package and used by
+	// ABXYS for leaderboards and achievements.
 	Records *records `json:"records"`
-	// 联网模式（netplay.go）：写进游戏包的联网段，在线对战按它匹配，ABXYS 据此给游戏打“在线对战”的标签。
+	// Online modes (netplay.go): written to the online section of the game package and used for matchmaking.
+	// ABXYS tags the game as playable online based on them.
 	Netplay *netplay `json:"netplay"`
 
 	heap, stack uint32
-	gnwHeap     uint32 // memory.gnw_heap，没写是 0
-	dir         string // 项目目录
+	gnwHeap     uint32 // memory.gnw_heap, 0 if omitted
+	dir         string // project directory
 }
 
-// tier 是档位的编号（GW_TIER_*，也是素材编译器的 assets.Tier）。
+// tier is the number of the profile (GW_TIER_*, also assets.Tier of the asset compiler).
 func (m *manifest) tier() assets.Tier { return tierCode(m.Tier) }
 
-// tierCode 把档位的名字（"classic"、"modern"）换成编号。
+// tierCode converts the name of a profile ("classic", "modern") to its number.
 func tierCode(tier string) assets.Tier {
 	if tier == "modern" {
 		return assets.Modern
@@ -65,14 +76,17 @@ func tierCode(tier string) assets.Tier {
 	return assets.Classic
 }
 
-// gnwCompatible 是现代档的游戏兼容 G&W：targets 里写了 armv7em-dp。它在 G&W 上按经典档运行（宽 320、RGB565），
-// 所以也要守 G&W 的预算和按键，游戏包里多一份 G&W 的代码和经典档格式的素材（见 docs/sdk-and-abi.md 的“兼容 G&W”）。
+// gnwCompatible reports whether a modern game is compatible with G&W: armv7em-dp is in targets. On the G&W it
+// runs in the classic profile (320 wide, RGB565), so it must also stay within the budget and buttons of the
+// G&W, and it has a second package with the G&W code and the assets in classic format (see
+// docs/sdk-and-abi.md).
 func (m *manifest) gnwCompatible() bool {
 	return m.Tier == "modern" && slices.Contains(m.Targets, "armv7em-dp")
 }
 
-// heapFor 是游戏按 tier 档位运行时的堆（tier 同 platform.runTier）：兼容 G&W 的现代档游戏按经典档运行（G&W 版）时
-// 用 memory.gnw_heap（写了的话），其余用 memory.heap。
+// heapFor is the heap when the game runs in the profile tier (as from platform.runTier): memory.gnw_heap, if
+// given, for a modern game compatible with G&W that runs in the classic profile (the G&W version), and
+// memory.heap otherwise.
 func (m *manifest) heapFor(tier string) uint32 {
 	if m.Tier == "modern" && tier == "classic" && m.gnwHeap != 0 {
 		return m.gnwHeap
@@ -80,7 +94,8 @@ func (m *manifest) heapFor(tier string) uint32 {
 	return m.heap
 }
 
-// screenLayers 拆开 screens：做没做高清，做了哪几档原生（packager.Screens4x3 等的位）。
+// screenLayers splits screens into whether the game has hd and which native ratios it has (bits such as
+// packager.Screens4x3).
 func (m *manifest) screenLayers() (hd bool, ratios uint32) {
 	for _, s := range m.Screens {
 		if s == "hd" {
@@ -95,7 +110,8 @@ func (m *manifest) screenLayers() (hd bool, ratios uint32) {
 	return hd, ratios
 }
 
-// languages 是游戏做了的语言（languageCodes 的下标），不写 languages 时只有英文。
+// languages returns the languages of the game (indexes into languageCodes). It is only English if languages is
+// omitted.
 func (m *manifest) languages() []int {
 	if len(m.Languages) == 0 {
 		return []int{0}
@@ -107,7 +123,8 @@ func (m *manifest) languages() []int {
 	return out
 }
 
-// screen 是画面的逻辑分辨率写进游戏包文件头的样子：经典档 320×240，现代档 0×240（宽度由设备给出）。
+// screen is the logical resolution as written in the header of the game package: 320×240 for classic, 0×240 for
+// modern (the device gives the width).
 func (m *manifest) screen() (w, h uint16) {
 	if m.Tier == "modern" {
 		return 0, 240
@@ -115,13 +132,14 @@ func (m *manifest) screen() (w, h uint16) {
 	return 320, 240
 }
 
-// screenshot 是一张宣传截图：tests/golden/ 里的一张基准图（snapshot 的名字），加一句说明它展示了什么。
+// screenshot is one promotional screenshot: a reference image in tests/golden/ (the name of a snapshot) and a
+// caption that tells what it shows.
 type screenshot struct {
 	Snapshot string            `json:"snapshot"`
-	Caption  map[string]string `json:"caption"` // "zh" 和 "en"
+	Caption  map[string]string `json:"caption"` // "zh" and "en"
 }
 
-// loadManifest 读 dir/game.json，检查运行所需的字段。
+// loadManifest reads dir/game.json and checks the fields needed to run.
 func loadManifest(dir string) (*manifest, *problem) {
 	path := filepath.Join(dir, "game.json")
 	data, err := os.ReadFile(path)
@@ -161,6 +179,14 @@ func loadManifest(dir string) (*manifest, *problem) {
 	}
 	if hd, ratios := m.screenLayers(); ratios != 0 && !hd {
 		return nil, bad("screens: a game with native ratios must also list \"hd\" (handhelds whose screens are under 480 rows use it)")
+	}
+	if m.HDOnly {
+		if hd, _ := m.screenLayers(); !hd {
+			return nil, bad("hd_only: the game must list \"hd\" in \"screens\"")
+		}
+		if m.gnwCompatible() {
+			return nil, bad("hd_only: the G&W has no HD screen; remove \"armv7em-dp\" from targets")
+		}
 	}
 	seen = map[string]bool{}
 	for _, l := range m.Languages {
@@ -203,7 +229,7 @@ func loadManifest(dir string) (*manifest, *problem) {
 	return &m, nil
 }
 
-// parseSize 解析 "256K"、"1M"、"4096" 这样的大小。
+// parseSize parses sizes such as "256K", "1M" and "4096".
 func parseSize(s string) (uint32, error) {
 	mult := uint64(1)
 	switch {

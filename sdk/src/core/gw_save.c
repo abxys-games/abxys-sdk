@@ -2,7 +2,7 @@
 
 #include "gw_crc32.h"
 
-/* 校验一份存档；有效时填好 h 并返回 1。 */
+/* Checks one copy of the save data; when it is valid, fills in h and returns 1. */
 static int check_copy(const gw_save_io *io, uint32_t copy, gw_save_header *h)
 {
     if (io->read(io->ctx, copy, 0, h, sizeof(*h)) != (int32_t)sizeof(*h) || h->magic != GW_SAVE_MAGIC ||
@@ -21,14 +21,14 @@ static int check_copy(const gw_save_io *io, uint32_t copy, gw_save_header *h)
     return crc == h->crc;
 }
 
-/* 返回最新有效份的编号，没有时返回 -1。 */
+/* Returns the number of the newest valid copy, or -1 when there is none. */
 static int newest(const gw_save_io *io, gw_save_header *best)
 {
     gw_save_header h[2];
     int ok0 = check_copy(io, 0, &h[0]), ok1 = check_copy(io, 1, &h[1]);
     int pick = -1;
     if (ok0 && ok1) {
-        /* 序号按回绕比较：差值当有符号数看。 */
+        /* Sequence numbers are compared with wraparound: the difference is taken as a signed number. */
         pick = (int32_t)(h[1].seq - h[0].seq) > 0 ? 1 : 0;
     } else if (ok0) {
         pick = 0;
@@ -63,7 +63,7 @@ int32_t gw_save_store(const gw_save_io *io, const void *buf, uint32_t len)
     gw_save_header cur;
     int copy = newest(io, &cur);
     gw_save_header h = {GW_SAVE_MAGIC, copy < 0 ? 1u : cur.seq + 1u, len, gw_crc32_update(0, buf, len)};
-    uint32_t target = copy == 0 ? 1u : 0u; /* 覆盖另一份；都无效时写 A */
+    uint32_t target = copy == 0 ? 1u : 0u; /* overwrite the other copy; when neither is valid, write A */
     if (io->write(io->ctx, target, 0, &h, sizeof(h)) != (int32_t)sizeof(h)) {
         return -1;
     }

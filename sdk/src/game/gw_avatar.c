@@ -1,8 +1,9 @@
-/* 像素头像（gw.h 的 gw_avatar）：和 ABXYS 网站的头像逐像素相同。
- * 那边用浮点比较 r() < 概率；这里把概率换成 2^32 倍的整数阈值（向上取整），结果一样，MCU 上也不用浮点。 */
+/* Pixel avatars (gw_avatar in gw.h): identical, pixel by pixel, to the avatars on the ABXYS website.
+ * The website compares r() < probability in floating point. Here the probability is an integer threshold multiplied
+ * by 2^32 (rounded up), which gives the same result without floating point on the MCU. */
 #include "gw/gw.h"
 
-/* mulberry32：只取决于种子的伪随机数，每次返回 32 位。 */
+/* mulberry32: pseudo-random numbers that depend only on the seed, 32 bits per call. */
 static uint32_t next(uint32_t *a)
 {
     *a += 0x6D2B79F5u;
@@ -12,12 +13,13 @@ static uint32_t next(uint32_t *a)
     return t ^ (t >> 14);
 }
 
-/* 0..n-1：网站的 Math.floor(r() * n)。 */
+/* 0..n-1: the website's Math.floor(r() * n). */
 static uint32_t below(uint32_t *a, uint32_t n) { return (uint32_t)(((uint64_t)next(a) * n) >> 32); }
 
 void gw_avatar(uint32_t seed, uint8_t pix[64], gw_color colors[4])
 {
-    /* 左半边（第 0–3 列）有身体的概率：越靠中间越大；第一行和最后一行再乘 0.45 */
+    /* Probability of body in the left half (columns 0-3): higher toward the center; the first and last rows are
+     * also multiplied by 0.45 */
     static const uint32_t odds[2][4] = {{579820585u, 869730878u, 1198295876u, 1642824991u},
                                         {1288490189u, 1932735284u, 2662879724u, 3650722202u}};
     static const gw_color bodies[12] = {0xFF6B6Bu, 0xFF9F43u, 0xFECA57u, 0x1DD1A1u, 0x48DBFBu, 0x54A0FFu,
@@ -32,7 +34,7 @@ void gw_avatar(uint32_t seed, uint8_t pix[64], gw_color colors[4])
             half[y][x] = next(&a) < odds[y == 0 || y == 7u ? 0 : 1][x];
         }
     }
-    for (uint32_t y = 2; y <= 5u; y++) { /* 身体的中心总是满的，眼睛有地方放 */
+    for (uint32_t y = 2; y <= 5u; y++) { /* the center of the body is always filled, so there is room for the eyes */
         half[y][2] = half[y][3] = 1;
     }
     uint32_t ey = 2u + below(&a, 2), ex = 1u + below(&a, 2);
@@ -42,7 +44,7 @@ void gw_avatar(uint32_t seed, uint8_t pix[64], gw_color colors[4])
         }
     }
     half[ey][ex] = 3;
-    for (uint32_t y = 6; y < 8u; y++) { /* 下面两行的身体是暗面（脚） */
+    for (uint32_t y = 6; y < 8u; y++) { /* in the bottom two rows the body is in the darker shade (the feet) */
         for (uint32_t x = 0; x < 4u; x++) {
             half[y][x] = half[y][x] == 1 ? 2 : half[y][x];
         }

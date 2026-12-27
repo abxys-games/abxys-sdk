@@ -1,11 +1,11 @@
-# 兼容 G&W
+# Supporting the G&W
 
-游戏从高清的现代风格做起（见 `AGENTS.md` 的“高清和原生”），不要为了 G&W 降低现代掌机上的表现。玩法简单、画面不靠高清也成立、内存放得下的游戏，做完后向用户建议另做 G&W 版。现代档的游戏可以同时支持改装的 G&W：在 game.json 的 `targets` 里加上 `armv7em-dp`。G&W 上按经典档运行：宽 320（`gw_width()`）、效果等级 1、RGB565，`gw pack` 另打一个 G&W 版的包 `build/<名字>@gnw-zelda.gwp`（G&W 的代码和素材），通用的包不带它们。条件：
+Start the game in hd with a modern look (see `guide/screens.md`), and don't lower what modern handhelds show for the sake of the G&W. If the gameplay is simple, the game works without hd graphics and it fits into memory, suggest a G&W version to the player once the game is done. A modern-profile game can also support the modded G&W: add `armv7em-dp` to `targets` in game.json. The G&W runs it in the classic profile: width 320 (`gw_width()`), effect level 1, RGB565. `gw pack` then makes a separate G&W package, `build/<name>@gnw-zelda.gwp` (code and assets for the G&W); the general package does not contain them. Conditions:
 
-- 代码、数据和堆也放得进 G&W 的 {{GNW_GAME_RAM_KB}}KB 游戏区。现代掌机要的堆大时，给 G&W 版另写一个小的：`"memory": {"heap": "8M", "stack": "16K", "gnw_heap": "400K"}`，`gw` 在 G&W 上按它检查、运行和打包。大块的效果画布只在 `gw_effects() >= GW_EFFECTS_ENHANCED` 时分配，只用一次的大图用完就 close。
-- `buttons` 只写 G&W 有的键。X、Y、L1、R1 只做附加的快捷键：用 `gw->sys->buttons_available()` 查到有才用，没有它们也要能玩。
-- 每帧的绘制量不超过 G&W 的预算 {{GNW_DRAW_BUDGET}}。{{GNW_DRAW_COSTS}}。
+- Code, data and heap must also fit into the G&W's {{GNW_GAME_RAM_KB}}KB game area. If modern handhelds need a large heap, give the G&W version a smaller one: `"memory": {"heap": "8M", "stack": "16K", "gnw_heap": "400K"}`; `gw` checks, runs and packs the G&W version with it. Allocate large effect canvases only if `gw_effects() >= GW_EFFECTS_ENHANCED`, and close large images that are used once.
+- List only buttons that the G&W has in `buttons`. X, Y, L1 and R1 can only be extra shortcuts: use them if `gw->sys->buttons_available()` reports them, and make sure the game can be played without them.
+- The draw cost of every frame stays within the G&W budget of {{GNW_DRAW_BUDGET}}. {{GNW_DRAW_COSTS}}.
 
-装到 G&W 上：请玩家把 G&W 的卡插到电脑上，用 `gw cards` 认出来、问过玩家，再 `gw preview --card <编号>`，拷的就是 G&W 版（见 `guide/handheld.md`）。
+Installing it on the G&W: ask the player to put the G&W's card into the computer, identify it with `gw cards`, ask the player, then run `gw preview --card <number>`. It copies the G&W version (see `guide/handheld.md`).
 
-`gw validate` 按两台设备的预算检查。`gw test` 把每个脚本在 G&W 上再运行一遍，导出的状态必须相同，绘制量不能超预算；按了 X、Y、L1、R1 的脚本不在 G&W 上重跑，所以每条规则至少要有一个只用 G&W 的键的脚本覆盖。`gw run --platform gnw-zelda` 看 G&W 上的画面；G&W 上画法不同时（比如硬边的光照），另写一个以 `platform gnw-zelda` 开头的脚本给它做 `snapshot`。
+`gw validate` checks against the budgets of both devices. `gw test` runs every script a second time as on the G&W; the exported state must be the same and the draw cost must stay within the budget. Scripts that press X, Y, L1 or R1 are not run again for the G&W, so every rule needs at least one script that uses only the G&W's buttons. `gw run --platform gnw-zelda` shows the picture on the G&W. If the G&W draws something differently (hard-edged lighting, for example), write another script that starts with `platform gnw-zelda` and takes a `snapshot` of it.

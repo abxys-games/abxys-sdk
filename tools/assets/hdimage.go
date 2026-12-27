@@ -13,26 +13,30 @@ import (
 	"strings"
 )
 
-// 高清图像（docs/sdk-and-abi.md 的“高清按倍数画”，格式见 sdk/include/gw/gwa.h 的 GWA_IMAGE_RGBA_MAGIC）：
+// hd images (docs/sdk-and-abi.md; see GWA_IMAGE_RGBA_MAGIC in sdk/include/gw/gwa.h for the format):
 //
-//	NAME@2x.png、NAME@3x.png       按 2 倍、3 倍密度画的图，逻辑大小是像素数除以密度；同一个 NAME 可以给几种密度
-//	NAME@WxH@2x.png                按 W×H（逻辑像素）切成多帧
+//	NAME@2x.png, @3x, @4x  drawn at 2x, 3x or 4x density; the logical size is the size in pixels divided
+//	                       by the density. One NAME can come in several densities
+//	NAME@WxH@2x.png        cut into frames of W×H (logical pixels)
 //
-// 现代档编成 GWIA：真彩色加 8 位 alpha，从 1 倍到给出的最高密度各一份；没给的密度从比它高的那一份按面积加权缩小，
-// 不往大放。经典档（兼容 G&W 的游戏给 G&W 的那一份）只编 1 倍，编成自带调色板的 GWIP，和普通 PNG 一样。
-// 原因：同一张图在不同密度的屏上都按物理像素原样画，不用运行时缩放；G&W 上不变。
+// In the modern profile they are encoded as GWIA: true color with 8-bit alpha, one copy for each density from
+// 1x to the highest one given. A missing density is reduced from the next higher one given, weighted by area;
+// images are never enlarged. In the classic profile (the G&W version of a game compatible with G&W) only 1x is
+// encoded, as GWIP with its own palette, like an ordinary PNG. Reason: on screens of different densities the
+// same image is drawn in physical pixels as it is, without scaling at run time, and nothing changes on the G&W.
 
-// densitySuffix 是文件名（去掉 .png）末尾的密度。
+// densitySuffix is the density at the end of a file name (without .png).
 var densitySuffix = regexp.MustCompile(`@([234])x$`)
 
-// hdSource 是一张高清 PNG：密度和解码后的像素（直通 alpha）。
+// hdSource is one hd PNG: its density and the decoded pixels (straight alpha).
 type hdSource struct {
 	rel     string
 	density int
 	img     *image.NRGBA
 }
 
-// hdName 拆开 PNG 文件名（去掉 .png）：资源名和密度；不是高清图像时 density 为 0。
+// hdName splits a PNG file name (without .png) into the asset name and the density. density is 0 if it is not
+// an hd image.
 func hdName(n string) (name string, density int) {
 	m := densitySuffix.FindStringSubmatch(n)
 	if m == nil {
@@ -42,8 +46,9 @@ func hdName(n string) (name string, density int) {
 	return strings.TrimSuffix(n, m[0]), d
 }
 
-// nativeName 拆开 PNG 文件名（去掉 .png）：原生模式的图像是 NAME@native（1 倍）或 NAME@native@2x 这样带密度的，
-// 返回 NAME（可以带 @WxH）和密度；ok 为 false 表示不是原生模式的图像。
+// nativeName splits a PNG file name (without .png). An image for native mode is called NAME@native (1x), or has
+// a density as in NAME@native@2x. It returns NAME (may include @WxH) and the density; ok is false if this is
+// not an image for native mode.
 func nativeName(stem string) (name string, density int, ok bool) {
 	n, d := hdName(stem)
 	if d == 0 {
@@ -55,8 +60,9 @@ func nativeName(stem string) (name string, density int, ok bool) {
 	return strings.TrimSuffix(n, NativeSuffix), d, true
 }
 
-// nativeImage 编译原生模式的图像：和高清图像一样（见 compileHD），1 倍是 480 行原生画布的像素，资源名后面加 @native；
-// 经典档（G&W）用不到，放空的占位，两个资源段的句柄编号不变。
+// nativeImage compiles an image for native mode, in the same way as an hd image (see compileHD). 1x is in
+// pixels of the 480-line native canvas, and @native is added to the asset name. The classic profile (G&W) does
+// not use it and gets an empty placeholder, so handle numbers are the same in both asset sections.
 func nativeImage(n string, srcs []hdSource, tier Tier) (Asset, error) {
 	if tier != Modern {
 		return Asset{Name: strings.TrimSuffix(n, frameSuffix.FindString(n)) + NativeSuffix, Type: TypeData, Native: true}, nil
@@ -85,7 +91,7 @@ func decodeNRGBA(rel string, data []byte) (*image.NRGBA, error) {
 	return out, nil
 }
 
-// compileHD 把同一个资源名（name 里可以带 @WxH）的几种密度编成一个资源。
+// compileHD encodes the densities of one asset name (name may include @WxH) as one asset.
 func compileHD(name string, srcs []hdSource, tier Tier) (Asset, error) {
 	sort.Slice(srcs, func(i, j int) bool { return srcs[i].density < srcs[j].density })
 	first := srcs[0]
@@ -109,7 +115,7 @@ func compileHD(name string, srcs []hdSource, tier Tier) (Asset, error) {
 		}
 	}
 	frames := (lw / fw) * (lh / fh)
-	// 从 1 倍到最高密度，每种密度用给出的那张，没给的从比它高的里最接近的一张缩小。
+	// For each density from 1x to the highest, use the image given for it, or reduce the closest one above it.
 	top := srcs[len(srcs)-1].density
 	sheets := map[int]*image.NRGBA{}
 	for _, s := range srcs {
@@ -120,7 +126,7 @@ func compileHD(name string, srcs []hdSource, tier Tier) (Asset, error) {
 			continue
 		}
 		from := d + 1
-		for !provided(srcs, from) { // top 一定是给出的
+		for !provided(srcs, from) { // top is always given
 			from++
 		}
 		sheets[d] = downsample(sheets[from], from, d)
@@ -151,13 +157,16 @@ func provided(srcs []hdSource, d int) bool {
 	return false
 }
 
-// downsample 把密度 from 的整张图缩成密度 to（to < from）：每个新像素按它盖住的旧像素的面积加权，颜色按 alpha 加权
-// （透明的像素不把颜色带进来），四舍五入。逻辑大小是整数，所以一帧的边界不会有新像素跨过去。全部整数运算。
+// downsample reduces a whole image from density from to density to (to < from). Each new pixel is the average
+// of the old pixels it covers, weighted by area, with colors also weighted by alpha (so transparent pixels add
+// no color), and rounded. The logical size is a whole number, so no new pixel crosses the border of a frame.
+// All arithmetic is on integers.
 func downsample(src *image.NRGBA, from, to int) *image.NRGBA {
 	sw, sh := src.Rect.Dx(), src.Rect.Dy()
 	dw, dh := sw/from*to, sh/from*to
 	out := image.NewNRGBA(image.Rect(0, 0, dw, dh))
-	// 公共网格：一个逻辑像素 from×to 格；旧像素 i 占 [i·to, (i+1)·to)，新像素 j 占 [j·from, (j+1)·from)。
+	// Common grid: a logical pixel is from×to cells wide; old pixel i covers [i·to, (i+1)·to), new pixel j
+	// covers [j·from, (j+1)·from).
 	span := func(j int) (lo, hi int) { return j * from / to, ((j+1)*from + to - 1) / to }
 	weight := func(i, j int) int64 {
 		lo, hi := max(i*to, j*from), min((i+1)*to, (j+1)*from)
@@ -191,7 +200,8 @@ func downsample(src *image.NRGBA, from, to int) *image.NRGBA {
 	return out
 }
 
-// framesRGBA 把整张图按 fw×fh（物理像素）切成帧（从左到右、从上到下），每个像素是 0xAARRGGBB，全透明的是 0。
+// framesRGBA cuts a whole image into frames of fw×fh physical pixels (left to right, top to bottom). Each pixel
+// is 0xAARRGGBB, and fully transparent ones are 0.
 func framesRGBA(sheet *image.NRGBA, fw, fh int) []byte {
 	b := sheet.Rect
 	var out []byte
@@ -212,7 +222,8 @@ func framesRGBA(sheet *image.NRGBA, fw, fh int) []byte {
 	return out
 }
 
-// paletteImage 把一张图编成自带调色板的 GWIP（alpha 小于 128 的像素透明），按 fw×fh 切成帧。
+// paletteImage encodes an image as GWIP with its own palette (pixels with alpha below 128 are transparent), cut
+// into frames of fw×fh.
 func paletteImage(img image.Image, fw, fh int, tier Tier) ([]byte, error) {
 	b := img.Bounds()
 	all, colors := ownPalette(img, tier)
@@ -229,7 +240,8 @@ func paletteImage(img image.Image, fw, fh int, tier Tier) ([]byte, error) {
 	return ImageOwnPalette(fw, fh, frames, px, colors, tier)
 }
 
-// ImageRGBA 编码高清图像（GWIA，gwa.h）：文件头里是一帧的逻辑大小，然后是各密度的目录和像素。
+// ImageRGBA encodes an HD image (GWIA, see gwa.h): the header has the logical size of one frame, then come the directory of
+// densities and the pixels, compressed when that makes them smaller (see hdpack.go).
 func ImageRGBA(w, h, frames int, densities []int, blobs [][]byte) []byte {
 	head := 12 + 4 + 12*len(densities)
 	out := make([]byte, 0, head)
@@ -240,20 +252,24 @@ func ImageRGBA(w, h, frames int, densities []int, blobs [][]byte) []byte {
 	out = binary.LittleEndian.AppendUint16(out, 0)
 	out = append(out, byte(len(densities)), 0, 0, 0)
 	off := head
+	stored := make([][]byte, len(blobs))
 	for i, d := range densities {
-		out = append(out, byte(d), 0, 0, 0)
+		var encoding byte
+		encoding, stored[i] = packPixelsOnce(blobs[i], w*d)
+		out = append(out, byte(d), encoding, 0, 0)
 		out = binary.LittleEndian.AppendUint32(out, uint32(off))
-		out = binary.LittleEndian.AppendUint32(out, uint32(len(blobs[i])))
-		off += len(blobs[i])
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(stored[i])))
+		off += len(stored[i])
 	}
-	for _, b := range blobs {
+	for _, b := range stored {
 		out = append(out, b...)
 	}
 	return out
 }
 
-// ParseImageRGBA 解析高清图像（GWIA）：一帧的逻辑大小、帧数、有哪几种密度，以及 1 倍那一份按自带调色板编成的样子
-// （alpha 小于 128 的透明，给总览图用；pixels、palette 的含义同 ParseImage）。
+// ParseImageRGBA parses an hd image (GWIA). It returns the logical size of a frame, the number of frames, the
+// densities it has, and the 1x copy converted to an image with its own palette (alpha below 128 is transparent;
+// used by the overview sheet). pixels and palette mean the same as in ParseImage.
 func ParseImageRGBA(data []byte) (w, h, frames int, densities []int, pixels []byte, palette []uint32, err error) {
 	if len(data) < 16 || binary.LittleEndian.Uint32(data) != 0x41495747 {
 		return 0, 0, 0, nil, nil, nil, fmt.Errorf("not an HD image")
@@ -267,18 +283,22 @@ func ParseImageRGBA(data []byte) (w, h, frames int, densities []int, pixels []by
 	for i := 0; i < n; i++ {
 		e := data[16+12*i:]
 		d, off, size := int(e[0]), int(binary.LittleEndian.Uint32(e[4:])), int(binary.LittleEndian.Uint32(e[8:]))
-		if d < 1 || off+size > len(data) || size != w*d*h*d*frames*4 {
+		if d < 1 || off+size > len(data) {
 			return 0, 0, 0, nil, nil, nil, fmt.Errorf("bad HD image variant %d", i)
+		}
+		px, err := unpackPixels(e[1], data[off:off+size], w*d, w*d*h*d*frames*4)
+		if err != nil {
+			return 0, 0, 0, nil, nil, nil, fmt.Errorf("HD image variant %d: %w", i, err)
 		}
 		densities = append(densities, d)
 		if d == 1 {
-			one = data[off : off+size]
+			one = px
 		}
 	}
 	if one == nil {
 		return 0, 0, 0, nil, nil, nil, fmt.Errorf("HD image has no 1x variant")
 	}
-	// 1 倍那一份：帧竖着排成一张图，编成自带调色板的样子
+	// The 1x copy: stack the frames into one image and convert it to an image with its own palette
 	sheet := image.NewNRGBA(image.Rect(0, 0, w, h*frames))
 	for i := 0; i < w*h*frames; i++ {
 		v := binary.LittleEndian.Uint32(one[4*i:])

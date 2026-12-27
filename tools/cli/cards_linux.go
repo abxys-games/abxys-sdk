@@ -8,7 +8,8 @@ import (
 	"syscall"
 )
 
-// systemVolumes 列出 Linux 上已经挂载的 FAT、exFAT 卡；WSL2 里看不到插在 Windows 上的卡，请 Windows 列。
+// systemVolumes lists the mounted FAT and exFAT cards on Linux. WSL2 cannot see cards plugged into Windows, so
+// there Windows is asked to list them.
 func systemVolumes() ([]volume, error) {
 	if inWSL() {
 		return windowsVolumes(func(path string) (string, error) {
@@ -37,14 +38,9 @@ func systemVolumes() ([]volume, error) {
 	return vols, nil
 }
 
-func inWSL() bool {
-	v, _ := os.ReadFile("/proc/version")
-	return strings.Contains(strings.ToLower(string(v)), "microsoft")
-}
-
 type mount struct{ dir, device string }
 
-// parseMounts 从 /proc/self/mountinfo 里挑出 FAT、exFAT 的挂载，不要引导分区。
+// parseMounts picks the FAT and exFAT mounts from /proc/self/mountinfo, without boot partitions.
 func parseMounts(text string) []mount {
 	var out []mount
 	for _, line := range strings.Split(text, "\n") {
@@ -65,7 +61,7 @@ func parseMounts(text string) []mount {
 	return out
 }
 
-// unescapeMount 还原 mountinfo 里写成 \040 的空格等字符。
+// unescapeMount restores spaces and other characters written as \040 etc. in mountinfo.
 func unescapeMount(s string) string {
 	var out bytes.Buffer
 	for i := 0; i < len(s); i++ {
@@ -79,7 +75,7 @@ func unescapeMount(s string) string {
 	return out.String()
 }
 
-// diskName 是 device 在 dir（/dev/disk/by-uuid、by-label）里的名字。
+// diskName is the name of device in dir (/dev/disk/by-uuid or by-label).
 func diskName(dir, device string) string {
 	entries, _ := os.ReadDir(dir)
 	want, err := filepath.EvalSymlinks(device)

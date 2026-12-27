@@ -1,12 +1,12 @@
-# 按 A 起跳，最高约 56 像素，能跳上 3 格高的砖块，站上去吃到上面的金币
+# A jumps about 56 pixels high, enough for bricks 3 cells up; standing there collects the coins on top
 press start
 hold right 20
-hold a+right 1       # A 只在按下的那一帧起跳
-expect sound jump    # 起跳的音效
+hold a+right 1       # A only jumps in the frame it is pressed
+expect sound jump    # the jump sound
 wait 10
 expect on_ground == 0
 hold right 20
-expect y == 160      # 站在砖块上
+expect y == 160      # standing on the bricks
 expect on_ground == 1
 expect score == 2
 snapshot bricks

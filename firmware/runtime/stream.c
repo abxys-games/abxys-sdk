@@ -5,7 +5,7 @@
 
 #include <string.h>
 
-#define SLOTS 16u /* 2 的幂 */
+#define SLOTS 16u /* a power of 2 */
 
 typedef struct {
     uint32_t block;
@@ -13,18 +13,20 @@ typedef struct {
     uint8_t data[GWA_SOUND_BLOCK];
 } slot;
 
-/* 队列是大块数据，位置由平台决定（G&W 上在 AHB SRAM，不缓存）；主循环写、音频回调读。 */
+/* The queue is bulk data and the platform decides where it goes (AHB SRAM on the G&W, uncached). The main loop writes
+ * it, the audio callback reads it. */
 HAL_BULK_BSS static slot slots[SLOTS];
 
 static hal_file *file;
-static uint32_t data_offset; /* 第 0 块在文件中的位置 */
+static uint32_t data_offset; /* where block 0 is in the file */
 static uint32_t block_size, blocks, samples;
 static int looping;
-static uint32_t loop_block;          /* 循环时播完后回到的块 */
-static volatile uint32_t current_id; /* 当前流的编号，作为 sound.ctx 交给混音器 */
-static volatile uint32_t head, tail;  /* 主循环写 head，中断读 tail */
-static uint32_t next_block;          /* 下一个要预读的块 */
-static volatile uint32_t wanted;     /* 中断最近一次要的块，队列空时主循环据此跳过去 */
+static uint32_t loop_block;          /* the block to return to at the end when looping */
+static volatile uint32_t current_id; /* number of the current stream, passed to the mixer as sound.ctx */
+static volatile uint32_t head, tail;  /* the main loop writes head, the interrupt reads tail */
+static uint32_t next_block;          /* the next block to read ahead */
+static volatile uint32_t wanted;     /* the block the interrupt last asked for; when the queue is empty the
+                                      * main loop jumps to it */
 static volatile uint32_t starved;
 static uint32_t underruns;
 static int open;
@@ -37,11 +39,11 @@ static uint32_t block_len(uint32_t b)
     return len < block_size ? len : block_size;
 }
 
-/* 混音器的读回调（在音频中断里运行）。 */
+/* The mixer's read callback (runs in the audio interrupt). */
 static int32_t stream_read(void *ctx, uint32_t offset, void *buf, uint32_t len)
 {
     if ((uint32_t)(uintptr_t)ctx != current_id || offset < data_offset || len > GWA_SOUND_BLOCK) {
-        memset(buf, 0, len); /* 旧音乐的最后几块：静音 */
+        memset(buf, 0, len); /* the last few blocks of the old music: silence */
         return (int32_t)len;
     }
     uint32_t b = (offset - data_offset) / block_size;
@@ -53,7 +55,7 @@ static int32_t stream_read(void *ctx, uint32_t offset, void *buf, uint32_t len)
             tail = tail + 1u;
             return (int32_t)len;
         }
-        tail = tail + 1u; /* 跳过已经过时的块 */
+        tail = tail + 1u; /* skip blocks that are out of date */
     }
     wanted = b;
     starved = 1;
@@ -101,7 +103,8 @@ int stream_open(hal_file *f, uint32_t offset, int loop, uint32_t *start, gwm_sou
     next_block = *start / per;
     *start = next_block * per;
     open = 1;
-    stream_fill(2); /* 先够播 40 多毫秒，其余在等屏幕刷新的空档里补（stream_idle） */
+    stream_fill(2); /* enough for a little over 40 ms; the rest is filled while waiting for the screen
+                     * refresh (stream_idle) */
     s.read = stream_read;
     s.ctx = (void *)(uintptr_t)current_id;
     *sound = s;
@@ -131,9 +134,9 @@ void stream_service(void)
 {
     uint32_t queued = head - tail;
     if (queued < 3u) {
-        stream_fill(4); /* 快播空了 */
+        stream_fill(4); /* nearly empty */
     } else if (queued <= SLOTS / 2u) {
-        stream_fill(1); /* 一帧只消耗不到 1 块：每帧补 1 块就跟得上 */
+        stream_fill(1); /* a frame uses less than 1 block, so 1 block per frame keeps up */
     }
 }
 
@@ -142,7 +145,7 @@ int stream_idle(void)
     return stream_fill(1) == 1u && head - tail < SLOTS;
 }
 
-/* 往队列里补读，最多 limit 块，返回读了几块。 */
+/* Reads ahead into the queue, at most limit blocks; returns how many were read. */
 static uint32_t stream_fill(uint32_t limit)
 {
     uint32_t done = 0;

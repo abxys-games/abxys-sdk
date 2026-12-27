@@ -1,7 +1,8 @@
 package main
 
-// gw cards：找出插在这台电脑上的卡，认出是哪台掌机、什么系统，游戏该放在哪里（docs/creators.md 的“拷进卡”）。
-// 只读，不写卡；拷游戏是 gw preview --card（cards_copy.go），只收这里列出的编号。
+// gw cards finds the cards plugged into this computer and tells which handheld and system each belongs to and
+// where games go (docs/creators.md). It only reads and never writes a card. Games are copied by gw preview
+// --card (cards_copy.go), which accepts only the ids listed here.
 
 import (
 	"crypto/sha256"
@@ -15,32 +16,35 @@ import (
 	"strings"
 )
 
-// volume 是插在电脑上的一张卡（FAT 或 exFAT 的一个分区）。
+// volume is a card plugged into the computer (a FAT or exFAT partition).
 type volume struct {
-	Path   string // 在这台电脑上的位置，例如 /Volumes/SHARE、E:\
+	Path   string // location on this computer, for example /Volumes/SHARE or E:\
 	Label  string
-	Serial string // 卷的序列号，拿不到时是空
+	Serial string // serial number of the volume, empty if unavailable
 	Size   uint64
 	Free   uint64
 	files  volumeFiles
 }
 
-// volumeFiles 读写卡上的文件，路径用 / 分隔、从卡的最外层算起，不分大小写。
+// volumeFiles reads and writes files on the card. Paths are separated by /, start at the top of the card and
+// are not case-sensitive.
 type volumeFiles interface {
-	// has 说明有没有这个文件或目录。
+	// has reports whether the file or directory exists.
 	has(path string) bool
-	// read 读一个文件，没有或读不了时返回 nil。
+	// read reads a file. It returns nil if the file is missing or cannot be read.
 	read(path string) []byte
-	// put 把 data 写成 path（需要时建目录）：先写临时文件，读回来核对了再换上去。
+	// put writes data to path (creating directories as needed): it writes a temporary file, reads it back to
+	// verify it, and then replaces path with it.
 	put(path string, data []byte) error
-	// eject 写完并弹出，返回可以拔卡了。
+	// eject finishes writing and ejects the card. It reports whether the card can be taken out.
 	eject() bool
 }
 
-// listVolumes 列出插着的卡，测试时换掉。
+// listVolumes lists the cards that are plugged in. Tests replace it.
 var listVolumes = systemVolumes
 
-// handheldFile 是掌机写在自己存储卡上的 /system/handheld.json（格式见 docs/game-package.md）。
+// handheldFile is /system/handheld.json, which a handheld writes to its own storage card (see
+// docs/game-package.md for the format).
 type handheldFile struct {
 	Format        int      `json:"format"`
 	Model         string   `json:"model"`
@@ -56,32 +60,33 @@ type handheldFile struct {
 	CardGames     bool     `json:"card_games"`
 }
 
-// card 是 gw cards 列出的一张卡。
+// card is one card listed by gw cards.
 type card struct {
-	ID       string   `json:"id"` // gw preview --card 用的编号；没认出来时是空
+	ID       string   `json:"id"` // the id for gw preview --card, empty if the card was not recognized
 	Volume   string   `json:"volume"`
 	Path     string   `json:"path"`
-	Handheld string   `json:"handheld"` // 掌机的名字，不知道时是空
-	System   string   `json:"system"`   // "gwgo"、"Knulli"、"muOS"、"ROCKNIX"、"Game & Watch"，不知道时是空
-	Source   string   `json:"source"`   // "handheld"：掌机自己写的；"files"：按卡上的文件推断的
-	Gwgo     string   `json:"gwgo"`     // 掌机上 gwgo 的版本，不知道时是空
+	Handheld string   `json:"handheld"` // name of the handheld, empty if unknown
+	System   string   `json:"system"`   // "gwgo", "Knulli", "muOS", "ROCKNIX" or "Game & Watch", empty if unknown
+	Source   string   `json:"source"`   // "handheld": written by the handheld itself; "files": inferred from the files on the card
+	Gwgo     string   `json:"gwgo"`     // version of gwgo on the handheld, empty if unknown
 	ABI      string   `json:"abi"`
-	Games    string   `json:"games"`   // 游戏放在卡上的哪个目录
-	Package  string   `json:"package"` // "universal" 或 "gnw-zelda"（G&W 版）
+	Games    string   `json:"games"`   // the directory on the card where games go
+	Package  string   `json:"package"` // "universal" or "gnw-zelda" (the G&W version)
 	FreeMB   int      `json:"free_mb"`
-	Ready    bool     `json:"ready"`   // 能拷
-	Problem  *problem `json:"problem"` // 不能拷的原因和怎么办
+	Ready    bool     `json:"ready"`   // can be copied to
+	Problem  *problem `json:"problem"` // why it cannot be copied to, and what to do
 
 	root string
 	info *handheldFile
 	vol  volume
 }
 
-// cardRoot 是掌机的存储卡根目录在卡上的一种位置：游戏在它的 games/，掌机写的文件在它的 system/。
+// cardRoot is one place on a card where the storage root of a handheld can be: games are in its games/, and the
+// files written by the handheld are in its system/.
 type cardRoot struct {
 	root, system string
-	old          []string // 还没有 handheld.json 的老卡：这些都在就是它
-	without      string   // 而且没有这个
+	old          []string // older cards without handheld.json: it is this one if all of these exist
+	without      string   // and this one does not
 }
 
 var cardRoots = []cardRoot{
@@ -93,13 +98,14 @@ var cardRoots = []cardRoot{
 
 const (
 	handheldPath  = "system/handheld.json"
-	developerPath = "system/store/developer" // 开发机：没签名的包能直接运行（docs/launcher.md 的 Developer mode）
+	developerPath = "system/store/developer" // developer device: unsigned packages run directly (Developer mode in docs/launcher.md)
 	installFix    = "ask the player to put ABXYS on the handheld first: abxys.com/i shows how, step by step"
 	openOnceFix   = "ask the player to put the card back, open ABXYS on the handheld once, turn it off and bring the card back"
 	networkFix    = "send the game over the network instead: 'gw login' once, then 'gw preview'"
 )
 
-// cardProbes 是认卡要看的全部文件和目录（Windows 上一次问完）。
+// cardProbes returns all files and directories needed to recognize a card (on Windows they are queried in one
+// go).
 func cardProbes() []string {
 	out := []string{"system/knulli.conf", "system/abxys/gwgo_libretro.so", "MUOS"}
 	for _, r := range cardRoots {
@@ -117,7 +123,8 @@ func joinCard(root, path string) string {
 	return root + "/" + path
 }
 
-// readHandheld 读掌机写的文件；没有、写坏了（写到一半没电了）都当作没有。
+// readHandheld reads the file written by the handheld. A missing or damaged file (the power went out while
+// writing) counts as none.
 func readHandheld(v volume, root string) *handheldFile {
 	var h handheldFile
 	data := v.files.read(joinCard(root, handheldPath))
@@ -127,7 +134,8 @@ func readHandheld(v volume, root string) *handheldFile {
 	return &h
 }
 
-// identify 认出 v 是哪台掌机的卡。掌机自己写的文件优先；没有时按卡上的文件推断；对得上两种的不认。
+// identify recognizes which handheld the card v belongs to. The file written by the handheld comes first;
+// without it, the files on the card decide. A card that matches two kinds is not recognized.
 func identify(v volume) card {
 	var found []card
 	written := map[string]bool{}
@@ -153,7 +161,7 @@ func identify(v volume) card {
 			c.System, c.Package = "Game & Watch", gnwModel
 		case r.root == "" && h.Player == "gwgo":
 			c.System = "gwgo"
-		default: // 掌机的文件被拷到了别的地方
+		default: // the file of the handheld was copied to some other place
 			continue
 		}
 		if p, err := loadPlatform(h.Model); err == nil && c.Handheld == "" {
@@ -163,7 +171,8 @@ func identify(v volume) card {
 	}
 	for _, r := range cardRoots {
 		if written[r.root] {
-			// 掌机写的说是 G&W，卡上却装着 gwgo 系统：两种都列上，下面当作认不准。
+			// The handheld file says G&W, but the gwgo system is installed on the card: list both, which counts
+			// as ambiguous below.
 			if r.system == "gwgo" && len(found) > 0 && found[0].System == "Game & Watch" && r.matches(v) {
 				add(card{System: r.system, root: r.root})
 			}
@@ -198,7 +207,8 @@ func (r *cardRoot) matches(v volume) bool {
 	return !slices.ContainsFunc(r.old, func(p string) bool { return !v.files.has(p) }) && (r.without == "" || !v.files.has(r.without))
 }
 
-// whyUnknown 说明为什么认不出来：装着我们支持的系统但还没有 ABXYS、没打开过，或者完全不认识。
+// whyUnknown explains why a card was not recognized: it has a system we support but ABXYS is not installed or
+// was never opened, or it is completely unknown.
 func whyUnknown(v volume) (system string, p *problem) {
 	switch {
 	case strings.EqualFold(v.Label, "ROCKNIX"):
@@ -218,7 +228,7 @@ func whyUnknown(v volume) (system string, p *problem) {
 		Fix: "do not copy anything to it; if it is the handheld's card, " + openOnceFix}
 }
 
-// blocked 说明为什么不能把 m（没有项目时是 nil）拷进这张卡。
+// blocked explains why m (nil if there is no project) cannot be copied to this card.
 func (c *card) blocked(m *manifest) *problem {
 	if c.Problem != nil {
 		return c.Problem
@@ -254,14 +264,15 @@ func (c *card) blocked(m *manifest) *problem {
 			}
 		}
 	}
-	// 联网的掌机只在沙箱里运行拷进来的游戏，有沙箱的才写着接受；开发机（卡上有 developer）直接运行。
+	// A handheld that can go online runs copied games only in the sandbox, and only one with a sandbox says
+	// that it accepts them. A developer device (with developer on the card) runs them directly.
 	if !gnw && (c.info == nil || !c.info.CardGames) && !c.vol.files.has(joinCard(c.root, developerPath)) {
 		return &problem{Code: "cards.not_accepted", Message: "this handheld does not run games copied to its card yet", Fix: networkFix}
 	}
 	return nil
 }
 
-// findCards 列出插着的卡，m 是要拷的游戏（没有时是 nil）。
+// findCards lists the cards that are plugged in. m is the game to copy (nil if there is none).
 func findCards(m *manifest) ([]card, error) {
 	vols, err := listVolumes()
 	if err != nil {
@@ -274,7 +285,7 @@ func findCards(m *manifest) ([]card, error) {
 		c.Ready = c.Problem == nil
 		cards = append(cards, c)
 	}
-	// 能拷的排前面，认不出的（多半是别的 U 盘）排最后。
+	// Cards that can be copied to come first; unrecognized ones (probably other USB drives) come last.
 	slices.SortStableFunc(cards, func(a, b card) int { return cardRank(a) - cardRank(b) })
 	return cards, nil
 }
@@ -291,7 +302,7 @@ func cardRank(c card) int {
 	return 3
 }
 
-// describe 是说给玩家听的一句：哪台掌机、什么系统。
+// describe is a phrase for the player: which handheld and which system.
 func (c *card) describe() string {
 	switch {
 	case c.System == "Game & Watch" || c.System == "":
@@ -312,7 +323,7 @@ func firstNonEmpty(s ...string) string {
 }
 
 type cardsResult struct {
-	Project string `json:"project"` // 核对了哪个项目能不能玩，没有项目时是空
+	Project string `json:"project"` // the project that was checked for whether it can run, empty if there is none
 	Cards   []card `json:"cards"`
 }
 
@@ -332,7 +343,8 @@ func cmdCards(args []string, stdout, stderr io.Writer) int {
 	finish := func() int {
 		return out.write(*jsonOut, stdout, stderr, func(w io.Writer) { printCards(w, res) })
 	}
-	// 在项目里运行时顺便说这款游戏在每张卡的掌机上能不能玩；不在项目里只认卡。
+	// When run in a project, also tell whether this game can run on the handheld of each card. Outside a
+	// project, only recognize the cards.
 	dir := "."
 	if len(pos) == 1 {
 		dir = pos[0]

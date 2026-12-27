@@ -1,4 +1,4 @@
-/* 工具库·动画和缓动（见 gw/kit/anim.h）。 */
+/* Kit: animation and easing (see gw/kit/anim.h). */
 #include "gw/gw.h"
 
 uint32_t gw_anim_frame(uint32_t first, uint32_t count, uint32_t ticks, uint32_t t, int loop)
@@ -45,7 +45,8 @@ int gw_anim_done(const gw_anim *a)
     return a->playing && !a->loop && (uint64_t)a->t >= (uint64_t)a->count * a->ticks;
 }
 
-/* 2^(−x)，x 是 16.16 的非负数：整数部分移位，小数部分查 2^(−j/16) 的表再线性插值。 */
+/* 2^(-x), x is a non-negative 16.16 number: the integer part is a shift; the fractional part uses a table of
+ * 2^(-j/16) with linear interpolation. */
 static gw_fixed pow2_neg(gw_fixed x)
 {
     static const uint16_t table[17] = {65535, 62757, 60097, 57549, 55109, 52773, 50535, 48393, 46341,
@@ -61,7 +62,7 @@ static gw_fixed pow2_neg(gw_fixed x)
 
 static gw_fixed bounce(gw_fixed t)
 {
-    /* 标准的四段抛物线：n1 = 7.5625，各段的分界是 1/2.75、2/2.75、2.5/2.75。 */
+    /* The standard four parabolas: n1 = 7.5625; the segments are divided at 1/2.75, 2/2.75 and 2.5/2.75. */
     const gw_fixed n1 = GW_FX(7.5625);
     if (t < GW_FX(1 / 2.75)) {
         return gw_fx_mul(n1, gw_fx_mul(t, t));
@@ -97,14 +98,15 @@ gw_fixed gw_ease(uint32_t kind, gw_fixed t)
     case GW_EASE_OUT_CUBIC:
         return GW_FX_ONE - gw_fx_mul(u, gw_fx_mul(u, u));
     case GW_EASE_OUT_BACK: {
-        /* 1 + c3·(t − 1)³ + c1·(t − 1)²，c1 = 1.70158，c3 = c1 + 1 */
+        /* 1 + c3*(t - 1)^3 + c1*(t - 1)^2, c1 = 1.70158, c3 = c1 + 1 */
         gw_fixed u2 = gw_fx_mul(u, u);
         return GW_FX_ONE - gw_fx_mul(GW_FX(2.70158), gw_fx_mul(u2, u)) + gw_fx_mul(GW_FX(1.70158), u2);
     }
     case GW_EASE_OUT_BOUNCE:
         return bounce(t);
     case GW_EASE_OUT_ELASTIC:
-        /* 2^(−10t)·sin((10t − 0.75)·2π/3) + 1；角度换成一圈 4096：(10t − 0.75)·4096/3 */
+        /* 2^(-10t) * sin((10t - 0.75) * 2*pi/3) + 1; with 4096 angle units per turn, the angle is
+         * (10t - 0.75) * 4096/3 */
         return gw_fx_mul(pow2_neg(10 * t), gw_sin((int32_t)(((int64_t)(10 * t - GW_FX(0.75)) * 4096 / 3) >> 16))) + GW_FX_ONE;
     default:
         return t;
