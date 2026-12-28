@@ -10,12 +10,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"mime/multipart"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 )
 
 type previewResult struct {
@@ -78,7 +74,7 @@ func uploadProblem(c *siteClient, m *manifest, cmd string, status int, e *upload
 	case "old_version":
 		return one(cmd+".old_version", fmt.Sprintf("version %s is not newer than %s, which ABXYS already has", m.Version, e.Latest), again)
 	case "too_many":
-		return one(cmd+".too_fast", "too many uploads within a minute", "wait a minute and "+again)
+		return one(cmd+".too_fast", "too many uploads in a short time", "wait a few minutes and "+again)
 	case "previews_off":
 		return one("preview.off", "ABXYS does not take previews at the moment", "try again later; until then play with 'gw run'")
 	case "publishing_off":
@@ -293,7 +289,7 @@ func cmdPreview(args []string, stdout, stderr io.Writer) int {
 		return finish()
 	}
 	form := newUploadForm()
-	form.file("package", packed.Output)
+	form.pack("package", packed.Output)
 	for _, v := range packed.Devices {
 		form.file("package."+v.Device, v.Output)
 		res.GnW = res.GnW || v.Device == gnwModel
@@ -371,75 +367,6 @@ func testAndPack(dir string, out *output, passed *int, stderr io.Writer) (*packR
 	fmt.Fprintf(stderr, "%d tests passed; packing...\n", *passed)
 	var packed packResult
 	return &packed, sub(cmdPack, dir, out, stderr, &packed)
-}
-
-// uploadForm is the multipart body to upload. Errors on the way are kept and reported by post.
-type uploadForm struct {
-	buf bytes.Buffer
-	w   *multipart.Writer
-	err error
-}
-
-func newUploadForm() *uploadForm {
-	f := &uploadForm{}
-	f.w = multipart.NewWriter(&f.buf)
-	return f
-}
-
-func (f *uploadForm) file(field, path string) {
-	data, err := os.ReadFile(path)
-	if err == nil {
-		var part io.Writer
-		if part, err = f.w.CreateFormFile(field, filepath.Base(path)); err == nil {
-			_, err = part.Write(data)
-		}
-	}
-	if err != nil && f.err == nil {
-		f.err = err
-	}
-}
-
-// data is like file, but with the content given directly.
-func (f *uploadForm) data(field, name string, data []byte) {
-	part, err := f.w.CreateFormFile(field, name)
-	if err == nil {
-		_, err = part.Write(data)
-	}
-	if err != nil && f.err == nil {
-		f.err = err
-	}
-}
-
-func (f *uploadForm) field(name, value string) {
-	if err := f.w.WriteField(name, value); err != nil && f.err == nil {
-		f.err = err
-	}
-}
-
-// post uploads the form and tries two more times if the connection breaks. result is the response and e is the
-// error in it, cleared before each try.
-func (f *uploadForm) post(c *siteClient, path string, result any, e *uploadError, stderr io.Writer) (int, *problem) {
-	if err := f.w.Close(); err != nil && f.err == nil {
-		f.err = err
-	}
-	if f.err != nil {
-		return 0, &problem{Code: "internal.io", Message: f.err.Error()}
-	}
-	fmt.Fprintf(stderr, "uploading %.1f MB...\n", float64(f.buf.Len())/1e6)
-	c.http.Timeout = 20 * time.Minute // a slow uplink sends some tens of KB per second
-	for try := 1; ; try++ {
-		*e = uploadError{}
-		st, err := c.send("POST", path, f.w.FormDataContentType(), f.buf.Bytes(), result)
-		if err == nil {
-			return st, nil
-		}
-		if try == 3 {
-			p := offline(err)
-			return 0, &p
-		}
-		fmt.Fprintf(stderr, "the upload was interrupted (%v), trying again...\n", err)
-		time.Sleep(time.Duration(try) * 2 * time.Second)
-	}
 }
 
 func printPreview(w io.Writer, r *previewResult) {

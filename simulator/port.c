@@ -195,6 +195,10 @@ int port_option(const char *name, const char *value)
         snprintf(sleep_command, sizeof(sleep_command), "%s", device.no_sleep ? "" : value);
         return 1;
     }
+    if (strcmp(name, "--power-off") == 0) { /* off: there is no Power off in the settings */
+        device.no_power_off = strcmp(value, "off") == 0;
+        return 1;
+    }
     if (strcmp(name, "--battery") == 0 && value[0] >= '0' && value[0] <= '9' && atoi(value) <= 100) {
         battery_percent = atoi(value);
         return 1;

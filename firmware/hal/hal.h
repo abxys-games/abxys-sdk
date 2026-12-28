@@ -71,6 +71,8 @@ typedef struct hal_device {
                                            * this to someone else (RetroArch in the libretro core) */
     uint8_t no_sleep;                     /* 1 means there is no manual sleep and the settings do not show Sleep (the
                                            * libretro core, when the system gave no command for sleeping) */
+    uint8_t no_power_off;                 /* 1 means gwgo cannot turn the device off (an app inside another system) and
+                                           * the settings do not show Power off */
     uint8_t language;                     /* Language given by the platform: 0 means none (the settings have Language),
                                            * 1 + GW_LANG_* is the given one (the libretro core follows RetroArch;
                                            * --language of the Host Runtime) */
@@ -168,6 +170,9 @@ enum {
     HAL_KEY_VOL_UP = 1u << 18,   /* Volume keys (RG34XX): change the system volume and show the volume indicator, not
                                   * passed to the game; devices without volume keys never report them */
     HAL_KEY_VOL_DOWN = 1u << 19,
+    HAL_KEY_AWAY = 1u << 20,     /* The player has gone elsewhere (gwgo runs inside another system, which has put it in
+                                  * the background): a game stops at the system menu; does nothing anywhere else, and
+                                  * unlike HAL_KEY_MENU it never closes a menu */
 };
 #define HAL_KEY_GAME_MASK 0xFFFFu
 

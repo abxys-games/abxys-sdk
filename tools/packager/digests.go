@@ -210,15 +210,26 @@ func CheckDigests(data []byte) (bad []int, err error) {
 // find an opponent online. For a package with digests it is the content digest: the SHA-256 of the signed
 // message, which does not change when only the signature does. For other packages it is the SHA-256 of the file.
 func ListSHA256(data []byte) (string, error) {
-	sum := sha256.Sum256(data)
-	if HasDigests(data) {
-		l, err := readDigests(data)
-		if err != nil {
-			return "", err
-		}
-		sum = contentDigest(data, l)
+	if !HasDigests(data) {
+		sum := sha256.Sum256(data)
+		return hex.EncodeToString(sum[:]), nil
 	}
+	l, err := readDigests(data)
+	if err != nil {
+		return "", err
+	}
+	sum := contentDigest(data, l)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// SplitDigests returns the two parts of a package with digests that ABXYS takes separately: the head, and the
+// file up to the signature section. It checks all the rules except the digests themselves and the signature.
+func SplitDigests(data []byte) (head, body []byte, err error) {
+	l, err := readDigests(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	return data[:l.head], data[:l.tail], nil
 }
 
 func contentDigest(data []byte, l digestsLayout) [32]byte {
