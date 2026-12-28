@@ -34,6 +34,10 @@ gwr_canvas *screen_init(void);
 gwr_canvas *screen_game(uint32_t tier, uint32_t ratios);
 /* The UI density (1 or 2, decided only by the device's screen size) and the UI canvas (available after screen_init). */
 uint32_t screen_density(void);
+/* How many pixels one UI unit takes, as the fraction num / den in lowest terms (docs/launcher.md): 1 at density 1; at
+ * density 2 the largest scale at which 360x240 units (the layout of the RG34XX) still fit, and at least 2. It can be
+ * fractional: 8/3 at 960x640. */
+void screen_ui_scale(uint32_t *num, uint32_t *den);
 /* Whether this device can apply an upscaling filter to classic-profile games (docs/launcher.md): the screen is 32-bit
  * and the scale is at least 2. If so, screen_present applies settings_filter to pictures of the classic profile and
  * of the pixel mode of the modern profile; the hd and native modes and the UI are not filtered. */

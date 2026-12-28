@@ -21,7 +21,7 @@ import (
 // Same as in sdk/include/gw/gw_common.h (compared by a test).
 const (
 	abiMajor = 2
-	abiMinor = 17
+	abiMinor = 18
 )
 
 // Functions of the system math library whose results depend on the implementation (see docs/sdk-and-abi.md).

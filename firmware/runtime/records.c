@@ -2,6 +2,7 @@
 
 #include "gw/gwp.h"
 #include "hal/hal.h"
+#include "runtime/pack.h"
 #include "services/log.h"
 #include "services/save.h"
 
@@ -133,22 +134,24 @@ int records_start(const char *path, uint32_t offset, uint32_t size, uint32_t fps
     }
     static hal_file f;
     gwp_records head;
-    uint32_t n;
+    uint32_t at = offset + (uint32_t)sizeof(head);
     int ok = hal_file_open(&f, path, HAL_OPEN_READ) == 0;
     if (!ok) {
         log_printf("records: cannot open %s\n", path);
         return -1;
     }
-    ok = size >= sizeof(head) && hal_file_seek(&f, offset) == 0 && hal_file_read(&f, &head, sizeof(head), &n) == 0 &&
-         n == sizeof(head) && head.mode_count <= GWP_RECORD_MODES && head.achievement_count <= GWP_RECORD_ACHIEVEMENTS &&
+    ok = size >= sizeof(head) && pack_read(&f, offset, &head, sizeof(head)) && head.mode_count <= GWP_RECORD_MODES &&
+         head.achievement_count <= GWP_RECORD_ACHIEVEMENTS &&
          sizeof(head) + head.mode_count * sizeof(gwp_mode) + head.achievement_count * sizeof(gwp_achievement) <= size;
     if (ok && head.mode_count != 0) {
         uint32_t len = head.mode_count * (uint32_t)sizeof(gwp_mode);
-        ok = hal_file_read(&f, modes, len, &n) == 0 && n == len;
+        ok = pack_read(&f, at, modes, len);
+        at += len;
     }
     if (ok && head.achievement_count != 0) {
         uint32_t len = head.achievement_count * (uint32_t)sizeof(gwp_achievement);
-        ok = hal_file_read(&f, achievements, len, &n) == 0 && n == len;
+        ok = pack_read(&f, at, achievements, len);
+        at += len;
     }
     for (uint32_t i = 0; ok && i < head.achievement_count; i++) {
         achievements[i].id[GWP_RECORD_ID_LEN - 1] = '\0';
@@ -156,8 +159,7 @@ int records_start(const char *path, uint32_t offset, uint32_t size, uint32_t fps
     /* Challenge lines: packages made by earlier versions of gw do not have this block; a wrong
      * magic means there is none */
     if (ok && sizeof(head) + head.mode_count * sizeof(gwp_mode) + head.achievement_count * sizeof(gwp_achievement) + sizeof(lines) <= size &&
-        (hal_file_read(&f, &lines, sizeof(lines), &n) != 0 || n != sizeof(lines) || lines.magic != GWP_LINES_MAGIC ||
-         lines.count > GWP_CHALLENGE_LINES)) {
+        (!pack_read(&f, at, &lines, sizeof(lines)) || lines.magic != GWP_LINES_MAGIC || lines.count > GWP_CHALLENGE_LINES)) {
         memset(&lines, 0, sizeof(lines));
     }
     (void)hal_file_close(&f);
@@ -544,7 +546,7 @@ const records_outcome *records_last(void) { return &outcome; }
 
 void records_text(const uint32_t texts[2], int zh, char *out, uint32_t cap)
 {
-    uint32_t off = zh && texts[1] != 0 ? texts[1] : texts[0], n = 0;
+    uint32_t off = zh && texts[1] != 0 ? texts[1] : texts[0];
     out[0] = '\0';
     if (off == 0 || off >= section_size || cap < 2u) {
         return;
@@ -554,8 +556,8 @@ void records_text(const uint32_t texts[2], int zh, char *out, uint32_t cap)
         return;
     }
     uint32_t len = section_size - off < cap - 1u ? section_size - off : cap - 1u;
-    if (hal_file_seek(&f, section_at + off) == 0 && hal_file_read(&f, out, len, &n) == 0) {
-        out[n] = '\0';
+    if (pack_read(&f, section_at + off, out, len)) {
+        out[len] = '\0';
     } else {
         out[0] = '\0';
     }

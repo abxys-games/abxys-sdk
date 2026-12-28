@@ -136,7 +136,7 @@ func compileHost(dir string, prog hostProgram, extra []string) (string, *problem
 	}
 	// The portable runtime: the implementation of gw_api and the system services it uses, from the same source
 	// as the firmware. simulator/port.c is its port to the desktop.
-	runtime := []string{"runtime/api.c", "runtime/records.c", "runtime/stream.c", "services/audio.c", "services/log.c",
+	runtime := []string{"runtime/api.c", "runtime/records.c", "runtime/stream.c", "runtime/pack.c", "services/audio.c", "services/log.c",
 		"services/save.c", "services/screen.c", "services/settings.c"}
 	for _, f := range runtime {
 		sdkSrcs = append(sdkSrcs, filepath.Join(sdk, "firmware", filepath.FromSlash(f)))

@@ -174,15 +174,22 @@ func locateSignature(data []byte) (entry, offset int, found bool, err error) {
 	return entry, offset, true, nil
 }
 
-// signedDigest is the SHA-256 of the signed message.
-func signedDigest(data []byte, entry, offset int) [32]byte {
+// signedDigest is the SHA-256 of the signed message. For a package with digests that is its head.
+func signedDigest(data []byte, entry, offset int) ([32]byte, error) {
+	if HasDigests(data) {
+		l, err := readDigests(data)
+		if err != nil {
+			return [32]byte{}, err
+		}
+		return contentDigest(data, l), nil
+	}
 	h := sha256.New()
 	h.Write(data[:entry+16])
 	h.Write([]byte{0, 0, 0, 0})
 	h.Write(data[entry+20 : offset])
 	var sum [32]byte
 	copy(sum[:], h.Sum(nil))
-	return sum
+	return sum, nil
 }
 
 // Sign returns the signed package, with the signature section and its crc32 filled in. The cloud signs by the
@@ -198,7 +205,10 @@ func Sign(data []byte, key *ecdsa.PrivateKey, keyID uint32) ([]byte, error) {
 	if key.Curve != elliptic.P256() {
 		return nil, errors.New("the key must be ECDSA P-256")
 	}
-	digest := signedDigest(data, entry, offset)
+	digest, err := signedDigest(data, entry, offset)
+	if err != nil {
+		return nil, err
+	}
 	r, s, err := ecdsa.Sign(rand.Reader, key, digest[:])
 	if err != nil {
 		return nil, err
@@ -211,7 +221,9 @@ func Sign(data []byte, key *ecdsa.PrivateKey, keyID uint32) ([]byte, error) {
 	le.PutUint32(sig[4:], keyID)
 	r.FillBytes(sig[8:40])
 	s.FillBytes(sig[40:72])
-	le.PutUint32(out[entry+16:], crc32.ChecksumIEEE(sig))
+	if !HasDigests(data) {
+		le.PutUint32(out[entry+16:], crc32.ChecksumIEEE(sig))
+	}
 	return out, nil
 }
 
@@ -245,10 +257,18 @@ func Verify(data []byte, keys map[uint32]*ecdsa.PublicKey) (SignatureStatus, uin
 	if !ok {
 		return SigUnknownKey, keyID, nil
 	}
-	digest := signedDigest(data, entry, offset)
+	digest, err := signedDigest(data, entry, offset)
+	if err != nil {
+		return SigInvalid, keyID, err
+	}
 	r, s := new(big.Int).SetBytes(sig[8:40]), new(big.Int).SetBytes(sig[40:72])
 	if !ecdsa.Verify(key, digest[:], r, s) {
 		return SigInvalid, keyID, errors.New("the signature does not match: the package was changed after it was signed")
+	}
+	if HasDigests(data) { // the signature covers the digests, and they cover the rest
+		if bad, err := CheckDigests(data); err != nil || len(bad) != 0 {
+			return SigInvalid, keyID, fmt.Errorf("%d blocks do not match their digests: the package was changed after it was signed", len(bad))
+		}
 	}
 	return SigValid, keyID, nil
 }

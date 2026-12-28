@@ -89,6 +89,7 @@ static char device_id[32];
 static int no_battery, battery_percent = -1;
 static char sleep_command[512];
 static char host_name[32]; /* --host: the name of the system gwgo runs on */
+static char model_name[32], player_name[32]; /* --model and --player: what handheld.json says */
 static char handheld_name[64], host_version[64]; /* --handheld and --host-version: the model that system
                                                   * reports, and its version */
 /* The lease for remote use: with --remote-awake on there always is one (gw launcher --awake), to see the system
@@ -166,6 +167,16 @@ int port_option(const char *name, const char *value)
                                         * settings have Back to <name> */
         snprintf(host_name, sizeof(host_name), "%s", value);
         device.host = host_name[0] != '\0' ? host_name : NULL;
+        return 1;
+    }
+    if (strcmp(name, "--model") == 0) {
+        snprintf(model_name, sizeof(model_name), "%s", value);
+        device.model = model_name;
+        return 1;
+    }
+    if (strcmp(name, "--player") == 0) {
+        snprintf(player_name, sizeof(player_name), "%s", value);
+        device.player = player_name;
         return 1;
     }
     if (strcmp(name, "--handheld") == 0) {
@@ -715,7 +726,8 @@ const char *hal_fs_type(void) { return "host"; }
  * of the System info page differ every time, so a fixed 32 GB card is reported. */
 int hal_fs_usage(uint32_t *free_mb, uint32_t *total_mb)
 {
-    *free_mb = 30000;
+    const char *env = getenv("GWGO_FREE_MB"); /* a full card, for tests */
+    *free_mb = env != NULL ? (uint32_t)strtoul(env, NULL, 10) : 30000;
     *total_mb = 30436;
     return 0;
 }

@@ -46,21 +46,6 @@ gw_color gwr_color(const gwr_canvas *c, uint32_t v)
     return rgb(r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2);
 }
 
-/* Native value of pixel i of the canvas (counted row by row). */
-static inline uint32_t px_get(const gwr_canvas *c, int64_t i)
-{
-    return WIDE(c) ? ((const uint32_t *)c->pixels)[i] : ((const uint16_t *)c->pixels)[i];
-}
-
-static inline void px_set(gwr_canvas *c, int64_t i, uint32_t v)
-{
-    if (WIDE(c)) {
-        ((uint32_t *)c->pixels)[i] = v;
-    } else {
-        ((uint16_t *)c->pixels)[i] = (uint16_t)v;
-    }
-}
-
 /* Native value of color i of a palette (that of the canvas or an image's own): the entries have the same size as the
  * pixels of the canvas. */
 static inline uint32_t pal_get(const gwr_canvas *c, const void *pal, uint32_t i)
@@ -276,16 +261,11 @@ static ALWAYS_INLINE uint32_t blend_px(int wide, uint32_t mode, uint32_t a, uint
 #include "gw_render_neon.h"
 #endif
 
-static inline uint32_t mix(const gwr_canvas *c, uint32_t dst, uint32_t src)
-{
-    return WIDE(c) ? blend_px(1, c->blend, c->blend_weight, dst, src) : blend_px(0, c->blend, c->blend_weight, dst, src);
-}
-
 /* ---- Writing a row of pixels (the inner loops of drawing) ----
  * Within one drawing operation the pixel format of the canvas and the blend mode do not change, so the loop is
  * expanded into 8 versions (on the G&W only the 4 of the classic profile), in which both are constants. This avoids
  * testing them for every pixel and reading the fields of the canvas again after every pixel written. The result is
- * exactly the same as calling mix pixel by pixel.
+ * exactly the same as calling blend_px pixel by pixel.
  * BODY(T, W, M): T is the pixel type, W whether it is the modern profile, M the blend mode. */
 #define BODY_MODES(BODY, T, W)                                                                                         \
     switch (c->blend) {                                                                                                \
@@ -2690,6 +2670,20 @@ static ALWAYS_INLINE void hd_copy_rows(const hd_job *j, int64_t Xi, int64_t Yi, 
     }
 }
 
+/* hd_copy_rows expanded by pixel format and blend mode. */
+#ifdef GWR_RGB565_ONLY
+ALWAYS_INLINE /* called only once there */
+#endif
+static void hd_copy(const hd_job *j, int64_t Xi, int64_t Yi, int wide)
+{
+    switch (j->c->blend) {
+    case GW_BLEND_ALPHA: wide ? hd_copy_rows(j, Xi, Yi, 1, GW_BLEND_ALPHA) : hd_copy_rows(j, Xi, Yi, 0, GW_BLEND_ALPHA); break;
+    case GW_BLEND_ADD: wide ? hd_copy_rows(j, Xi, Yi, 1, GW_BLEND_ADD) : hd_copy_rows(j, Xi, Yi, 0, GW_BLEND_ADD); break;
+    case GW_BLEND_MULTIPLY: wide ? hd_copy_rows(j, Xi, Yi, 1, GW_BLEND_MULTIPLY) : hd_copy_rows(j, Xi, Yi, 0, GW_BLEND_MULTIPLY); break;
+    default: wide ? hd_copy_rows(j, Xi, Yi, 1, GW_BLEND_NONE) : hd_copy_rows(j, Xi, Yi, 0, GW_BLEND_NONE); break;
+    }
+}
+
 /* Logical coordinates of the source (an image or canvas of scale dn / dd) converted to its physical pixels:
  * round(v * dn / dd), the same as gwr_px. */
 static int64_t src_px(int64_t v, int64_t dn, int64_t dd) { return dd == 1 ? v * dn : floor_div(v * dn * 2 + dd, 2 * dd); }
@@ -2718,6 +2712,11 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
         return;
     }
     int64_t D = dn, DD = dd;
+    /* The block in logical coordinates of the target, used by 1:1 copies at a fractional scale (below) */
+#ifndef GWR_RGB565_ONLY
+    int64_t lx = (int64_t)d->x + c->origin_x - d->origin_x + (sx - (has_src ? d->src.x : 0)), lsx = sx, lsw = sw;
+    int64_t ly = (int64_t)d->y + c->origin_y - d->origin_y + (sy - (has_src ? d->src.y : 0)), lsy = sy, lsh = sh;
+#endif
     int64_t ox = src_px((int64_t)d->origin_x - (sx - (has_src ? d->src.x : 0)), D, DD);
     int64_t oy = src_px((int64_t)d->origin_y - (sy - (has_src ? d->src.y : 0)), D, DD);
     int32_t sx1 = (int32_t)src_px(sx + sw, D, DD), sy1 = (int32_t)src_px(sy + sh, D, DD);
@@ -2828,12 +2827,42 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
     int wide = WIDE(c);
     if (copy) {
         int64_t Xi = X >> 16, Yi = Y >> 16;
-        switch (c->blend) {
-        case GW_BLEND_ALPHA: wide ? hd_copy_rows(&j, Xi, Yi, 1, GW_BLEND_ALPHA) : hd_copy_rows(&j, Xi, Yi, 0, GW_BLEND_ALPHA); break;
-        case GW_BLEND_ADD: wide ? hd_copy_rows(&j, Xi, Yi, 1, GW_BLEND_ADD) : hd_copy_rows(&j, Xi, Yi, 0, GW_BLEND_ADD); break;
-        case GW_BLEND_MULTIPLY: wide ? hd_copy_rows(&j, Xi, Yi, 1, GW_BLEND_MULTIPLY) : hd_copy_rows(&j, Xi, Yi, 0, GW_BLEND_MULTIPLY); break;
-        default: wide ? hd_copy_rows(&j, Xi, Yi, 1, GW_BLEND_NONE) : hd_copy_rows(&j, Xi, Yi, 0, GW_BLEND_NONE); break;
+#ifndef GWR_RGB565_ONLY /* the G&W always draws at scale 1 */
+        if (S != 1 && (d->flags & (GW_DRAW_SUBPIXEL | GW_FLIP_X | GW_FLIP_Y)) == 0 && img->first_char == 0 && img->colors != GWR_RGBA) {
+            /* Part of a canvas: the same pixels as when the whole canvas is drawn at the matching place. Rounding the
+             * position of the part and its position in the canvas separately could shift it by one pixel */
+            int64_t bx = gwr_px(c, lx - lsx), by = gwr_px(c, ly - lsy);
+            Xi = gwr_px(c, lx);
+            Yi = gwr_px(c, ly);
+            j.ox = j.oy = 0;
+            j.sx = (int32_t)(Xi - bx);
+            j.sy = (int32_t)(Yi - by);
+            j.sw = (int32_t)min64(gwr_px(c, lx + lsw) - Xi, (int64_t)img->width - j.sx);
+            j.sh = (int32_t)min64(gwr_px(c, ly + lsh) - Yi, (int64_t)img->height - j.sy);
+            if (j.sw <= 0 || j.sh <= 0) {
+                return;
+            }
         }
+        if (S != 1 && (d->flags & GW_DRAW_SUBPIXEL) == 0) {
+            /* A block of w logical pixels covers one physical pixel more at some positions than at others. The image has
+             * only one size: where it is a pixel short, the last column (row) is drawn once more, so that neighboring
+             * blocks leave no gap */
+            int64_t ex = Xi - j.ox + j.sw, ey = Yi - j.oy + j.sh;
+            int more_x = gwr_px(c, lx + lsw) == ex + 1, more_y = gwr_px(c, ly + lsh) == ey + 1;
+            for (int i = 1; i < 4; i++) {
+                if (((i & 1) && !more_x) || ((i & 2) && !more_y)) {
+                    continue;
+                }
+                hd_job e = j;
+                e.x0 = (i & 1) ? max64(x0, ex) : x0;
+                e.x1 = (i & 1) ? min64(x1, ex + 1) : min64(x1, ex);
+                e.y0 = (i & 2) ? max64(y0, ey) : y0;
+                e.y1 = (i & 2) ? min64(y1, ey + 1) : min64(y1, ey);
+                hd_copy(&e, Xi + (i & 1), Yi + (i >> 1), wide);
+            }
+        }
+#endif
+        hd_copy(&j, Xi, Yi, wide);
         return;
     }
 #ifdef GWR_NEON /* with NEON, nearest and bilinear sampling are expanded separately: in one shared loop, nearest

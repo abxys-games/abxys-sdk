@@ -355,8 +355,8 @@ typedef struct gw_gfx_api {
     /* ---- ABI 2.1: HD drawing ---- */
     /* HD off-screen canvas: the logical size is width x height, and the scale is that of the layer above pixel
      * (GW_INFO_SCALE). If the scale is greater than 1, it can have at most 853 x 480 logical pixels in total.
-     * On the modern profile it does not use the game's heap but a separate 32 MB of system memory (returns 0 if there
-     * is not enough left); on the classic profile (always the case on G&W) it is allocated from the game's heap, like
+     * On the modern profile it does not use the game's heap but a separate 32 MB of system memory, more on screens with a larger
+     * scale (returns 0 if there is not enough left); on the classic profile (always the case on G&W) it is allocated from the game's heap, like
      * canvas_create.
      * What is drawn into it is stored at physical pixels; drawing it onto another target samples at physical pixels
      * (see GW_DRAW_SMOOTH). Use it for off-screen compositing and bloom. */

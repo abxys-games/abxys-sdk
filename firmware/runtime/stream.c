@@ -1,7 +1,7 @@
 #include "runtime/stream.h"
 
 #include "hal/hal.h"
-
+#include "runtime/pack.h"
 
 #include <string.h>
 
@@ -64,11 +64,7 @@ static int32_t stream_read(void *ctx, uint32_t offset, void *buf, uint32_t len)
     return (int32_t)len;
 }
 
-static int read_at(uint32_t off, void *buf, uint32_t len)
-{
-    uint32_t n;
-    return hal_file_seek(file, off) == 0 && hal_file_read(file, buf, len, &n) == 0 && n == len;
-}
+static int read_at(uint32_t off, void *buf, uint32_t len) { return pack_read(file, off, buf, len); }
 
 static int32_t file_read(void *ctx, uint32_t offset, void *buf, uint32_t len)
 {
@@ -113,9 +109,7 @@ int stream_open(hal_file *f, uint32_t offset, int loop, uint32_t *start, gwm_sou
 
 static int32_t probe_read(void *ctx, uint32_t offset, void *buf, uint32_t len)
 {
-    uint32_t n;
-    hal_file *f = ctx;
-    return hal_file_seek(f, offset) == 0 && hal_file_read(f, buf, len, &n) == 0 && n == len ? (int32_t)len : -1;
+    return pack_read(ctx, offset, buf, len) ? (int32_t)len : -1;
 }
 
 int stream_probe(hal_file *f, uint32_t offset, uint32_t *start, gwm_sound *sound)
@@ -137,6 +131,9 @@ void stream_service(void)
         stream_fill(4); /* nearly empty */
     } else if (queued <= SLOTS / 2u) {
         stream_fill(1); /* a frame uses less than 1 block, so 1 block per frame keeps up */
+    }
+    if (open && next_block < blocks) { /* check the package ahead of the music, a little per frame */
+        pack_ahead(file, data_offset + next_block * block_size);
     }
 }
 

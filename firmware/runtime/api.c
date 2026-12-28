@@ -7,6 +7,7 @@
 #include "hal/hal.h"
 #include "runtime/heap.h"
 #include "runtime/layouts.h"
+#include "runtime/pack.h"
 #include "runtime/records.h"
 #include "runtime/stream.h"
 #include "services/audio.h"
@@ -42,7 +43,7 @@ static uint32_t state_dropped;
 static char state_dropped_key[32];
 
 static hal_file pack;
-static int pack_open; /* the game package is not opened when the game has no assets */
+static int pack_is_open; /* the game package is not opened when the game has no assets */
 static uint32_t assets_base, entry_count, state_count;
 static gwr_canvas *canvas;
 static gw_main_fn entry_fn;
@@ -62,8 +63,13 @@ static void logf_game(const char *what, const char *name)
 
 static int read_at(uint32_t off, void *buf, uint32_t len)
 {
-    uint32_t n;
-    return hal_file_seek(&pack, off) == 0 && hal_file_read(&pack, buf, len, &n) == 0 && n == len;
+    if (pack_read(&pack, off, buf, len)) {
+        return 1;
+    }
+    if (pack_bad()) {
+        pack_stop(); /* a damaged asset: stop here, before the game goes on without it and saves */
+    }
+    return 0;
 }
 
 /* Off-screen canvas slots (how they are used: see the off-screen canvas section below). */
@@ -88,8 +94,9 @@ static canvas_slot_t canvases[MAX_CANVASES];
  * all, pool_alloc_top hands it out from the top down (restore pool_top to give a block back), and pool_commit records which
  * asset owns the part that stays. Without a commit nothing was allocated. */
 #if HAL_SCALED_SCREEN
-#define HD_POOL_SIZE (32u * 1024u * 1024u)
-HAL_BULK_BSS static uint8_t hd_pool[HD_POOL_SIZE];
+#define HD_POOL_UNIT (32u * 1024u * 1024u)
+#define HD_POOL_MAX  (HD_POOL_UNIT / 4u * 33u) /* at the largest picture, 1200 rows (HD 5x, native 2.5x); pages never written take no memory */
+HAL_BULK_BSS static uint8_t hd_pool[HD_POOL_MAX];
 #define POOL_BLOCKS (API_MAX_ASSETS + 192u) /* one per image; up to three per smooth font (character table, glyphs at 1x and at the device scale) */
 HAL_BULK_BSS static struct {
     uint32_t off, end;
@@ -99,12 +106,26 @@ static uint32_t pool_block_count;
 static uint64_t pool_top, pool_low, pool_high; /* the gap found by pool_open is [pool_low, pool_high), handed out down to pool_top */
 static uint32_t pool_peak;                     /* highest total use by canvases, images and smooth glyphs */
 static uint64_t pool_round(uint64_t bytes) { return (bytes + 63u) & ~(uint64_t)63u; }
-static int in_pool(const void *p) { return (const uint8_t *)p >= hd_pool && (const uint8_t *)p < hd_pool + HD_POOL_SIZE; }
+static int in_pool(const void *p) { return (const uint8_t *)p >= hd_pool && (const uint8_t *)p < hd_pool + HD_POOL_MAX; }
+/* How much of it the game can use. Games are made to fit in 32 MB at the scales gw test uses (HD 2x, native 1x). HD data
+ * grows with the square of the scale, so above those the size grows too, plus 64 MB: a fractional scale keeps the 1x pixels
+ * next to the scaled ones and needs room for the source while it scales. What fits there fits on every larger screen. */
+static uint32_t pool_size(void)
+{
+    uint32_t n, d;
+    screen_game_scale(&n, &d);
+    d *= screen_best_mode() == GW_SCREEN_NATIVE ? 1u : 2u;
+    if (n <= d) {
+        return HD_POOL_UNIT;
+    }
+    uint64_t size = 2u * (uint64_t)HD_POOL_UNIT + (uint64_t)HD_POOL_UNIT * n / d * n / d;
+    return size < HD_POOL_MAX ? (uint32_t)size & ~63u : HD_POOL_MAX; /* blocks are handed out from the top: keep it aligned */
+}
 static int pool_taken(uint32_t i, uint64_t *a, uint64_t *b);
 
 static void pool_open(uint64_t need)
 {
-    uint64_t top = HD_POOL_SIZE;
+    uint64_t top = pool_size();
     for (;;) {
         /* of the blocks that start below top, the one that ends highest: between it and top is free */
         uint64_t a, b, end = 0, off = 0;
@@ -306,7 +327,11 @@ static const gwr_image *hd_image_load(gw_handle h, const gwa_entry *e)
         }
     }
     if (hi == 0 || !pool_commit(h)) {
-        log_printf("game: cannot load the HD image %s (%s)\n", e->name, ok ? "no room left in the 32 MB for HD data" : "damaged");
+        if (ok) {
+            log_printf("game: cannot load the HD image %s (no room left in the %u MB for HD data)\n", e->name, (unsigned)(pool_size() >> 20));
+        } else {
+            log_printf("game: cannot load the HD image %s (damaged)\n", e->name);
+        }
         cache[h - 1] = CACHE_FAILED;
         return 0;
     }
@@ -653,9 +678,10 @@ static void *pool_alloc(uint32_t bytes)
             }
         }
     }
-    return at + need <= HD_POOL_SIZE ? hd_pool + at : 0;
+    return at + need <= pool_size() ? hd_pool + at : 0;
 }
 #else
+static uint32_t pool_size(void) { return 0; }
 static void *pool_alloc(uint32_t bytes)
 {
     (void)bytes;
@@ -730,8 +756,8 @@ static gw_handle canvas_new(uint32_t width, uint32_t height, uint32_t num, uint3
     uint32_t bytes = (uint32_t)frac_px(width, num, den) * (uint32_t)frac_px(height, num, den) * canvas->bpp;
     void *p = hd ? pool_alloc(bytes) : heap_alloc(bytes);
     if (p == 0 && hd) {
-        log_printf("game: canvas_create_hd: no room left for %ux%u (%u bytes; at most 32 MB of HD canvases and images)\n", (unsigned)width,
-                   (unsigned)height, (unsigned)bytes);
+        log_printf("game: canvas_create_hd: no room left for %ux%u (%u bytes; at most %u MB of HD canvases and images)\n", (unsigned)width,
+                   (unsigned)height, (unsigned)bytes, (unsigned)(pool_size() >> 20));
         return 0;
     }
     if (p == 0) {
@@ -1650,9 +1676,9 @@ static const gw_api *cur_api = &api;
 
 static void close_pack(void)
 {
-    if (pack_open) {
+    if (pack_is_open) {
         hal_file_close(&pack);
-        pack_open = 0;
+        pack_is_open = 0;
     }
 }
 
@@ -1691,13 +1717,13 @@ static int read_directory(loaded_game *g)
 
 const gw_api *api_start(loaded_game *g, const char *path, gwr_canvas *c, uint32_t seed)
 {
-    pack_open = 0;
+    pack_is_open = 0;
     if (g->assets_size != 0) {
         if (hal_file_open(&pack, path, HAL_OPEN_READ) != 0) {
             log_format(g->reason, sizeof(g->reason), "cannot open %s", path);
             return 0;
         }
-        pack_open = 1;
+        pack_is_open = 1;
     }
     if (read_directory(g) != 0) {
         close_pack();
@@ -1873,6 +1899,9 @@ static int run_frame(void)
     }
     frame_count++;
     stream_service();
+    if (pack_bad()) {
+        pack_stop(); /* found while reading ahead */
+    }
     last_times.update = t1 - t0;
     last_times.render = t2 - t1;
     last_times.music = hal_micros() - t2;
@@ -2084,6 +2113,7 @@ void api_stop(void)
     hal_display_idle(0);
     stream_close();
     close_pack();
+    pack_close();
 }
 
 uint32_t api_state_hash(void)
@@ -2147,7 +2177,7 @@ void api_peaks(api_peak_info *out)
     out->heap_size = heap_size;
 #if HAL_SCALED_SCREEN
     out->hd = pool_peak;
-    out->hd_size = HD_POOL_SIZE;
+    out->hd_size = pool_size();
 #else
     out->hd = out->hd_size = 0;
 #endif

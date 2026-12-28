@@ -16,11 +16,15 @@
         { "type": "null" },
         {
           "type": "object",
-          "required": ["file", "size", "header", "signature", "sections", "code", "assets"],
+          "required": ["file", "size", "sha256", "header", "signature", "sections", "code", "assets"],
           "additionalProperties": false,
           "properties": {
             "file": { "type": "string" },
             "size": { "type": "integer", "minimum": 0 },
+            "sha256": {
+              "description": "The sha256 that the list of ABXYS has for this package: the digest of the signed head for a package with a digests section, otherwise the digest of the whole file. Empty when the file cannot be read as a package.",
+              "type": "string", "pattern": "^([0-9a-f]{64})?$"
+            },
             "header": {
               "oneOf": [
                 { "type": "null" },
@@ -66,7 +70,7 @@
                 "required": ["type", "profile", "offset", "size", "crc32", "crc_ok", "mem_size"],
                 "additionalProperties": false,
                 "properties": {
-                  "type": { "type": "string", "pattern": "^(code|reloc|cover|cover2x|assets|assets-classic|screens|records|signature|unknown-[0-9]+)$" },
+                  "type": { "type": "string", "pattern": "^(code|reloc|cover|cover2x|assets|assets-classic|screens|file|records|netplay|name-zh|digests|signature|unknown-[0-9]+)$" },
                   "profile": { "type": "string" },
                   "offset": { "type": "integer", "multipleOf": 32 },
                   "size": { "type": "integer", "minimum": 0 },

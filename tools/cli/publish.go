@@ -325,6 +325,9 @@ func cmdPublish(args []string, stdout, stderr io.Writer) int {
 		res.Source = true
 	}
 	form.field("meta", l.meta(m))
+	if p := tooBig(form.buf.Len(), len(source)); p != nil {
+		return fail(*p)
+	}
 	var r struct {
 		uploadError
 		submission
@@ -340,6 +343,24 @@ func cmdPublish(args []string, stdout, stderr io.Writer) int {
 	res.Uploaded, res.Number, res.URL, res.Jam = true, r.Number, r.URL, r.Jam
 	res.Tell = askToSubmit(m, l, res)
 	return finish()
+}
+
+// uploadLimit is the most bytes in one upload. It is a limit of Cloudflare, which refuses a larger request
+// before ABXYS sees it, so gw checks it first and says what to do.
+const uploadLimit = 100_000_000
+
+// tooBig checks the size of the whole upload; source is how much of it the source archive takes.
+func tooBig(total, source int) *problem {
+	if total+1024 <= uploadLimit { // the end of the form is not written yet
+		return nil
+	}
+	p := problem{Code: "publish.too_big", Message: fmt.Sprintf("the upload is %.1f MB, more than the %d MB that fit in one", float64(total)/1e6, uploadLimit/1_000_000),
+		Fix: "make the images and sounds in assets/ smaller, then run 'gw publish' again"}
+	if source > 0 {
+		p.Message += fmt.Sprintf("; %.1f MB of it is the source", float64(source)/1e6)
+		p.Fix = "make the images and sounds in assets/ or the reference images in tests/ smaller, then run 'gw publish' again"
+	}
+	return &p
 }
 
 // askToSubmit is the question AI asks the player when the draft is uploaded. It holds everything the player

@@ -88,6 +88,8 @@ typedef struct hal_device {
     uint32_t game_area_size;
     uint32_t game_stack_max;              /* Upper limit of the game's stack */
     const char *id;                       /* id in the device description (sys->device in gw_api.h), e.g. "rg34xx" */
+    const char *model, *player;           /* What /system/handheld.json calls this device and this kind of gwgo
+                                           * (docs/device-api.md); NULL means id and "gwgo" */
     const char *host;                     /* When gwgo runs inside another system, the name of that system (libretro
                                            * core: given by the start script, e.g. "muOS"), and the settings have one
                                            * more item, Back to <name>; NULL means our own system */

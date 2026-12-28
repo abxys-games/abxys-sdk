@@ -43,6 +43,9 @@ GW_EXTERN_C_BEGIN
                                  * does not appear in the online entry; G&W ignores this section */
 /* 12 is the name in Simplified Chinese (GWP_SECTION_NAME_ZH in firmware/apps/library.h): used only by the main menu,
  * not part of the interface for games */
+#define GWP_SECTION_DIGESTS 13u /* SHA-256 of every block of the file (gwp_digests, ABI 2.18), always the first section:
+                                 * the package can start without being read as a whole. Such a package is signed in
+                                 * another way, see gwp_digests */
 
 /* Signature algorithms */
 #define GWP_SIG_NONE        0u  /* Not signed: the placeholder written by gw pack */
@@ -76,6 +79,24 @@ typedef struct gwp_signature {
     uint8_t  signature[64];       /* r and s, 32 bytes each, big-endian */
     uint8_t  reserved[56];        /* Set to 0, not covered by the signature */
 } gwp_signature;
+
+/* Content of the digests section: this struct, followed by block_count SHA-256 digests. Its data comes right after the
+ * section directory; the header, the directory and this section together are the head of the package.
+ * Block k is bytes k * block_size to (k + 1) * block_size of the file, and block_count blocks reach up to the signature
+ * section. A digest covers the bytes of its block that are not in the head; it is all zero when the whole block is in
+ * the head.
+ * The signed message of such a package is the text "abxys-package" and a newline, followed by the head. The crc32 of
+ * the signature section in the directory is always 0 and its data starts at a multiple of GWP_DIGESTS_TAIL_ALIGN, so
+ * signing changes only the last 128 bytes of the file. The full rules are in docs/game-package.md. */
+#define GWP_DIGEST_BLOCK       65536u /* the only block_size there is now */
+#define GWP_DIGEST_SIZE        32u
+#define GWP_DIGESTS_TAIL_ALIGN 512u
+#define GWP_DIGESTS_ABI_MINOR  18u    /* the package asks for at least ABI 2.18, so that older systems refuse it */
+typedef struct gwp_digests {
+    uint32_t block_size;
+    uint32_t block_count;
+    uint32_t reserved[6]; /* 0 */
+} gwp_digests;
 
 /* Content of the screens section ("screens" in game.json; for the rules see "Screen modes" in gw_api.h): the pixel
  * layer always exists, unless the game declares GWP_SCREENS_HD_ONLY. */
@@ -216,6 +237,7 @@ GW_STATIC_ASSERT(offsetof(gwp_header, header_crc32) == 140, "gwp_header.header_c
 GW_STATIC_ASSERT(sizeof(gwp_section) == 24, "gwp_section layout");
 GW_STATIC_ASSERT(sizeof(gwp_code) == 32, "gwp_code layout");
 GW_STATIC_ASSERT(sizeof(gwp_signature) == 128, "gwp_signature layout");
+GW_STATIC_ASSERT(sizeof(gwp_digests) == 32, "gwp_digests layout");
 GW_STATIC_ASSERT(sizeof(gwp_screens) == 4, "gwp_screens layout");
 GW_STATIC_ASSERT(sizeof(gwp_records) == 8, "gwp_records layout");
 GW_STATIC_ASSERT(sizeof(gwp_mode) == 244, "gwp_mode layout");

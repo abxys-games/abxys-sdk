@@ -47,9 +47,9 @@ type remixResult struct {
 }
 
 const (
-	// Size limit of the source archive (.tar.gz), the same as in the service. Reason: the assets of an hd game
-	// and the reference images of its tests already take well over 10 MiB.
-	sourceLimit    = 32 << 20
+	// Size limit of the source archive (.tar.gz), the same as in the service and the same as for a game package.
+	// Reason: the assets of an hd game and the reference images of its tests can take more than the package.
+	sourceLimit    = 64 << 20
 	sourceUnpacked = 128 << 20 // size limit after unpacking
 	sourceFiles    = 4000      // most files and directories
 	sourceNameMax  = 200       // most bytes in one path
@@ -386,7 +386,7 @@ func (c *siteClient) fetchSource(no int) (data []byte, origin remixOrigin, statu
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	client := *c.http
-	client.Timeout = 10 * time.Minute // a slow line delivers some tens of KB per second
+	client.Timeout = 20 * time.Minute // the same as for an upload: a slow line delivers some tens of KB per second
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, origin, 0, e, err

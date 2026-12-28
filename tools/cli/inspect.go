@@ -59,6 +59,7 @@ type inspectSignature struct {
 type inspectResult struct {
 	File      string            `json:"file"`
 	Size      int               `json:"size"`
+	SHA256    string            `json:"sha256"` // what the list of ABXYS says, see packager.ListSHA256; "" for a bad file
 	Header    *inspectHeader    `json:"header"`
 	Signature *inspectSignature `json:"signature"`
 	Sections  []inspectSection  `json:"sections"`
@@ -138,6 +139,16 @@ func cmdInspect(args []string, stdout, stderr io.Writer) int {
 		out.fail(exitFailed, problem{Code: "inspect.signature", Message: "bad signature: " + err.Error(),
 			Fix: "download the package again; a package changed after signing cannot be repaired"})
 	}
+	if res.SHA256, err = packager.ListSHA256(data); err != nil {
+		out.fail(exitFailed, problem{Code: "inspect.bad_file", Message: err.Error(), Fix: "rebuild the package with gw pack"})
+	}
+	if packager.HasDigests(data) {
+		if bad, err := packager.CheckDigests(data); err == nil && len(bad) != 0 {
+			out.fail(exitFailed, problem{Code: "inspect.digest",
+				Message: fmt.Sprintf("%d blocks do not match their digests, the first at offset %d: the file is damaged", len(bad), bad[0]),
+				Fix:     "download the package again, or rebuild it with gw pack"})
+		}
+	}
 	le := binary.LittleEndian
 	var codeProfile uint32
 	for _, s := range secs {
@@ -216,6 +227,9 @@ func printInspect(w io.Writer, res *inspectResult) {
 		default:
 			fmt.Fprintln(w, "  not signed")
 		}
+	}
+	if res.SHA256 != "" {
+		fmt.Fprintf(w, "  sha256 %s\n", res.SHA256)
 	}
 	for _, s := range res.Sections {
 		state := "ok"

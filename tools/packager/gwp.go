@@ -54,7 +54,7 @@ const (
 var SectionNames = map[uint32]string{SectionCode: "code", SectionReloc: "reloc", SectionCover: "cover", SectionAssets: "assets",
 	SectionCover2x: "cover2x", SectionSignature: "signature", SectionAssetsClassic: "assets-classic",
 	SectionScreens: "screens", SectionFile: "file", SectionRecords: "records", SectionNetplay: "netplay",
-	SectionNameZh: "name-zh"}
+	SectionNameZh: "name-zh", SectionDigests: "digests"}
 
 // Flags of the screens section (GWP_SCREENS_* in gwp.h): whether the game has hd, and which native ratios it
 // has.
@@ -190,8 +190,16 @@ func Read(data []byte) (Header, []Section, error) {
 	if count > 64 || uint64(off)+uint64(count)*SectionSize > uint64(len(data)) {
 		return h, nil, errors.New("section directory is outside the file")
 	}
+	if HasDigests(data) {
+		if _, err := readDigests(data); err != nil {
+			return h, nil, err
+		}
+	}
 	var secs []Section
 	for i := uint32(0); i < count; i++ {
+		if (i > 0 || !HasDigests(data)) && le.Uint32(data[off+i*SectionSize:]) == SectionDigests {
+			return h, nil, errors.New("the digests section is not the first section")
+		}
 		d := data[off+i*SectionSize:]
 		s := Section{Type: le.Uint32(d), Profile: le.Uint32(d[4:]), Offset: le.Uint32(d[8:]), CRC: le.Uint32(d[16:]), MemSize: le.Uint32(d[20:])}
 		size := le.Uint32(d[12:])
@@ -200,6 +208,9 @@ func Read(data []byte) (Header, []Section, error) {
 		}
 		s.Data = data[s.Offset : s.Offset+size]
 		s.CRCOK = crc32.ChecksumIEEE(s.Data) == s.CRC
+		if s.Type == SectionSignature && HasDigests(data) {
+			s.CRCOK = s.CRC == 0 // always 0, so that signing changes only this section
+		}
 		secs = append(secs, s)
 	}
 	return h, secs, nil

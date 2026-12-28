@@ -472,6 +472,26 @@ uint32_t screen_density(void)
 #endif
 }
 
+void screen_ui_scale(uint32_t *num, uint32_t *den)
+{
+    *num = screen_density();
+    *den = 1;
+#if HAL_SCALED_SCREEN
+    const hal_device *dev = hal_device_info();
+    uint32_t w = dev->screen_width, h = dev->screen_height, n = w * 2u <= h * 3u ? w : h, d = w * 2u <= h * 3u ? 360u : 240u;
+    if (*num == 2u && n > 2u * d) {
+        uint32_t a = n, b = d;
+        while (b != 0) {
+            uint32_t r = a % b;
+            a = b;
+            b = r;
+        }
+        *num = n / a;
+        *den = d / a;
+    }
+#endif
+}
+
 int screen_filters(void)
 {
 #if HAL_SCALED_SCREEN
@@ -525,7 +545,7 @@ void screen_set_osd(void (*draw)(gwr_canvas *c))
 static void (*layer_draw)(gwr_canvas *c);
 static gwr_canvas layer_canvas;
 #if HAL_SCALED_SCREEN
-#define LAYER_SAVE_MAX (1920u * 4u * 200u)
+#define LAYER_SAVE_MAX (1920u * 4u * 480u) /* the tallest is 92 units, at up to 5 pixels each */
 #else
 #define LAYER_SAVE_MAX (320u * 2u * 48u) /* G&W: the results bar and the achievement badge take 22 rows
                                           * each (AHB SRAM is tight) */

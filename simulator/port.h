@@ -1,5 +1,5 @@
 /* The interface of the Host Runtime's port layer (port.c) for the entry programs: host.c runs a single game,
- * launcher.c runs the launcher. The child process of the libretro core (platforms/libretro/core.c) uses it too. */
+ * launcher.c runs the launcher. The child process of platforms/hosted/ (the libretro core) uses it too. */
 #ifndef GW_HOST_PORT_H
 #define GW_HOST_PORT_H
 
