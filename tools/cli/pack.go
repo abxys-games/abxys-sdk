@@ -210,7 +210,13 @@ func packProject(dir, device string, out *output, res *validateResult) ([]byte, 
 	if gnw {
 		header.HeapSize = v.m.heapFor("classic") // heap of the G&W version (memory.gnw_heap)
 	}
-	data, err := packager.Write(header, sections)
+	// Only modern handhelds take a package with digests. The G&W does not check signatures, and it shares the
+	// package of a classic game with them.
+	write := packager.WriteDigests
+	if v.m.Tier == "classic" || gnw {
+		write = packager.Write
+	}
+	data, err := write(header, sections)
 	if err != nil {
 		out.fail(exitInternal, problem{Code: "internal.pack", Message: err.Error()})
 		return nil, 0
