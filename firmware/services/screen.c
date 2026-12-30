@@ -190,6 +190,8 @@ static void blit_rows(void *fb, uint32_t y0, uint32_t y1)
     }
 }
 
+static void front_here(void);
+
 static void blit_scaled(void *fb)
 {
     blit_rows(fb, off_y, off_y + (uint32_t)active->height * scale);
@@ -402,6 +404,7 @@ uint32_t screen_set_mode(uint32_t mode)
     if (mode == screen_mode) {
         return mode;
     }
+    front_here();
     uint32_t w = modern_w, h = SCREEN_H, n = 1, d = 1, lw = modern_w, lh = SCREEN_H;
     uint32_t *pixels = logical;
     if (mode == GW_SCREEN_HD) {
@@ -520,6 +523,48 @@ static void swap(void)
     front = shown;
 }
 
+/* ---- A picture drawn by the GPU ----
+ * It stays there and is shown from there. As soon as something here needs the pixels, they are brought into the canvas,
+ * and from then on the picture is like any other. */
+static void (*bring)(void); /* not NULL: the newest picture of the game is on the GPU only */
+static int covered;
+#if HAL_SCALED_SCREEN
+static int gpu_shown; /* what is on the screen came from the GPU: the front buffer is older */
+
+static void pixels_here(void)
+{
+    void (*fn)(void) = bring;
+    bring = 0;
+    if (fn != 0) {
+        fn();
+    }
+}
+
+/* The front buffer is the picture on the screen again. */
+static void front_here(void)
+{
+    pixels_here();
+    if (gpu_shown) {
+        gpu_shown = 0;
+        blit_scaled(back);
+        swap();
+    }
+}
+#else
+static void pixels_here(void) {}
+static void front_here(void) {}
+#endif
+
+void screen_on_gpu(void (*fn)(void))
+{
+    bring = fn;
+}
+
+int screen_covered(void)
+{
+    return covered;
+}
+
 /* ---- Notice on top (the volume notice, apps/ui.c): drawn on the back buffer before showing, without touching the
  * canvases of the UI and the game ---- */
 static void (*osd_draw)(gwr_canvas *c);
@@ -572,6 +617,11 @@ static int scaled_rows(int32_t y0, int32_t y1)
     if (layer_bands == 4u) {
         return -1;
     }
+    if (bring != 0) {
+        pixels_here();
+        blit_scaled(back);
+    }
+    covered = 1;
     blit_rows(ui_copy, (uint32_t)y0, (uint32_t)y1);
     layer_rows[layer_bands][0] = y0;
     layer_rows[layer_bands][1] = y1;
@@ -663,6 +713,7 @@ static void draw_osd(int rewritten)
 
 void screen_redisplay(void)
 {
+    front_here();
     if (last_shown == SHOWN_GAME && scale != 0) {
         blit_scaled(back);
         draw_layer();
@@ -685,6 +736,7 @@ void screen_present_ui(void)
         screen_present();
         return;
     }
+    front_here();
     last_shown = SHOWN_UI;
     if (ui_in_ram) {
         ui_copy_to_back();
@@ -701,6 +753,7 @@ void screen_present_ui(void)
 
 void screen_overlay_begin(void)
 {
+    front_here();
     if (screen_density() != 2) {
         return;
     }
@@ -716,11 +769,22 @@ void screen_overlay_begin(void)
 void screen_present(void)
 {
     last_shown = SHOWN_GAME;
-    if (scale != 0) {
+    covered = osd_draw != 0;
+    if (covered) {
+        pixels_here();
+    }
+    if (scale != 0 && bring == 0) {
         blit_scaled(back); /* the black borders were cleared at initialization and nothing draws there since (notices
                             * are drawn in the middle of the picture and do not touch them) */
     }
-    draw_layer();
+    draw_layer(); /* may bring the picture here */
+#if HAL_SCALED_SCREEN
+    gpu_shown = bring != 0;
+    if (gpu_shown) {
+        hal_gpu_show(off_x, off_y);
+        return;
+    }
+#endif
     draw_osd(scale != 0);
     hal_display_show(back);
     swap();
@@ -733,11 +797,18 @@ void screen_present(void)
 
 const void *screen_shown(void)
 {
+    front_here();
     return front;
 }
 
 void screen_wait_frame(void)
 {
+#if HAL_SCALED_SCREEN
+    if (gpu_shown) {
+        hal_gpu_show(off_x, off_y);
+        return;
+    }
+#endif
     hal_display_show(front);
 }
 

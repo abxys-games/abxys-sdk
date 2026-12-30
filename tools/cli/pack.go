@@ -153,11 +153,15 @@ func packProject(dir, device string, out *output, res *validateResult) ([]byte, 
 		cover2x = nil // the G&W has a 1x screen and does not need the large cover
 	}
 	var sections []packager.Section
+	pauses := pausesOnWake(dir)
 	for _, name := range v.m.Targets {
 		if split && (name == "armv7em-dp") != gnw {
 			continue
 		}
 		c, t := v.code[name], deviceTargets[name]
+		if pauses {
+			c.Flags |= packager.CodePausesOnWake
+		}
 		sections = append(sections,
 			packager.Section{Type: packager.SectionCode, Profile: t.profile, Data: c.Bytes(), MemSize: uint32(len(c.Image)) + c.BSS},
 			packager.Section{Type: packager.SectionReloc, Profile: t.profile, Data: c.RelocBytes()})

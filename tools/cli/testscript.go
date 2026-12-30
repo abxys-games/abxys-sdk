@@ -31,6 +31,7 @@ import (
 //	                     then), then start from INIT
 //	menu                 open and close the system menu (GAME button): the game gets GW_EVENT_MENU_CLOSED before the
 //	                     next frame
+//	sleep                sleep and wake up (power button): the game gets GW_EVENT_RESUME before the next frame
 //	language zh-Hans     change the system language (en or zh-Hans, default en): gw_language() returns it from now on,
 //	                     also after a restart. For reference images in each language; it must be in languages in
 //	                     game.json. If the game has asked for the language, gw test runs the script again in each of its
@@ -299,7 +300,7 @@ func parseTestScript(file, src string) (script *testScript, err error) {
 			if len(c.cpu) == c.n {
 				return nil, bad("match needs at least one human seat")
 			}
-		case (c.op == "restart" || c.op == "reopen" || c.op == "menu") && len(f) == 1:
+		case (c.op == "restart" || c.op == "reopen" || c.op == "menu" || c.op == "sleep") && len(f) == 1:
 		case c.op == "powercut" && len(f) <= 2:
 			c.n = 50
 			if len(f) == 2 {
@@ -310,7 +311,7 @@ func parseTestScript(file, src string) (script *testScript, err error) {
 				c.n = v
 			}
 		default:
-			return nil, bad("cannot parse %q (commands: seed, platform, screen, press, hold, wait, expect, snapshot, restart, reopen, menu, powercut, print, watch, sheet, match, leave)", c.text)
+			return nil, bad("cannot parse %q (commands: seed, platform, screen, press, hold, wait, expect, snapshot, restart, reopen, menu, sleep, powercut, print, watch, sheet, match, leave)", c.text)
 		}
 		acted = acted || c.op == "press" || c.op == "hold" || c.op == "wait" || c.op == "match"
 		cmds = append(cmds, c)

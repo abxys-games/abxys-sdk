@@ -1,5 +1,5 @@
 /* Platformer: move left and right, jump with A, collect coins and reach the goal flag; falling into the pit ends the game.
- * States: title (START or A to begin) -> play -> win or game over (START or A to play again).
+ * States: title (START or A to begin) -> play -> win or game over (START or A to play again). START pauses.
  * Positions and speeds are 16.16 fixed point (gw_fixed) and the logic only counts frames, so the results are identical
  * on the desktop and on the device.
  * The level is drawn in assets/level.txt (a text map); collision, camera and button buffering come from the kit in the SDK.
@@ -35,6 +35,8 @@ static const gw_tilemap level = {0, COLS, ROWS, TILE, TILE, 0, TOP, 1, 0, GW_EDG
 static gw_fixed hero_x, hero_y, vel_y; /* (x, y) is the top left corner of the collision box */
 static int32_t on_ground, facing_left, walk_frames;
 static int32_t state, score, coins_total, flag_col, flag_row;
+static int32_t paused, countdown; /* countdown: frames left of the 3, 2, 1 after a pause */
+#define COUNT_STEP 30 /* frames for each of 3, 2, 1 */
 static gw_camera cam; /* for the picture only: follows the hero, no effect on gameplay */
 static int32_t k = 1; /* drawing scale: 2 in native mode, otherwise 1 (set at the start of game_render every frame) */
 
@@ -70,6 +72,7 @@ void new_game(void)
     on_ground = 1;
     facing_left = 0;
     walk_frames = 0;
+    paused = countdown = 0;
     /* The camera works in logical coordinates: the logical width is the width of the native canvas divided by 2 (all three
      * native ratios are at least as wide as the level, which is then in the middle). */
     gw_camera_init(&cam, (int32_t)gw_width() / (gw_screen_mode() == GW_SCREEN_NATIVE ? 2 : 1), ROWS * TILE, LEVEL_W, ROWS * TILE);
@@ -119,6 +122,22 @@ static void collect(void)
     }
 }
 
+/* System events. Waking from sleep shows the pause, as START does; closing the system menu goes straight back, with a
+ * countdown so that the hands are on the buttons again. */
+void game_event(gw_event ev, uint32_t arg)
+{
+    (void)arg;
+    if (state != STATE_PLAY) {
+        return;
+    }
+    if (ev == GW_EVENT_RESUME) {
+        paused = 1;
+        countdown = 0;
+    } else if (ev == GW_EVENT_MENU_CLOSED && !paused) {
+        countdown = 3 * COUNT_STEP;
+    }
+}
+
 void game_update(void)
 {
     uint32_t pressed = gw_pressed(), held = gw_held();
@@ -127,6 +146,13 @@ void game_update(void)
             new_game();
             state = STATE_PLAY;
         }
+    } else if (pressed & GW_BUTTON_START) {
+        paused = !paused; /* also during the countdown */
+        countdown = paused ? 0 : 3 * COUNT_STEP;
+    } else if (paused) {
+        /* nothing moves */
+    } else if (countdown > 0) {
+        countdown--;
     } else {
         gw_fixed vel_x = 0;
         if (held & GW_BUTTON_LEFT) {
@@ -153,6 +179,8 @@ void game_update(void)
     gw_export_int("y", gw_fx_floor(hero_y));
     gw_export_int("on_ground", on_ground);
     gw_export_int("score", score);
+    gw_export_int("paused", paused);
+    gw_export_int("countdown", countdown);
 }
 
 enum { TILE_GROUND = 1, TILE_BRICK = 2 };
@@ -286,6 +314,10 @@ void game_render(void)
     gw_text_draw d = gw_text_draw_new(GW_FX(6) * k, GW_FX(0.5) * k, GW_WHITE);
     snprintf(line, sizeof(line), "Coins %d / %d", (int)score, (int)coins_total);
     gw_text_ex(ui, line, &d);
+    if (paused || countdown > 0) {
+        snprintf(line, sizeof(line), "%d", (int)((countdown + COUNT_STEP - 1) / COUNT_STEP));
+        text_center(title_font, (int32_t)gw_width() / 2, 60 * k, paused ? "Paused" : line, GW_WHITE);
+    }
     const char *title = state == STATE_TITLE ? "Platformer" : state == STATE_WIN ? "You made it!" : state == STATE_OVER ? "Game over" : 0;
     if (title != 0) {
         gw_color c = state == STATE_WIN ? GW_RGB(0xFF, 0xE0, 0x50) : state == STATE_OVER ? GW_RGB(0xFF, 0x6A, 0x5C) : GW_WHITE;

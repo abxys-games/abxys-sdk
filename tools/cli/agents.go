@@ -34,7 +34,7 @@ var drawCosts = map[string]string{
 		"clearing (`gw_clear`) 0.25 per pixel; rectangles (`gw_fill_rect`) 1, also when translucent; hd images (`@2x` PNGs) at their original size 2, " +
 		"also when blended; hd canvases at their original size 0.25, blended or with a color key 1, so draw a background that doesn't move into a " +
 		"canvas and draw that; images that are flipped, tinted, scaled or rotated 2, blended 6, rotated ones by their bounding box, with smooth scaling " +
-		"(`GW_DRAW_SMOOTH`) 7, blended 12; shapes (`gw_fill_shape`) 4 per pixel of their bounding box, 6 with a gradient, soft edge or border; smooth " +
+		"(`GW_DRAW_SMOOTH`) 7, blended 12; an image or canvas lit with a normal map (`gw_image_lit`) half a unit more per pixel and another half for every light (a lamp counts only where it reaches); shapes (`gw_fill_shape`) 4 per pixel of their bounding box, 6 with a gradient, soft edge or border; smooth " +
 		"text 2 per pixel of each character's box, and far more with an outline: 4 times as much for an outline 1 physical pixel wide, 6 times for 2, " +
 		"10 times for 4, so outline only titles and a few numbers, and use an image for anything wide. Use clearing and rectangles for large areas, and " +
 		"shapes where rounded corners and curves can be seen: the bounding box of a diagonal line across the screen, or of a circle that fills it, is the whole screen.",

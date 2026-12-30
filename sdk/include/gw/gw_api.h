@@ -83,6 +83,10 @@ typedef uint32_t gw_event;
  * A source (an HD canvas) with a scale greater than 1 is always sampled at physical pixels. */
 #define GW_DRAW_SUBPIXEL (1u << 4)
 #define GW_DRAW_SMOOTH   (1u << 5)
+/* ABI 2.20: lamps shine on the whole image from where they are seen from its middle, instead of from each pixel. This is
+ * cheaper, and only this way (and with lights that are directions) do shiny surfaces get highlights. For characters and
+ * objects; leave it out for the ground. */
+#define GW_DRAW_LIT_WHOLE (1u << 6)
 #define GW_COLOR_KEY  ((gw_color)0xFF00FF) /* Magenta: the color treated as transparent in canvases and pixel blocks (on
                                             * classic profile canvases the values are compared after truncation to
                                             * RGB565) */
@@ -125,6 +129,19 @@ typedef struct gw_image_info {
     uint16_t reserved;
 } gw_image_info;
 
+/* ABI 2.20: one light for normal and lights of gw_image_draw. x, y, z and radius are 16.16.
+ * With a radius it is a lamp: x and y are its position in the coordinates of the target, like the position of the image,
+ * z is how high it hangs above the picture (counted as at least a quarter of the radius and at most the radius), and it fades
+ * out to nothing at the radius (at most 2000 logical pixels).
+ * Without a radius it is a direction, the same everywhere: (x, y, z) points from the picture to the light, x to the right,
+ * y down, z towards the player; only the ratio counts. */
+typedef struct gw_light {
+    gw_fixed x, y, z, radius;
+    gw_color color;
+    uint32_t strength; /* 256 is the color as it is, 0 is off; the result is limited to white */
+} gw_light;
+#define GW_LIGHTS_MAX 8u
+
 /* Parameters of draw_image_ex. With everything 0 except size, x and y, it draws the whole frame, like draw_image.
  * How it is drawn: the block src is taken out of the frame and flipped according to flags; the point (origin_x,
  * origin_y) of the block is placed at (x, y) on the screen, and the block is first scaled around that point, then
@@ -143,7 +160,19 @@ typedef struct gw_image_draw {
                                  * clockwise on the screen (y points down) */
     uint32_t flags;             /* GW_FLIP_X, GW_FLIP_Y, GW_DRAW_* */
     gw_color tint;              /* The color for GW_DRAW_TINT */
+    /* ABI 2.20: light the image with its normal map; older systems leave this out and draw it as it is. The picture itself
+     * is what it looks like without these lights, and every light adds to it.
+     * normal has the same size and frames as what is drawn: an HD image for draw_image_ex, an HD canvas for draw_canvas
+     * (draw_pixels has none). In its pixels, red, green and blue are the direction the surface faces: 128 + 127 times x
+     * (right), y (down) and z (towards the player), so 0x8080FF is flat. Alpha is how shiny it is: 128 is matte, 255 is
+     * polished metal, 0 is not lit at all; canvases have no alpha and are matte.
+     * Ignored on the classic profile, with GW_DRAW_TINT, and when normal does not fit the image. */
+    gw_handle normal;
+    const gw_light *lights;
+    uint32_t light_count;       /* At most GW_LIGHTS_MAX, further ones are ignored */
 } gw_image_draw;
+/* The size of gw_image_draw before ABI 2.20: the least that is accepted. */
+#define GW_IMAGE_DRAW_LEAST offsetof(gw_image_draw, normal)
 
 /* ---- Screen modes (ABI 2.1, docs/sdk-and-abi.md) ----
  * A game declares in "screens" in game.json which layers it provides. The system uses the highest layer that works on
@@ -355,8 +384,8 @@ typedef struct gw_gfx_api {
     /* ---- ABI 2.1: HD drawing ---- */
     /* HD off-screen canvas: the logical size is width x height, and the scale is that of the layer above pixel
      * (GW_INFO_SCALE). If the scale is greater than 1, it can have at most 853 x 480 logical pixels in total.
-     * On the modern profile it does not use the game's heap but a separate 32 MB of system memory, more on screens with a larger
-     * scale (returns 0 if there is not enough left); on the classic profile (always the case on G&W) it is allocated from the game's heap, like
+     * On the modern profile it does not use the game's heap but HD memory, 128 MB or more of system memory
+     * (GW_INFO_HD_MEMORY; returns 0 if there is not enough left); on the classic profile (always the case on G&W) it is allocated from the game's heap, like
      * canvas_create.
      * What is drawn into it is stored at physical pixels; drawing it onto another target samples at physical pixels
      * (see GW_DRAW_SMOOTH). Use it for off-screen compositing and bloom. */
@@ -576,6 +605,16 @@ typedef struct gw_layout {
     const gw_key *keys; /* key_count entries */
 } gw_layout;
 
+/* ABI 2.21: the effects of a game, generated from "effects" in game.json. The unit is 1/256 of a layer; one layer is the draw
+ * cost of filling the whole picture once with an opaque color, so the numbers hold for every resolution. */
+#define GW_EFFECTS_MAX 16u
+typedef struct gw_effect_list {
+    uint32_t size;        /* sizeof(gw_effect_list) */
+    uint32_t base;        /* the most expensive frame with all effects off */
+    uint32_t count;       /* at most GW_EFFECTS_MAX */
+    const uint32_t *cost; /* what each one adds to its most expensive frame, the most important effect first */
+} gw_effect_list;
+
 typedef struct gw_sys_api {
     uint32_t size;
     void (*request_exit)(void);
@@ -600,6 +639,11 @@ typedef struct gw_sys_api {
     /* ABI 2.4: the name printed on the key that opens the system menu (volume, brightness, exit): "GAME" on G&W, "MENU"
      * on RG34XX, "L3" on the libretro core. Use it in the hints of the game instead of a fixed name. */
     const char *(*menu_key)(void);
+    /* ABI 2.21: whether effect number i of the list is on here (1 or 0). Use gw_effect_on (effects.h, which gw generates
+     * from "effects" in game.json). The system hands out the draw budget of this device, the most important effect first.
+     * While the game runs, effects are only ever turned off, when frames take too long; always 0 on the classic profile. It
+     * may only decide what is drawn or played and must not affect game logic. */
+    int32_t (*effect_on)(const gw_effect_list *list, uint32_t i);
 } gw_sys_api;
 
 /* Effect level: 1 is basic (MCU handhelds), 2 is enhanced (Linux handhelds), and later devices may be higher; test it
@@ -647,6 +691,12 @@ typedef struct gw_sys_api {
 #define GW_ONLINE_UNBOUND 2u /* The handheld is not linked to an account yet (online play needs a name and win/loss
                               * results) */
 #define GW_ONLINE_OFFLINE 3u /* Not connected to the network now */
+/* ABI 2.19: how many bytes of HD memory the game has for HD images, HD canvases and smooth text; 0 on the classic
+ * profile, which keeps them in the heap. At least 128 MB on every device, more on screens with a larger scale and on machines
+ * with more memory. gw test checks with the least, so a game that keeps to that works everywhere; use this to load more or
+ * finer images where there is room. HD images released with assets->close stay in it until the space is needed. It may only
+ * decide what is drawn and must not affect game logic. */
+#define GW_INFO_HD_MEMORY 10u
 
 typedef struct gw_debug_api {
     uint32_t size;
@@ -803,7 +853,8 @@ int32_t gw_main(const gw_api *api, gw_event ev, uint32_t arg);
 
 GW_STATIC_ASSERT(sizeof(gw_rect) == 8, "gw_rect layout");
 GW_STATIC_ASSERT(sizeof(gw_image_info) == 8, "gw_image_info layout");
-GW_STATIC_ASSERT(sizeof(gw_image_draw) == 44, "gw_image_draw layout");
+GW_STATIC_ASSERT(GW_IMAGE_DRAW_LEAST == 44, "gw_image_draw layout before ABI 2.20");
+GW_STATIC_ASSERT(sizeof(gw_light) == 24, "gw_light layout");
 GW_STATIC_ASSERT(sizeof(gw_sfx) == 28, "gw_sfx layout");
 GW_STATIC_ASSERT(sizeof(gw_music) == 16, "gw_music layout");
 GW_STATIC_ASSERT(sizeof(gw_shape) == 72, "gw_shape layout");
@@ -827,7 +878,8 @@ GW_STATIC_ASSERT(sizeof(gw_assets_api) == 24, "gw_assets_api layout");
 GW_STATIC_ASSERT(sizeof(gw_storage_api) == 12, "gw_storage_api layout");
 GW_STATIC_ASSERT(sizeof(gw_time_api) == 16, "gw_time_api layout");
 GW_STATIC_ASSERT(sizeof(gw_mem_api) == 16, "gw_mem_api layout");
-GW_STATIC_ASSERT(sizeof(gw_sys_api) == 36, "gw_sys_api layout");
+GW_STATIC_ASSERT(sizeof(gw_effect_list) == 16, "gw_effect_list layout");
+GW_STATIC_ASSERT(sizeof(gw_sys_api) == 40, "gw_sys_api layout");
 GW_STATIC_ASSERT(sizeof(gw_key) == 20, "gw_key layout");
 GW_STATIC_ASSERT(sizeof(gw_layout) == 24, "gw_layout layout");
 GW_STATIC_ASSERT(sizeof(gw_debug_api) == 16, "gw_debug_api layout");

@@ -1,0 +1,13 @@
+# START pauses and resumes; waking from sleep shows the pause too
+wait 1
+press start
+expect paused == 1
+hold right 10
+expect x == 112
+snapshot paused
+press start
+hold right 10
+expect x == 132
+sleep
+wait 1
+expect paused == 1

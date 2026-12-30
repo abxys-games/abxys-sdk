@@ -43,6 +43,10 @@ int loader_policy(const char *path, char *reason, uint32_t cap);
  * nothing to say (the default). The reason above is English and only goes to the log. */
 const char *loader_policy_text(void);
 
+/* Flags in reserved[1] of gwp_code, written by gw pack; systems that do not know them ignore them. */
+#define LOADER_CODE_PAUSES_ON_WAKE (1u << 0) /* the game handles GW_EVENT_RESUME: it shows its own pause, so the system
+                                              * menu need not stop it (HAL_KEY_AWAY) */
+
 typedef struct loaded_game {
     gwp_header header;
     uintptr_t base;         /* the load base */
@@ -62,6 +66,7 @@ typedef struct loaded_game {
     uint32_t records_offset; /* where the records section is in the file (read by runtime/records.c); both fields
                               * are 0 when there is none */
     uint32_t records_size;
+    uint32_t code_flags;    /* LOADER_CODE_* */
     char reason[80];        /* on failure, the reason for the log: one line of English */
 } loaded_game;
 

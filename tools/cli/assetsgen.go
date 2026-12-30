@@ -42,6 +42,14 @@ func prepareAssets(dir string, srcs []string) (string, *problem) {
 			return "", &problem{Code: "internal.io", Message: err.Error()}
 		}
 	}
+	if m.Effects != nil {
+		path, text := filepath.Join(gen, "effects.h"), []byte(m.Effects.header())
+		if old, err := os.ReadFile(path); err != nil || !bytes.Equal(old, text) {
+			if err := os.WriteFile(path, text, 0o644); err != nil {
+				return "", &problem{Code: "internal.io", Message: err.Error()}
+			}
+		}
+	}
 	linkSDKHeaders(dir)
 	names := map[string]bool{}
 	for _, a := range list {
@@ -89,6 +97,19 @@ func assetScanSources(dir string, extra []string) []string {
 		return nil
 	})
 	return append(out, extra...)
+}
+
+var cComment = regexp.MustCompile(`(?s)/\*.*?\*/|//[^\n]*`)
+
+// pausesOnWake tells whether the game handles GW_EVENT_RESUME: every game must show its own pause after waking from
+// sleep. gw pack notes it in the package (packager.CodePausesOnWake), and gw test reminds of it when it is missing.
+func pausesOnWake(dir string) bool {
+	for _, f := range assetScanSources(dir, nil) {
+		if src, err := os.ReadFile(f); err == nil && bytes.Contains(cComment.ReplaceAll(src, nil), []byte("GW_EVENT_RESUME")) {
+			return true
+		}
+	}
+	return false
 }
 
 // linkSDKHeaders makes build/sdk-include a symbolic link to the SDK headers that come with this gw, so that

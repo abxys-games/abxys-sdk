@@ -10,6 +10,7 @@
 
 #include "gw_save.h"
 #include "hal/hal.h"
+#include "hd_memory.h"
 #include "runtime/api.h"
 #include "runtime/heap.h"
 #include "runtime/loader.h"
@@ -17,6 +18,7 @@
 #include "services/log.h"
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,6 +59,8 @@ static const char *mount_prefix[MOUNTS], *mount_dir[MOUNTS];
 #include "apps/game.h"
 #include "apps/shell.h"
 #include "apps/ui.h"
+#include "parallel.h"
+static uint32_t draw_threads = 1; /* --draw-threads */
 #include "sandbox.h"
 #else
 #define sandbox_active() 0
@@ -130,10 +134,28 @@ int port_option(const char *name, const char *value)
         device.draw_budget = (uint32_t)strtoul(value, NULL, 0);
         return 1;
     }
+    if (strcmp(name, "--hd-memory") == 0 && strtoul(value, NULL, 0) >= 1 && strtoul(value, NULL, 0) <= HAL_HD_MEMORY_MAX >> 20) {
+        device.hd_memory_share = (uint32_t)strtoul(value, NULL, 0) << 20;
+        return 1;
+    }
+    if (strcmp(name, "--live-budget") == 0) {
+        device.live_budget = strcmp(value, "on") == 0;
+        return 1;
+    }
+    if (strcmp(name, "--effects-on") == 0) { /* gw test: exactly these effects of the game, as bits in hexadecimal */
+        device.effects_fixed = EFFECTS_FIXED | (uint32_t)strtoul(value, NULL, 16);
+        return 1;
+    }
     if (strcmp(name, "--effects") == 0 && strtoul(value, NULL, 0) >= 1 && strtoul(value, NULL, 0) <= 255) {
         device.effects = (uint8_t)strtoul(value, NULL, 0);
         return 1;
     }
+#if !HAL_STATIC_GAME
+    if (strcmp(name, "--draw-threads") == 0) { /* "auto": as many as suit this machine */
+        draw_threads = strcmp(value, "auto") == 0 ? 0u : (uint32_t)strtoul(value, NULL, 10);
+        return 1;
+    }
+#endif
     if (strcmp(name, "--language") == 0) { /* the language given by the platform (a BCP 47 short code): there is no
                                             * Language in the settings; unknown codes count as English */
         device.language = (uint8_t)(1u + (strcmp(value, "zh-Hans") == 0 ? GW_LANG_ZH_HANS : GW_LANG_EN));
@@ -263,6 +285,7 @@ void port_init(port_shared *shared, const char *card, const char *save_dir, int 
     }
     device.game_area = mem + offset;
 #endif
+    hd_memory_reserve(&device);
     card_root = card;
     saves_dir = save_dir != NULL ? save_dir : ".";
     log_frames = frame_prefix;
@@ -365,6 +388,48 @@ uint32_t hal_cycles(void) { return 0; }
 
 /* The real monotonic clock (not the virtual one): only used to report the time per frame on the desktop; it
  * does not affect results. */
+/* Drawing in bands (runtime/draw.h). GWGO_DRAW_BANDS and GWGO_DRAW_THREADS are for tests. */
+static uint32_t env_number(const char *name)
+{
+    const char *env = getenv(name);
+    return env != NULL ? (uint32_t)strtoul(env, NULL, 10) : 0u;
+}
+#if HAL_STATIC_GAME
+uint32_t hal_draw_bands(void)
+{
+    static int asked;
+    static uint32_t bands;
+    if (!asked) {
+        bands = env_number("GWGO_DRAW_BANDS");
+        asked = 1;
+    }
+    return bands;
+}
+void hal_draw_run(void (*fn)(uint32_t band), uint32_t bands)
+{
+    for (uint32_t i = 0; i < bands; i++) {
+        fn(i);
+    }
+}
+#else
+static uint32_t draw_threads_start(void)
+{
+    static uint32_t want;
+    if (want == 0) {
+        want = env_number("GWGO_DRAW_THREADS");
+        want = want != 0 ? want : draw_threads != 0 ? draw_threads : parallel_threads();
+    }
+    return want < 2u ? 1u : parallel_start(want);
+}
+uint32_t hal_draw_bands(void)
+{
+    /* Two bands per thread: the cores may differ in speed, and a fast one then takes more of them. */
+    const uint32_t threads = draw_threads_start();
+    return threads < 2u ? 0u : threads * 2u;
+}
+void hal_draw_run(void (*fn)(uint32_t band), uint32_t bands) { parallel_run(fn, bands); }
+#endif
+
 uint32_t hal_micros(void)
 {
     struct timespec t;
@@ -473,12 +538,62 @@ int hal_display_on(const void *fb)
 void hal_display_idle(int (*fn)(void)) { (void)fn; } /* reading files takes no time on the desktop, so the
                                                       * per-frame fallback is enough */
 
+/* For tests: with GWGO_PICTURES=file, each process appends one line at its end: how many frames it showed and a hash of
+ * all their pixels, in order. Two runs show the same pictures when their files are equal (tests/cli/check-draw.sh). */
+static uint64_t pictures_hash = 0xCBF29CE484222325ull;
+static uint32_t pictures;
+static void pictures_write(void)
+{
+    char line[64];
+    int fd = open(getenv("GWGO_PICTURES"), O_WRONLY | O_CREAT | O_APPEND, 0644);
+    int n = snprintf(line, sizeof(line), "%u %016llx\n", (unsigned)pictures, (unsigned long long)pictures_hash);
+    if (fd < 0 || write(fd, line, (size_t)n) != n) {
+        perror("GWGO_PICTURES");
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+}
+static void pictures_add(const uint32_t *p)
+{
+    static int on = -1;
+    if (on < 0) {
+        on = getenv("GWGO_PICTURES") != NULL && atexit(pictures_write) == 0;
+    }
+    if (on == 0) {
+        return;
+    }
+    for (size_t i = 0, n = (size_t)device.screen_width * device.screen_height; i < n; i++) {
+        pictures_hash = (pictures_hash ^ p[i]) * 0x100000001B3ull;
+    }
+    pictures++;
+}
+
 void hal_display_show(const void *fb)
 {
     shown = fb;
+    pictures_add(fb);
     show_count++;
     advance(FRAME_US);
 }
+
+static const port_gpu *gpu_port;
+void port_gpu_from(const port_gpu *gpu) { gpu_port = gpu; }
+struct gwr_gpu_frame *hal_gpu(uint32_t *life)
+{
+    *life = 0;
+    return gpu_port != NULL ? gpu_port->frame(life) : NULL;
+}
+int hal_gpu_run(void) { return gpu_port != NULL ? gpu_port->run() : -1; }
+void hal_gpu_show(uint32_t x, uint32_t y)
+{
+    if (gpu_port != NULL) {
+        gpu_port->show(x, y);
+    }
+    show_count++;
+    advance(FRAME_US);
+}
+hal_gpu_result hal_gpu_done(void) { return gpu_port != NULL ? gpu_port->done() : (hal_gpu_result){0, 0, 0}; }
 
 /* Audio output: not played in real time; after each frame, that frame's samples are taken from the mixer. */
 int hal_audio_start(uint32_t rate_hz, hal_audio_fill_fn fill)
@@ -842,6 +957,11 @@ int hal_sandbox_start(const char *path, const char *id)
 int hal_sandbox_lock(void) { return -1; }
 int hal_sandbox_active(void) { return 0; }
 uint32_t hal_sandbox_seconds(void) { return 0; }
+hal_run_times *hal_run_times_shared(void)
+{
+    static hal_run_times own;
+    return &own;
+}
 #else
 enum { ASK_SLEEP };
 static char sandbox_path[192];
@@ -877,6 +997,12 @@ __attribute__((noreturn)) static void sandbox_ended(int status, const void *shar
 int hal_sandbox_supported(void) { return sandbox_supported(); }
 int hal_sandbox_active(void) { return sandbox_active(); }
 uint32_t hal_sandbox_seconds(void) { return sandbox_seconds(); }
+hal_run_times *hal_run_times_shared(void)
+{
+    static hal_run_times own; /* games that do not run in the sandbox */
+    void *shared = sandbox_shared();
+    return shared != NULL ? shared : &own;
+}
 int hal_sandbox_judge(int (*fn)(const char *path, char *reason, uint32_t cap), const char *path, char *reason, uint32_t cap)
 {
     return sandbox_judge(fn, path, reason, cap);
@@ -895,7 +1021,8 @@ int hal_sandbox_start(const char *path, const char *id)
 int hal_sandbox_lock(void)
 {
     /* The game area was writable and executable: remove execute first; after the code is loaded only the instructions
-     * are executable (hal_code_ready). */
+     * are executable (hal_code_ready). No threads can be started once the sandbox is locked. */
+    (void)draw_threads_start();
     return mprotect(device.game_area, device.game_area_size, PROT_READ | PROT_WRITE) == 0 ? sandbox_lock(NULL, 0, NULL, 0) : -1;
 }
 #endif

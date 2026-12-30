@@ -5,6 +5,8 @@
 
 #include <stdint.h>
 
+#include "hal/hal.h"
+
 #define PORT_SCRIPT_MAX 64u
 
 /* State kept across a "restart". launcher.c puts it in memory shared by the parent and child processes; host.c does
@@ -69,6 +71,14 @@ const uint32_t *port_shown(void);
 uint32_t port_show_count(void);
 /* Calls fn each time the virtual clock has advanced (launcher.c uses it to notice that the UI is idle). */
 void port_on_tick(void (*fn)(void));
+/* A GPU: hal_gpu and the others are passed on to these. show is called before the clock advances. NULL: there is none. */
+typedef struct port_gpu {
+    struct gwr_gpu_frame *(*frame)(uint32_t *life);
+    int (*run)(void);
+    void (*show)(uint32_t x, uint32_t y);
+    hal_gpu_result (*done)(void);
+} port_gpu;
+void port_gpu_from(const port_gpu *gpu);
 /* Calls fn on restart, power off and return to another system (it does not return): kind is PORT_RESTART,
  * PORT_POWER_OFF or PORT_EXIT. */
 enum { PORT_RESTART = 80, PORT_POWER_OFF = 81, PORT_EXIT = 82 };

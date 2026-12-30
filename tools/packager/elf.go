@@ -18,6 +18,7 @@ type Code struct {
 	InitArray uint32   // offset of .init_array
 	InitCount uint32   // number of entries in .init_array
 	Text      uint32   // this many bytes at the beginning are instructions, the rest is data
+	Flags     uint32   // CodePausesOnWake
 	Relocs    []uint32 // offsets of the words that need the load address added (32-bit for armv7em-dp, 64-bit for aarch64), in ascending order
 
 	BadRelocs []BadReloc // absolute relocations that are not supported
@@ -197,6 +198,10 @@ func Convert(path string) (*Code, error) {
 	return c, nil
 }
 
+// CodePausesOnWake (LOADER_CODE_PAUSES_ON_WAKE in firmware/runtime/loader.h): the game handles GW_EVENT_RESUME and
+// shows its own pause after waking.
+const CodePausesOnWake = 1
+
 // Bytes returns the content of the code section: the gwp_code description followed by the code and data.
 func (c *Code) Bytes() []byte {
 	out := make([]byte, 32, 32+len(c.Image))
@@ -207,6 +212,7 @@ func (c *Code) Bytes() []byte {
 	le.PutUint32(out[12:], c.InitArray)
 	le.PutUint32(out[16:], c.InitCount)
 	le.PutUint32(out[20:], c.Text)
+	le.PutUint32(out[24:], c.Flags)
 	return append(out, c.Image...)
 }
 

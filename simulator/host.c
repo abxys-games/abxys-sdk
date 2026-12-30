@@ -242,8 +242,15 @@ int host_write_frame(const char *path)
 
 /* ---- Headless mode ---- */
 
+/* --draw-log: the draw cost of every frame, 4 bytes each (gw test compares the runs with and without an effect). */
+static FILE *draw_log;
+
 static void record_frame(void)
 {
+    if (draw_log != NULL) {
+        const uint32_t cost = api_draw_last();
+        fwrite(&cost, sizeof(cost), 1, draw_log);
+    }
     if (rec_video == NULL) {
         return;
     }
@@ -424,8 +431,9 @@ static int headless(void)
             api_peaks(&p);
             fprintf(reply, "stats %u %u %u %u %u\n", (unsigned)p.draw, (unsigned)p.draw_frame, (unsigned)p.draw_budget,
                     (unsigned)p.heap, (unsigned)p.heap_size);
+            fprintf(reply, "effects %x %u\n", (unsigned)p.effects_on, (unsigned)p.pixels);
             if (p.hd != 0) {
-                fprintf(reply, "hd %u %u\n", (unsigned)p.hd, (unsigned)p.hd_size);
+                fprintf(reply, "hd %u %u %u\n", (unsigned)p.hd, (unsigned)p.hd_size, (unsigned)p.hd_reads);
             }
             const api_draw_part *part = api_draw_parts();
             for (uint32_t i = 0; i < API_DRAW_PARTS && part[i].calls != 0; i++) {
@@ -498,6 +506,12 @@ int main(int argc, char **argv)
             c.assets = v;
         } else if (strcmp(a, "--records") == 0) {
             c.records = v;
+        } else if (strcmp(a, "--draw-log") == 0) {
+            draw_log = fopen(v, "ab"); /* appended to, so that it goes on when gw test starts the game again */
+            if (draw_log == NULL) {
+                fprintf(stderr, "cannot write %s\n", v);
+                return 2;
+            }
         } else if (strcmp(a, "--match") == 0) {
             static gw_match m;
             uint8_t *b = (uint8_t *)&m;

@@ -177,7 +177,7 @@ static inline uint32_t gw_image_frames(gw_handle image)
  * The fields are described at gw_image_draw in gw_api.h. */
 static inline gw_image_draw gw_image_draw_at(int32_t x, int32_t y)
 {
-    gw_image_draw d = {sizeof(gw_image_draw), x, y, {0, 0, 0, 0}, 0, 0, 0, 0, 0, 0, 0};
+    gw_image_draw d = {sizeof(gw_image_draw), x, y, {0, 0, 0, 0}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; /* C++ too: no field names */
     return d;
 }
 static inline void gw_image_ex(gw_handle image, uint32_t frame, const gw_image_draw *draw)
@@ -199,6 +199,18 @@ static inline void gw_image_part(gw_handle image, uint32_t frame, int32_t sx, in
 {
     gw_image_draw d = gw_image_draw_at(x, y);
     d.src = gw_make_rect(sx, sy, sw, sh);
+    gw->gfx->draw_image_ex(image, frame, &d);
+}
+/* ABI 2.20: draw the image lit by count lights, with its normal map (docs at gw_image_draw and gw_light in gw_api.h). Add
+ * GW_DRAW_LIT_WHOLE to flags for characters and objects. Older systems draw it without the lights. */
+static inline void gw_image_lit(gw_handle image, gw_handle normal, uint32_t frame, int32_t x, int32_t y, uint32_t flags,
+                                const gw_light *lights, uint32_t count)
+{
+    gw_image_draw d = gw_image_draw_at(x, y);
+    d.flags = flags;
+    d.normal = normal;
+    d.lights = lights;
+    d.light_count = count;
     gw->gfx->draw_image_ex(image, frame, &d);
 }
 /* Rotate and scale around the center of the image, with the center drawn at (cx, cy). For angle, 4096 is a full turn,

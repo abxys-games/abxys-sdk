@@ -59,6 +59,8 @@ type manifest struct {
 	// Online modes (netplay.go): written to the online section of the game package and used for matchmaking.
 	// ABXYS tags the game as playable online based on them.
 	Netplay *netplay `json:"netplay"`
+	// Effects that the system may leave out on slower devices (effects.go).
+	Effects *effects `json:"effects"`
 
 	heap, stack uint32
 	gnwHeap     uint32 // memory.gnw_heap, 0 if omitted
@@ -222,6 +224,14 @@ func loadManifest(dir string) (*manifest, *problem) {
 	}
 	if m.Netplay != nil {
 		if e := m.Netplay.check(); e != "" {
+			return nil, bad(e)
+		}
+	}
+	if m.Effects != nil {
+		if m.Tier != "modern" {
+			return nil, bad("effects: only for modern-tier games; on the classic profile use gw_effects()")
+		}
+		if e := m.Effects.check(); e != "" {
 			return nil, bad(e)
 		}
 	}

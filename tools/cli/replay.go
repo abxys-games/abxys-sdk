@@ -33,8 +33,9 @@ const (
 	gwrEvents          = 2
 	gwrMatch           = 8
 	gwrMaxEvents       = 64
-	gwMatchSize        = 344        // sizeof(gw_match), sdk/include/gw/gw_api.h
-	gwEventMenuClosed  = 9          // sdk/include/gw/gw_api.h
+	gwMatchSize        = 344 // sizeof(gw_match), sdk/include/gw/gw_api.h
+	gwEventResume      = 5   // sdk/include/gw/gw_api.h
+	gwEventMenuClosed  = 9
 	gwSaveMagic        = 0x56535747 // sdk/src/core/gw_save.h
 )
 

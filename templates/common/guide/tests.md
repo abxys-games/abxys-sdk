@@ -51,6 +51,7 @@ reopen               # quit normally and start again: GW_EVENT_EXIT_REQUESTED fi
 language zh-Hans     # change the system language (it must be in languages in game.json); gw_language() returns it from
                      # then on, also after a restart; for reference images in each language
 menu                 # open and close the system menu: GW_EVENT_MENU_CLOSED arrives before the next frame
+sleep                # the handheld sleeps and wakes up: GW_EVENT_RESUME arrives before the next frame
 powercut             # the power fails in the middle of the next save, then the game restarts (checks that saves survive).
                      # Put it before the step that saves; if the game saves on exit, follow it with reopen
 print x y            # write the current exported values to the report (all of them if no name is given)

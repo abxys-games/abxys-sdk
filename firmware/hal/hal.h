@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "gw/gw_api.h"
+#define HAL_HD_MEMORY_MAX (1024u * 1024u * 1024u)
 /* Compile-time parameters, one set per port layer:
  *   HAL_BULK_BSS: where to place large blocks of system data (asset directory, music queue); written before the
  *     variable definition. Platforms that need no special placement define it as empty.
@@ -83,12 +84,24 @@ typedef struct hal_device {
                                            * (docs/launcher.md) */
     uint32_t draw_budget;                 /* Draw budget per frame at 60 frames per second (for the unit of the draw
                                            * cost see sdk/src/core/gw_render.h) */
+    uint8_t live_budget;                  /* 1 means draw_budget was measured on this machine (platforms/hosted/speed.c)
+                                           * and goes down when frames take too long (runtime/pace.h) */
+    uint32_t effects_fixed;               /* 0: the budget decides which effects of a game are on (runtime/effects.h).
+                                           * Otherwise EFFECTS_FIXED and one bit for each one that is on (gw test) */
+#define EFFECTS_FIXED (1u << 31)
     uint8_t draw_costs;                   /* Which set of weights is used to count the draw cost (GWR_COSTS_*,
                                            * draw_costs in the device description file) */
     uint8_t *game_area;                   /* Game area: holds the code, data, BSS and heap of the game; while the
                                            * launcher runs, it borrows this area for the game library */
     uint32_t game_area_size;
     uint32_t game_stack_max;              /* Upper limit of the game's stack */
+    /* HD memory (runtime/api.c), only where HAL_SCALED_SCREEN is 1. hd_memory_max bytes of addresses are set aside at
+     * hd_memory, HAL_HD_MEMORY_MAX if possible; pages never written take no memory. hd_memory_share is how much of the memory
+     * of this machine a game may fill, about a quarter; a game always gets at least what its screen needs, so 0 (the
+     * desktop, where gw test checks that games fit) means just that. */
+    uint8_t *hd_memory;
+    uint32_t hd_memory_max;
+    uint32_t hd_memory_share;
     const char *id;                       /* id in the device description (sys->device in gw_api.h), e.g. "rg34xx" */
     const char *model, *player;           /* What /system/handheld.json calls this device and this kind of gwgo
                                            * (docs/device-api.md); NULL means id and "gwgo" */
@@ -171,7 +184,8 @@ enum {
                                   * passed to the game; devices without volume keys never report them */
     HAL_KEY_VOL_DOWN = 1u << 19,
     HAL_KEY_AWAY = 1u << 20,     /* The player has gone elsewhere (gwgo runs inside another system, which has put it in
-                                  * the background): a game stops at the system menu; does nothing anywhere else, and
+                                  * the background), held until the player is back: a game stops at the system menu, or where
+                                  * it is when it pauses by itself on waking up; does nothing anywhere else, and
                                   * unlike HAL_KEY_MENU it never closes a menu */
 };
 #define HAL_KEY_GAME_MASK 0xFFFFu
@@ -194,6 +208,28 @@ uint32_t hal_cycles(void);
 /* Monotonic microseconds (wraps around; only for the difference over a short time), used to measure the time each frame
  * takes. */
 uint32_t hal_micros(void);
+#if HAL_SCALED_SCREEN
+/* Into how many bands the drawing of a frame is split (runtime/draw.h); 0: the game draws directly. Asked every frame. */
+uint32_t hal_draw_bands(void);
+/* Calls fn once for each band and returns when all are done; the calls may come from several threads at the same time. */
+void hal_draw_run(void (*fn)(uint32_t band), uint32_t bands);
+
+/* A GPU that carries out instructions (gw_gpu.h), possibly in another process. They are put into the frame returned here;
+ * NULL: there is none. life is different each time everything on the GPU has been lost. Asked every frame. */
+struct gwr_gpu_frame *hal_gpu(uint32_t *life);
+/* Carry out what is in the frame, and wait until that is done. 0, or -1 if it could not be done. */
+int hal_gpu_run(void);
+/* Like hal_display_show, but shows the screen that the GPU has drawn, with its top left corner at (x, y) and black around
+ * it. Before that, what is in the frame is carried out (once, however often it is shown). */
+void hal_gpu_show(uint32_t x, uint32_t y);
+/* What became of the last frame handed over by hal_gpu_show; each one is reported once. */
+typedef struct {
+    int state;       /* 0: none was handed over since the last call; 1: carried out; -1: could not be */
+    int late;        /* the GPU had not even finished the frame before it by then */
+    uint32_t micros; /* what it took the CPU to pass it on */
+} hal_gpu_result;
+hal_gpu_result hal_gpu_done(void);
+#endif
 /* Call fn once after ms milliseconds, a safety net for operations of the game that have a time limit; cancels if fn is
  * NULL.
  * fn runs in a callback of the platform (an interrupt on G&W), where the file interface must not be used. */
@@ -338,6 +374,19 @@ int hal_sandbox_lock(void);
 int hal_sandbox_active(void); /* This process is in the sandbox */
 uint32_t hal_sandbox_seconds(void); /* In the sandbox: seconds since this launch of the game, by the clock of the
                                      * process outside (sleep and standby do not count) */
+
+/* How long the frames of one launch took (docs/device-api.md, plays). frames is 0 when there is nothing to report. */
+typedef struct {
+    uint32_t frames, slow; /* slow: update and drawing together took longer than one frame */
+    uint32_t work, p99;    /* update and drawing, in microseconds: the average, and what 99 of 100 frames stay within */
+    uint32_t draw, render; /* averages per frame: draw units, and the microseconds it took to draw them */
+    uint32_t path;         /* how it was drawn: 0 directly, 1 to 8 in this many bands, 100 by the GPU */
+    uint32_t budget;       /* the draw budget at the end, for 60 frames per second; 0 when it cannot change */
+    uint32_t height;       /* of the picture the game drew, in pixels: a machine that is too slow gets a smaller one */
+} hal_run_times;
+/* Where the game leaves them when it exits: memory shared with the process outside, which must not trust it. Without
+ * a sandbox, any memory. */
+hal_run_times *hal_run_times_shared(void);
 
 /* ---- Power ---- */
 

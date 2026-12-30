@@ -67,6 +67,11 @@ uint32_t screen_mode_now(void);
 uint32_t *screen_stage(void);
 /* Shows the canvas: switches at vertical blank, then the two buffers change places. */
 void screen_present(void);
+/* The next picture of the game is on the GPU and not in the canvas (runtime/draw.c); bring puts it there and is called if
+ * the pixels are needed after all. NULL: it is in the canvas. */
+void screen_on_gpu(void (*bring)(void));
+/* Something was drawn over the last game picture (a notice, the results bar): while it lasts, the CPU should draw. */
+int screen_covered(void);
 /* The framebuffer being shown (shown again after waking from sleep). */
 const void *screen_shown(void);
 /* Waits for one vertical blank (the picture does not change). */

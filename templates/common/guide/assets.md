@@ -72,3 +72,27 @@ yyyyyyyy
 ..yyyy..
 ...yy...
 ```
+
+## Images that react to light (modern profile)
+
+An HD image with a normal map is lit while the game runs: lamps, explosions and muzzle flashes shade it from the side they are on, so no lit copies of the picture are needed.
+
+- **Files**: `tank@2x.png` and `tank_n@2x.png` with the same size and the same frames. The normal map says for every pixel where the surface faces: red = 128 + 127·x (right), green = 128 + 127·y (down), blue = 128 + 127·z (towards the player), with (x, y, z) of length 1, so `#8080FF` is flat. Its alpha is the shine: 128 matte (stone, cloth), 160 to 200 painted metal, 255 polished; 0 is not lit (glowing lamps, windows).
+- **Making one**: render it from the same 3D model as the picture, or make a gray height map and take the slopes: x = (height left − height right)·k, y = (height above − height below)·k, z = 1, then divide by the length. Look at it lit from the left, the right and above before you go on; if bumps look like dents, a sign is wrong.
+- **The picture itself** is what it looks like without lamps: paint it with soft light from everywhere and without hard highlights or shadows, because every light only adds to it. For a dark scene draw it dark or multiply the scene first, and let the lamps bring the color back.
+
+```c
+gw_light lights[2] = {
+    /* a lamp: position on the picture, height above it, reach, color, strength (256 = the color as it is) */
+    {.x = GW_FX(lamp_x), .y = GW_FX(lamp_y), .z = GW_FX(24), .radius = GW_FX(90), .color = GW_RGB(255, 180, 100), .strength = 220},
+    /* radius 0: a direction, the same everywhere; it points from the picture to the light (here from the upper left) */
+    {.x = GW_FX(-1), .y = GW_FX(-1), .z = GW_FX(1), .color = GW_RGB(120, 150, 255), .strength = 90},
+};
+gw_image_lit(ASSET_GROUND, ASSET_GROUND_N, 0, 0, 0, 0, lights, 2);                             /* ground: every pixel by itself */
+gw_image_lit(ASSET_TANK, ASSET_TANK_N, frame, x, y, GW_DRAW_LIT_WHOLE, lights, 2); /* characters and objects: cheaper, and with highlights */
+```
+
+- At most 8 lights for each drawing; pass only the ones that matter there. A lamp costs only where it reaches, so many small ones are fine and a few that cover the whole screen are not: on the RG34XX, 2 lamps over the whole screen take half of a frame's time.
+- Rotated and scaled lit images cost much more than upright ones: draw the angles in advance as frames, each with its normals.
+- The normal map of an HD canvas is another HD canvas (`gw_canvas_hd`), passed as `normal` of `gw_draw_canvas_ex`; it has no alpha and is matte.
+- Lights only change the picture. On the G&W and on systems that are older than this, the image is drawn without them, so nothing the player has to see may depend on a light.

@@ -338,4 +338,197 @@ static ALWAYS_INLINE void neon_box(uint32_t *p, int64_t lane, int64_t step, int3
     }
 }
 
+/* The same as lit_row_c, for at most LIT_CHUNK pixels, 16 at a time; with over, the result is drawn over out without
+ * blending instead of being stored with its alpha. Nearly everything is worked out in 8 bits: every sum of
+ * lit_row_c ends in a limit of 255 and nothing in it is negative, so limiting at every step gives the same. */
+#define LIT_BLOCKS (LIT_CHUNK / 16)
+static ALWAYS_INLINE uint8x16_t neon_lit_table(uint8x16x4_t near, uint8x16x4_t far, uint8x16_t i) /* i: 0..255, 0 from 128 on */
+{
+    return vorrq_u8(vqtbl4q_u8(near, i), vqtbl4q_u8(far, vsubq_u8(i, vdupq_n_u8(64))));
+}
+static ALWAYS_INLINE uint8x16_t neon_lit_scale(uint8x16_t v, uint8x16_t by) /* min(v * by >> 7, 255) */
+{
+    return vqshrn_high_n_u16(vqshrn_n_u16(vmull_u8(vget_low_u8(v), vget_low_u8(by)), 7), vmull_high_u8(v, by), 7);
+}
+static ALWAYS_INLINE uint8x16_t neon_lit_facing(int8x16_t x, int8x16_t y, int8x16_t z, const int32_t v[3]) /* the normal times v, >> 7, 0..255 */
+{
+    const int8x16_t a = vdupq_n_s8((int8_t)v[0]), b = vdupq_n_s8((int8_t)v[1]), c = vdupq_n_s8((int8_t)v[2]);
+    const int16x8_t lo = vmlal_s8(vmlal_s8(vmull_s8(vget_low_s8(x), vget_low_s8(a)), vget_low_s8(y), vget_low_s8(b)), vget_low_s8(z), vget_low_s8(c));
+    const int16x8_t hi = vmlal_high_s8(vmlal_high_s8(vmull_high_s8(x, a), y, b), z, c);
+    return vqshrun_high_n_s16(vqshrun_n_s16(lo, 7), hi, 7);
+}
+static void neon_lit_blocks(const lit_job *t, uint32_t *out, const uint32_t *base, uint32_t solid, const uint32_t *normal, uint32_t flat,
+                            int32_t n, int32_t px, int32_t py, int over)
+{
+    /* The whole chunk for one light, then the next light: the tables are then read only once */
+    static const int16_t steps[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    int8x16_t nx[LIT_BLOCKS], ny[LIT_BLOCKS], nz[LIT_BLOCKS];
+    uint8x16_t alpha[LIT_BLOCKS], sum[LIT_BLOCKS][3], shine[LIT_BLOCKS][3];
+    int32_t live[LIT_BLOCKS], blocks = 0, shiny = 0; /* the blocks with something to draw */
+    const uint8x16_t zero = vdupq_n_u8(0), sign = vdupq_n_u8(128);
+    for (int32_t i = 0; i < n; i += 16) {
+        /* the next chunk: the processor does not follow this many rows of memory by itself */
+        __builtin_prefetch(normal + i + LIT_CHUNK);
+        __builtin_prefetch(base + i + LIT_CHUNK);
+        __builtin_prefetch(out + i + LIT_CHUNK, 1);
+        if (solid == 0u) {
+            const uint32x4_t any = vorrq_u32(vorrq_u32(vld1q_u32(base + i), vld1q_u32(base + i + 4)),
+                                             vorrq_u32(vld1q_u32(base + i + 8), vld1q_u32(base + i + 12)));
+            if (vmaxvq_u32(any) >> 24 == 0u) { /* nothing here is drawn */
+                if (!over) {
+                    memset(out + i, 0, 64);
+                }
+                continue;
+            }
+        }
+        const uint8x16x4_t m = vld4q_u8((const uint8_t *)(normal + i));
+        const int32_t b = blocks++;
+        live[b] = i;
+        nx[b] = vreinterpretq_s8_u8(veorq_u8(m.val[2], sign));
+        ny[b] = vreinterpretq_s8_u8(veorq_u8(m.val[1], sign));
+        nz[b] = vreinterpretq_s8_u8(veorq_u8(m.val[0], sign));
+        alpha[b] = vorrq_u8(m.val[3], vdupq_n_u8((uint8_t)(flat >> 24)));
+        sum[b][0] = sum[b][1] = sum[b][2] = zero;
+        shine[b][0] = shine[b][1] = shine[b][2] = zero;
+    }
+    for (uint32_t q = 0; q < t->count; q++) {
+        const lit_light *g = &t->light[q];
+        const uint8x16_t c0 = vdupq_n_u8((uint8_t)g->c[0]), c1 = vdupq_n_u8((uint8_t)g->c[1]), c2 = vdupq_n_u8((uint8_t)g->c[2]);
+        if (g->point) {
+            const int32_t v = lit_clamp((int32_t)(((int64_t)(g->y - py) * g->inv) >> 12), -127, 127);
+            const int32_t close = lit_clamp((int32_t)(((int64_t)(g->x - lit_clamp(g->x, px, px + n)) * g->inv) >> 12), -127, 127);
+            if ((close * close + v * v) >> 7 >= LIT_FAR) {
+                continue; /* does not reach this chunk */
+            }
+            const uint8x16x4_t near = vld1q_u8_x4(g->w), far = vld1q_u8_x4(g->w + 64);
+            const int8x16_t vs = vdupq_n_s8((int8_t)v), hs = vdupq_n_s8((int8_t)g->h);
+            const int16x8_t vv = vdupq_n_s16((int16_t)(v * v)), none = vdupq_n_s16(0);
+            for (int32_t b = 0; b < blocks; b++) {
+                const int16x8_t at = vdupq_n_s16((int16_t)(g->x - px - live[b]));
+                const int8x16_t x = nx[b], y = ny[b], z = nz[b];
+                /* (dx * inv) >> 12 is the high half of 2 * (8 * dx) * inv; where 8 * dx is cut off, the result is above 127 anyway */
+                const int16x8_t d0 = vqdmulhq_n_s16(vqshlq_n_s16(vsubq_s16(at, vld1q_s16(steps)), 3), (int16_t)g->inv);
+                const int16x8_t d1 = vqdmulhq_n_s16(vqshlq_n_s16(vsubq_s16(at, vld1q_s16(steps + 8)), 3), (int16_t)g->inv);
+                const int8x16_t u = vmaxq_s8(vqmovn_high_s16(vqmovn_s16(d0), d1), vdupq_n_s8(-127));
+                const int16x8_t o0 = vmlal_s8(vv, vget_low_s8(u), vget_low_s8(u)), o1 = vmlal_high_s8(vv, u, u);
+                const uint8x16_t off = vshrn_high_n_u16(vshrn_n_u16(vreinterpretq_u16_s16(o0), 7), vreinterpretq_u16_s16(o1), 7);
+                const uint8x16_t w = neon_lit_table(near, far, off);
+                const int16x8_t s0 = vqaddq_s16(vmlal_s8(vmull_s8(vget_low_s8(x), vget_low_s8(u)), vget_low_s8(y), vget_low_s8(vs)),
+                                                vmull_s8(vget_low_s8(z), vget_low_s8(hs)));
+                const int16x8_t s1 = vqaddq_s16(vmlal_high_s8(vmull_high_s8(x, u), y, vs), vmull_high_s8(z, hs));
+                const uint16x8_t k0 = vmulq_u16(vreinterpretq_u16_s16(vshrq_n_s16(vmaxq_s16(s0, none), 5)), vmovl_u8(vget_low_u8(w)));
+                const uint16x8_t k1 = vmulq_u16(vreinterpretq_u16_s16(vshrq_n_s16(vmaxq_s16(s1, none), 5)), vmovl_high_u8(w));
+                const uint8x16_t k = vshrn_high_n_u16(vshrn_n_u16(k0, 8), k1, 8);
+                const uint8x16_t a0 = neon_lit_scale(k, c0), a1 = neon_lit_scale(k, c1), a2 = neon_lit_scale(k, c2);
+                sum[b][0] = vqaddq_u8(sum[b][0], a0);
+                sum[b][1] = vqaddq_u8(sum[b][1], a1);
+                sum[b][2] = vqaddq_u8(sum[b][2], a2);
+            }
+            continue;
+        }
+        /* s * s >> 7 five times over: 0 up to 110, then this for 96 to 127 */
+        static const uint8_t sharp[32] = {0, 0, 0, 0, 0, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  1,
+                                          1, 1, 2, 3, 4, 5,  8, 10, 14, 18, 25, 32, 43, 57, 75, 98};
+        const uint8x16x2_t power = vld1q_u8_x2(sharp);
+        for (int32_t b = 0; b < blocks; b++) {
+            const uint8x16_t k = neon_lit_facing(nx[b], ny[b], nz[b], g->l);
+            const uint8x16_t s = vminq_u8(neon_lit_facing(nx[b], ny[b], nz[b], g->s), vdupq_n_u8(127));
+            const uint8x16_t a0 = neon_lit_scale(k, c0), a1 = neon_lit_scale(k, c1), a2 = neon_lit_scale(k, c2);
+            const uint8x16_t gloss = vandq_u8(vcgtq_u8(alpha[b], sign), s);
+            sum[b][0] = vqaddq_u8(sum[b][0], a0);
+            sum[b][1] = vqaddq_u8(sum[b][1], a1);
+            sum[b][2] = vqaddq_u8(sum[b][2], a2);
+            if (vmaxvq_u8(gloss) > 110u) { /* most blocks have no highlight */
+                /* an index outside the table gives 0 */
+                const uint8x16_t h = neon_lit_scale(vqtbl2q_u8(power, vsubq_u8(s, vdupq_n_u8(96))), vqsubq_u8(alpha[b], sign));
+                const uint8x16_t h0 = neon_lit_scale(h, c0), h1 = neon_lit_scale(h, c1), h2 = neon_lit_scale(h, c2);
+                shiny = 1;
+                shine[b][0] = vqaddq_u8(shine[b][0], h0);
+                shine[b][1] = vqaddq_u8(shine[b][1], h1);
+                shine[b][2] = vqaddq_u8(shine[b][2], h2);
+            }
+        }
+    }
+    for (int32_t b = 0; b < blocks; b++) {
+        const uint8x16_t keep = vceqq_u8(alpha[b], zero); /* alpha 0: not lit */
+        uint8x16x4_t v = vld4q_u8((const uint8_t *)(base + live[b]));
+        uint8x16_t a0 = neon_lit_scale(v.val[0], vbicq_u8(sum[b][0], keep)), a1 = neon_lit_scale(v.val[1], vbicq_u8(sum[b][1], keep));
+        uint8x16_t a2 = neon_lit_scale(v.val[2], vbicq_u8(sum[b][2], keep));
+        if (shiny) { /* without alpha there is no gloss either */
+            a0 = vqaddq_u8(a0, shine[b][0]);
+            a1 = vqaddq_u8(a1, shine[b][1]);
+            a2 = vqaddq_u8(a2, shine[b][2]);
+        }
+        v.val[0] = vqaddq_u8(v.val[0], a0);
+        v.val[1] = vqaddq_u8(v.val[1], a1);
+        v.val[2] = vqaddq_u8(v.val[2], a2);
+        if (over && (solid != 0u || vminvq_u8(v.val[3]) == 255u)) {
+            v.val[3] = zero;
+            vst4q_u8((uint8_t *)(out + live[b]), v);
+        } else if (over) {
+            uint32_t some[16];
+            vst4q_u8((uint8_t *)some, v);
+            neon_rgba_in(out + live[b], some, 16, GW_BLEND_NONE, 0);
+        } else {
+            v.val[3] = vorrq_u8(v.val[3], vdupq_n_u8((uint8_t)(solid >> 24)));
+            vst4q_u8((uint8_t *)(out + live[b]), v);
+        }
+    }
+}
+static void neon_lit(const lit_job *t, uint32_t *out, const uint32_t *base, uint32_t solid, const uint32_t *normal, uint32_t flat, int32_t n,
+                     int32_t px, int32_t py, int over)
+{
+    const int32_t whole = n & ~15, rest = n - whole;
+    if (whole != 0) {
+        neon_lit_blocks(t, out, base, solid, normal, flat, whole, px, py, over);
+    }
+    if (rest != 0) { /* as one more block */
+        uint32_t b[16] = {0}, m[16] = {0}, o[16] = {0};
+        for (int32_t i = 0; i < rest; i++) {
+            b[i] = base[whole + i];
+            m[i] = normal[whole + i];
+            o[i] = over ? out[whole + i] : 0u;
+        }
+        neon_lit_blocks(t, o, b, solid, m, flat, 16, px + whole, py, over);
+        for (int32_t i = 0; i < rest; i++) {
+            out[whole + i] = o[i];
+        }
+    }
+}
+
+/* The pixels and normals of a flipped or color-keyed image or of one with turned normals, as neon_lit wants them: n from
+ * position at on (backwards with fx). Returns how many were done (a multiple of 4). */
+static int64_t neon_lit_from(const lit_job *t, uint32_t *from, uint32_t *facing, const uint32_t *sp, const uint32_t *np, int64_t at, int64_t n,
+                             int fx, int keyed, uint32_t solid)
+{
+    const int32x4_t mid = vdupq_n_s32(128), lo = vdupq_n_s32(-128), hi = vdupq_n_s32(127);
+    int64_t k = 0;
+    for (; k + 4 <= n; k += 4) {
+        uint32x4_t b = vld1q_u32(sp + (fx ? at - k - 3 : at + k)), m = vld1q_u32(np + (fx ? at - k - 3 : at + k));
+        if (fx) {
+            b = vrev64q_u32(b);
+            b = vextq_u32(b, b, 2);
+            m = vrev64q_u32(m);
+            m = vextq_u32(m, m, 2);
+        }
+        const uint32x4_t clear = keyed ? vceqq_u32(vandq_u32(b, NEON_RGB), vdupq_n_u32(GW_COLOR_KEY)) : vdupq_n_u32(0);
+        vst1q_u32(from + k, vbicq_u32(vorrq_u32(b, vdupq_n_u32(solid)), clear));
+        if (!t->alpha) {
+            m = vorrq_u32(m, vdupq_n_u32(0x80000000u));
+        }
+        if (t->turned) {
+            const uint32x4_t byte = vdupq_n_u32(255);
+            const int32x4_t x = vsubq_s32(vreinterpretq_s32_u32(vandq_u32(vshrq_n_u32(m, 16), byte)), mid);
+            const int32x4_t y = vsubq_s32(vreinterpretq_s32_u32(vandq_u32(vshrq_n_u32(m, 8), byte)), mid);
+            const int32x4_t tx = vrshrq_n_s32(vmlaq_n_s32(vmulq_n_s32(x, t->m[0]), y, t->m[1]), 16);
+            const int32x4_t ty = vrshrq_n_s32(vmlaq_n_s32(vmulq_n_s32(x, t->m[2]), y, t->m[3]), 16);
+            const uint32x4_t r = vreinterpretq_u32_s32(vaddq_s32(vmaxq_s32(vminq_s32(tx, hi), lo), mid));
+            const uint32x4_t g = vreinterpretq_u32_s32(vaddq_s32(vmaxq_s32(vminq_s32(ty, hi), lo), mid));
+            m = vorrq_u32(vandq_u32(m, vdupq_n_u32(0xFF0000FFu)), vorrq_u32(vshlq_n_u32(r, 16), vshlq_n_u32(g, 8)));
+        }
+        vst1q_u32(facing + k, m);
+    }
+    return k;
+}
+
 #endif

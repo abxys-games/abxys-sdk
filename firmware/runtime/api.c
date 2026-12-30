@@ -1,4 +1,5 @@
 #include "runtime/api.h"
+#include "runtime/draw.h"
 
 #include "gw/gw_math.h"
 #include "gw/gwa.h"
@@ -7,6 +8,8 @@
 #include "hal/hal.h"
 #include "runtime/heap.h"
 #include "runtime/layouts.h"
+#include "runtime/effects.h"
+#include "runtime/pace.h"
 #include "runtime/pack.h"
 #include "runtime/records.h"
 #include "runtime/stream.h"
@@ -67,6 +70,7 @@ static int read_at(uint32_t off, void *buf, uint32_t len)
         return 1;
     }
     if (pack_bad()) {
+        draw_end();
         pack_stop(); /* a damaged asset: stop here, before the game goes on without it and saves */
     }
     return 0;
@@ -88,42 +92,67 @@ static canvas_slot_t canvases[MAX_CANVASES];
  * HD canvases and HD images at a scale above 1 come from this memory, not from the game heap. Why: a game that also runs on
  * the G&W declares one heap size, which is checked on the G&W too, while HD data is stored in physical pixels and is several
  * times larger than the same thing there. Canvases take the first gap that fits from the bottom up; images and smooth glyphs
- * search from the top down, and reuse the gaps left by images released with assets->close. Blocks are 64-byte aligned.
+ * search from the top down. An image released with assets->close stays until its space is needed (pool_evict). Blocks are 64-byte aligned.
  * Everything is reclaimed when a game starts.
  * For an asset that needs several blocks (or temporary memory while it is drawn), pool_open finds one gap that holds them
  * all, pool_alloc_top hands it out from the top down (restore pool_top to give a block back), and pool_commit records which
  * asset owns the part that stays. Without a commit nothing was allocated. */
 #if HAL_SCALED_SCREEN
-#define HD_POOL_UNIT (32u * 1024u * 1024u)
-#define HD_POOL_MAX  (HD_POOL_UNIT / 4u * 33u) /* at the largest picture, 1200 rows (HD 5x, native 2.5x); pages never written take no memory */
-HAL_BULK_BSS static uint8_t hd_pool[HD_POOL_MAX];
+#define HD_POOL_UNIT (128u * 1024u * 1024u)
 #define POOL_BLOCKS (API_MAX_ASSETS + 192u) /* one per image; up to three per smooth font (character table, glyphs at 1x and at the device scale) */
 HAL_BULK_BSS static struct {
     uint32_t off, end;
     gw_handle owner;
+    uint32_t idle; /* 0: in use. Otherwise the game has closed the image and nothing has needed the space yet; the lowest was closed first */
 } pool_blocks[POOL_BLOCKS];
-static uint32_t pool_block_count;
+static uint32_t pool_block_count, pool_closed; /* pool_closed numbers the closes, for idle */
 static uint64_t pool_top, pool_low, pool_high; /* the gap found by pool_open is [pool_low, pool_high), handed out down to pool_top */
-static uint32_t pool_peak;                     /* highest total use by canvases, images and smooth glyphs */
+static uint32_t pool_peak;                     /* highest total use by canvases, images and smooth glyphs, without the closed images */
+static uint32_t pool_reads;                    /* how many times an HD image was read from the package */
 static uint64_t pool_round(uint64_t bytes) { return (bytes + 63u) & ~(uint64_t)63u; }
-static int in_pool(const void *p) { return (const uint8_t *)p >= hd_pool && (const uint8_t *)p < hd_pool + HD_POOL_MAX; }
-/* How much of it the game can use. Games are made to fit in 32 MB at the scales gw test uses (HD 2x, native 1x). HD data
- * grows with the square of the scale, so above those the size grows too, plus 64 MB: a fractional scale keeps the 1x pixels
- * next to the scaled ones and needs room for the source while it scales. What fits there fits on every larger screen. */
+static uint8_t *hd_pool(void) { return hal_device_info()->hd_memory; }
+static int in_pool(const void *p)
+{
+    const uint8_t *base = hd_pool();
+    return base != 0 && (const uint8_t *)p >= base && (const uint8_t *)p < base + hal_device_info()->hd_memory_max;
+}
+/* How much of it the game can use. Every game is made to fit in 128 MB at the scales gw test uses (HD 2x, native 1x). HD
+ * data grows with the square of the scale, so above those the size grows too, plus 64 MB: a fractional scale keeps the 1x
+ * pixels next to the scaled ones and needs room for the source while it scales. What fits there fits on every larger
+ * screen. A machine with more memory to spare gives more (hd_memory_share). */
 static uint32_t pool_size(void)
 {
+    const hal_device *dev = hal_device_info();
     uint32_t n, d;
     screen_game_scale(&n, &d);
     d *= screen_best_mode() == GW_SCREEN_NATIVE ? 1u : 2u;
-    if (n <= d) {
-        return HD_POOL_UNIT;
+    uint64_t size = HD_POOL_UNIT;
+    if (n > d) {
+        size = size * n / d * n / d + 64u * 1024u * 1024u;
     }
-    uint64_t size = 2u * (uint64_t)HD_POOL_UNIT + (uint64_t)HD_POOL_UNIT * n / d * n / d;
-    return size < HD_POOL_MAX ? (uint32_t)size & ~63u : HD_POOL_MAX; /* blocks are handed out from the top: keep it aligned */
+    size = size < dev->hd_memory_share ? dev->hd_memory_share : size;
+    return (uint32_t)(size < dev->hd_memory_max ? size : dev->hd_memory_max) & ~63u; /* blocks are handed out from the top: keep it aligned */
 }
 static int pool_taken(uint32_t i, uint64_t *a, uint64_t *b);
 
-static void pool_open(uint64_t need)
+/* Forgets the image that was closed longest ago; returns 0 when there is none. */
+static int pool_evict(void)
+{
+    uint32_t k = pool_block_count;
+    for (uint32_t i = 0; i < pool_block_count; i++) {
+        if (pool_blocks[i].idle != 0 && (k == pool_block_count || pool_blocks[i].idle < pool_blocks[k].idle)) {
+            k = i;
+        }
+    }
+    if (k == pool_block_count) {
+        return 0;
+    }
+    draw_flush(); /* it may have been drawn in this frame, and the recorded command still reads it */
+    pool_blocks[k] = pool_blocks[--pool_block_count];
+    return 1;
+}
+
+static void pool_find(uint64_t need)
 {
     uint64_t top = pool_size();
     for (;;) {
@@ -145,6 +174,12 @@ static void pool_open(uint64_t need)
         top = off;
     }
 }
+static void pool_open(uint64_t need)
+{
+    do {
+        pool_find(need);
+    } while (pool_top - pool_low < need && pool_evict());
+}
 static void *pool_alloc_top(uint32_t bytes)
 {
     uint64_t need = pool_round(bytes);
@@ -152,13 +187,15 @@ static void *pool_alloc_top(uint32_t bytes)
         return 0;
     }
     pool_top -= need;
-    return hd_pool + pool_top;
+    draw_forget(hd_pool() + pool_top, (uint32_t)need);
+    return hd_pool() + pool_top;
 }
 static void pool_note_peak(void)
 {
     uint64_t a, b, used = 0;
     for (uint32_t i = 0; i < MAX_CANVASES + pool_block_count; i++) {
-        used += pool_taken(i, &a, &b) ? b - a : 0u;
+        int idle = i >= MAX_CANVASES && pool_blocks[i - MAX_CANVASES].idle != 0;
+        used += !idle && pool_taken(i, &a, &b) ? b - a : 0u;
     }
     pool_peak = used > pool_peak ? (uint32_t)used : pool_peak;
 }
@@ -168,11 +205,12 @@ static int pool_commit(gw_handle owner)
     if (pool_top == pool_high) {
         return 1;
     }
-    if (pool_block_count == POOL_BLOCKS) {
+    if (pool_block_count == POOL_BLOCKS && !pool_evict()) {
         return 0;
     }
     pool_blocks[pool_block_count].off = (uint32_t)pool_top;
     pool_blocks[pool_block_count].end = (uint32_t)pool_high;
+    pool_blocks[pool_block_count].idle = 0;
     pool_blocks[pool_block_count++].owner = owner;
     pool_high = pool_top;
     pool_note_peak();
@@ -215,6 +253,7 @@ static void *load_asset(gw_handle h, const gwa_entry *e, uint32_t extra)
         logf_game("cannot read asset", e->name);
         return 0;
     }
+    draw_forget(p, extra + e->size);
     cache[h - 1] = p;
     return p;
 }
@@ -241,8 +280,29 @@ static int hd_pixels(uint32_t base, const gwa_image *hdr, const gwa_image_varian
     return gwz_image(read_variant, &at, v->size, px, (uint32_t)hdr->width * v->density, (uint32_t)hdr->height * v->density * hdr->frames);
 }
 
+/* The structure is handed out first, so it is at the end of the block. */
+#define HD_IMAGE_SPACE ((uint32_t)pool_round(sizeof(hd_image)))
+/* The image was closed and is still there: take it back without reading it again. */
+static const gwr_image *hd_image_again(gw_handle h)
+{
+    for (uint32_t i = 0; i < pool_block_count; i++) {
+        if (pool_blocks[i].owner == h && pool_blocks[i].idle != 0) {
+            hd_image *hi = (hd_image *)(void *)(hd_pool() + pool_blocks[i].end - HD_IMAGE_SPACE);
+            pool_blocks[i].idle = 0;
+            pool_note_peak();
+            cache[h - 1] = hi;
+            return &hi->v[0];
+        }
+    }
+    return 0;
+}
+
 static const gwr_image *hd_image_load(gw_handle h, const gwa_entry *e)
 {
+    const gwr_image *again = hd_image_again(h);
+    if (again != 0) {
+        return again;
+    }
     uint8_t head[16];
     gwa_image_variant dir[8];
     gwa_image hdr;
@@ -261,7 +321,7 @@ static const gwr_image *hd_image_load(gw_handle h, const gwa_entry *e)
     screen_game_scale(&sn, &sd);
     for (uint32_t i = 0; ok && i < n; i++) {
         uint64_t need = (uint64_t)hdr.width * dir[i].density * hdr.height * dir[i].density * hdr.frames * 4u;
-        ok = dir[i].density >= 1 && dir[i].density <= 4 && need != 0 && need <= sizeof(hd_pool) &&
+        ok = dir[i].density >= 1 && dir[i].density <= 4 && need != 0 && need <= HAL_HD_MEMORY_MAX &&
              (dir[i].encoding == GWA_ENCODING_RAW ? dir[i].size == need : dir[i].encoding == GWA_ENCODING_DEFLATE) &&
              (uint64_t)dir[i].offset + dir[i].size <= e->size;
         px_size[i] = (uint32_t)need;
@@ -336,6 +396,7 @@ static const gwr_image *hd_image_load(gw_handle h, const gwa_entry *e)
         return 0;
     }
     cache[h - 1] = hi;
+    pool_reads++;
     return &hi->v[0];
 }
 #endif
@@ -373,10 +434,13 @@ static const gwr_image *image(gw_handle h)
 }
 
 /* ---- gfx ---- */
-static void gfx_clear(gw_color c) { gwr_clear(canvas, c); }
-static void gfx_fill_rect(gw_rect r, gw_color c) { gwr_fill_rect(canvas, r, c); }
-static void gfx_set_clip(gw_rect r) { gwr_set_clip(canvas, r); }
-static void gfx_set_palette(const gw_color *c, uint32_t first, uint32_t n) { gwr_set_palette(canvas, c, first, n); }
+static void gfx_clear(gw_color c) { DRAW(canvas, gwr_list_clear(l_, c), gwr_clear(canvas, c)); }
+static void gfx_fill_rect(gw_rect r, gw_color c) { DRAW(canvas, gwr_list_fill_rect(l_, r, c), gwr_fill_rect(canvas, r, c)); }
+static void gfx_set_clip(gw_rect r) { DRAW(canvas, gwr_list_clip(l_, r), gwr_set_clip(canvas, r)); }
+static void gfx_set_palette(const gw_color *c, uint32_t first, uint32_t n)
+{
+    DRAW(canvas, gwr_list_palette(l_, c, first, n), gwr_set_palette(canvas, c, first, n));
+}
 /* The variant to use for drawing an image, and its scale: an HD image that is drawn enlarged in physical pixels (the
  * scale of the target times the scaling of this draw is greater than 1) uses the variant for this device, otherwise
  * the 1x variant; all other images have scale 1. Reason: native versions of games often draw images at 2x in native
@@ -391,7 +455,7 @@ static const gwr_image *image_for(gw_handle h, const gw_image_draw *d, uint32_t 
     if (img != 0 && img->first_char == 0 && img->colors == GWR_RGBA) {
         const hd_image *hi = (const hd_image *)(const void *)img;
         int64_t zoom = GW_FX_ONE;
-        if (d != 0 && d->size >= sizeof(gw_image_draw)) {
+        if (d != 0 && d->size >= GW_IMAGE_DRAW_LEAST) {
             int64_t ax = d->scale_x < 0 ? -(int64_t)d->scale_x : d->scale_x, ay = d->scale_y < 0 ? -(int64_t)d->scale_y : d->scale_y;
             ax = ax == 0 ? GW_FX_ONE : ax; /* 0 means not scaled */
             ay = ay == 0 ? GW_FX_ONE : ay;
@@ -405,6 +469,13 @@ static const gwr_image *image_for(gw_handle h, const gw_image_draw *d, uint32_t 
 #endif
     return img;
 }
+#if HAL_SCALED_SCREEN
+/* The number of an image for the list of commands (draw.h): the two variants of an HD image have one each. */
+static uint32_t image_ref(gw_handle h, const gwr_image *img)
+{
+    return img == 0 ? 0u : DRAW_REF_ASSET(h, img != cache[h - 1] ? 1u : 0u); /* v[0] is at the start of hd_image */
+}
+#endif
 static void gfx_draw_image(gw_handle h, uint32_t frame, int32_t x, int32_t y, uint32_t flags)
 {
     uint32_t s;
@@ -417,10 +488,11 @@ static void gfx_draw_image(gw_handle h, uint32_t frame, int32_t x, int32_t y, ui
         d.x = x;
         d.y = y;
         d.flags = flags & (GW_FLIP_X | GW_FLIP_Y);
-        gwr_draw_image_scaled(canvas, img, s, sden, frame, &d);
+        DRAW(canvas, gwr_list_image_ex(l_, draw_image(image_ref(h, img), img, s, sden), frame, &d),
+             gwr_draw_image_scaled(canvas, img, s, sden, frame, &d));
         return;
     }
-    gwr_draw_image(canvas, img, frame, x, y, flags);
+    DRAW(canvas, gwr_list_image(l_, draw_image(image_ref(h, img), img, 1, 1), frame, x, y, flags), gwr_draw_image(canvas, img, frame, x, y, flags));
 }
 /* Font cache: gwr_font is placed in front of the data and takes HEAP_COST(asset size + 16), like images. */
 _Static_assert(sizeof(gwr_font) <= IMAGE_EXTRA, "gwr_font must fit in IMAGE_EXTRA");
@@ -576,13 +648,15 @@ static void gfx_draw_text(gw_handle font, int32_t x, int32_t y, const char *text
     const gwr_tfont *t;
     if (font != 0 && font != GW_FONT_LARGE && (t = tfont_for(font)) != 0) {
         gw_text_draw d = {sizeof(gw_text_draw), x * 65536, y * 65536, color, 0, 0, 0, 0, 0, 0};
-        gwr_draw_text_tfont(canvas, t, text, &d);
+        DRAW(canvas, gwr_list_text_ex(l_, draw_tfont(DRAW_REF_ASSET(font, 0), t), text, &d), gwr_draw_text_tfont(canvas, t, text, &d));
     } else if (font == GW_FONT_LARGE) {
-        gwr_draw_text_large(canvas, x, y, text, color);
+        DRAW(canvas, gwr_list_text(l_, GWR_REF_LARGE, x, y, text, color), gwr_draw_text_large(canvas, x, y, text, color));
     } else if (font != 0 && (f = font_asset(font)) != 0) {
-        gwr_draw_text_font(canvas, f, x, y, text, color);
+        DRAW(canvas, gwr_list_text(l_, draw_font(DRAW_REF_ASSET(font, 0), f), x, y, text, color), gwr_draw_text_font(canvas, f, x, y, text, color));
     } else {
-        gwr_draw_text_image(canvas, font != 0 ? image(font) : 0, x, y, text, color);
+        const gwr_image *img = font != 0 ? image(font) : 0;
+        DRAW(canvas, gwr_list_text(l_, draw_image(image_ref(font, img), img, 1, 1), x, y, text, color),
+             gwr_draw_text_image(canvas, img, x, y, text, color));
     }
 }
 static int32_t gfx_text_width(gw_handle font, const char *text)
@@ -607,16 +681,26 @@ static int32_t gfx_text_width(gw_handle font, const char *text)
 }
 static void gfx_draw_tiles(gw_handle t, const uint8_t *m, uint32_t w, uint32_t h, int32_t x, int32_t y)
 {
-    gwr_draw_tiles(canvas, image(t), m, w, h, x, y);
+    const gwr_image *img = image(t);
+    DRAW(canvas, gwr_list_tiles(l_, draw_image(image_ref(t, img), img, 1, 1), m, w, h, x, y), gwr_draw_tiles(canvas, img, m, w, h, x, y));
 }
-static void gfx_set_origin(int32_t x, int32_t y) { gwr_set_origin(canvas, x, y); }
-static void gfx_set_blend(uint32_t mode, uint32_t alpha) { gwr_set_blend(canvas, mode, alpha); }
-static void gfx_draw_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, gw_color c) { gwr_draw_line(canvas, x0, y0, x1, y1, c); }
-static void gfx_draw_rect(gw_rect r, gw_color c) { gwr_draw_rect(canvas, r, c); }
-static void gfx_draw_circle(int32_t cx, int32_t cy, int32_t r, gw_color c, uint32_t fill) { gwr_draw_circle(canvas, cx, cy, r, c, fill); }
+static void gfx_set_origin(int32_t x, int32_t y) { DRAW(canvas, gwr_list_origin(l_, x, y), gwr_set_origin(canvas, x, y)); }
+static void gfx_set_blend(uint32_t mode, uint32_t alpha)
+{
+    DRAW(canvas, gwr_list_blend(l_, mode, alpha), gwr_set_blend(canvas, mode, alpha));
+}
+static void gfx_draw_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, gw_color c)
+{
+    DRAW(canvas, gwr_list_line(l_, x0, y0, x1, y1, c), gwr_draw_line(canvas, x0, y0, x1, y1, c));
+}
+static void gfx_draw_rect(gw_rect r, gw_color c) { DRAW(canvas, gwr_list_rect(l_, r, c), gwr_draw_rect(canvas, r, c)); }
+static void gfx_draw_circle(int32_t cx, int32_t cy, int32_t r, gw_color c, uint32_t fill)
+{
+    DRAW(canvas, gwr_list_circle(l_, cx, cy, r, c, fill), gwr_draw_circle(canvas, cx, cy, r, c, fill));
+}
 static void gfx_fill_triangle(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, gw_color c)
 {
-    gwr_fill_triangle(canvas, x0, y0, x1, y1, x2, y2, c);
+    DRAW(canvas, gwr_list_triangle(l_, ((const int32_t[6]){x0, y0, x1, y1, x2, y2}), c), gwr_fill_triangle(canvas, x0, y0, x1, y1, x2, y2, c));
 }
 static int32_t gfx_image_info(gw_handle h, gw_image_info *info)
 {
@@ -630,12 +714,22 @@ static int32_t gfx_image_info(gw_handle h, gw_image_info *info)
     info->reserved = 0;
     return 0;
 }
+/* Whether d asks for light: games built before ABI 2.20 have a shorter gw_image_draw. */
+static int is_lit(const gw_image_draw *d)
+{
+    return d != 0 && d->size >= offsetof(gw_image_draw, light_count) + sizeof(d->light_count) && d->normal != 0 && d->lights != 0 &&
+           d->light_count != 0;
+}
 static void gfx_draw_image_ex(gw_handle img, uint32_t frame, const gw_image_draw *d)
 {
-    uint32_t s;
-    uint32_t sden;
-    const gwr_image *im = image_for(img, d, &s, &sden);
-    gwr_draw_image_scaled(canvas, im, s, sden, frame, d);
+    uint32_t s, sden, ns, nden;
+    const gwr_image *im = image_for(img, d, &s, &sden), *normal = is_lit(d) ? image_for(d->normal, d, &ns, &nden) : 0;
+    if (normal != 0 && im != 0 && ns == s && nden == sden) {
+        DRAW(canvas, gwr_list_image_lit(l_, draw_image(image_ref(img, im), im, s, sden), draw_image(image_ref(d->normal, normal), normal, s, sden), frame, d),
+             gwr_draw_image_lit(canvas, im, normal, s, sden, frame, d));
+        return;
+    }
+    DRAW(canvas, gwr_list_image_ex(l_, draw_image(image_ref(img, im), im, s, sden), frame, d), gwr_draw_image_scaled(canvas, im, s, sden, frame, d));
 }
 
 /* ---- Off-screen canvases: the pixels are allocated from the game's heap. Switching the drawing target changes only
@@ -660,25 +754,31 @@ static int pool_taken(uint32_t i, uint64_t *a, uint64_t *b)
     if (canvases[i].pixels == 0 || !canvases[i].pooled) {
         return 0;
     }
-    *a = (uint64_t)((uint8_t *)canvases[i].pixels - hd_pool);
+    *a = (uint64_t)((uint8_t *)canvases[i].pixels - hd_pool());
     *b = *a + pool_round(canvases[i].bytes);
     return 1;
 }
 /* Canvases are allocated from the bottom up: first fit, starting at 0, moving behind any block it overlaps
- * until there is no overlap. */
+ * until there is no overlap; closed images make way if there is no room otherwise. */
 static void *pool_alloc(uint32_t bytes)
 {
-    uint64_t at = 0, a, b, need = pool_round(bytes);
-    for (int moved = 1; moved;) {
-        moved = 0;
-        for (uint32_t i = 0; i < MAX_CANVASES + pool_block_count; i++) {
-            if (pool_taken(i, &a, &b) && a < at + need && at < b) {
-                at = b;
-                moved = 1;
+    uint64_t at, a, b, need = pool_round(bytes);
+    do {
+        at = 0;
+        for (int moved = 1; moved;) {
+            moved = 0;
+            for (uint32_t i = 0; i < MAX_CANVASES + pool_block_count; i++) {
+                if (pool_taken(i, &a, &b) && a < at + need && at < b) {
+                    at = b;
+                    moved = 1;
+                }
             }
         }
-    }
-    return at + need <= pool_size() ? hd_pool + at : 0;
+        if (at + need <= pool_size()) {
+            return hd_pool() + at;
+        }
+    } while (pool_evict());
+    return 0;
 }
 #else
 static uint32_t pool_size(void) { return 0; }
@@ -711,6 +811,12 @@ static void retarget(void *pixels, int32_t width, int32_t height, uint32_t num, 
     canvas->height = height;
     gwr_set_scale(canvas, num, den, lw, lh, num > den ? screen_stage() : 0);
 }
+#if HAL_SCALED_SCREEN
+static uint32_t canvas_ref(uint32_t i)
+{
+    return draw_canvas(i, canvases[i].pixels, canvases[i].width, canvases[i].height, canvases[i].snum, canvases[i].sden);
+}
+#endif
 static void gfx_set_target(gw_handle h)
 {
     uint32_t i = canvas_slot(h);
@@ -729,6 +835,7 @@ static void gfx_set_target(gw_handle h)
         screen_lw = canvas->lw;
         screen_lh = canvas->lh;
     }
+    draw_target(h != 0 ? canvas_ref(i) : 0u);
     target = h;
     if (h == 0) {
         retarget(screen_pixels, screen_pw, screen_ph, screen_snum, screen_sden, screen_lw, screen_lh);
@@ -765,6 +872,7 @@ static gw_handle canvas_new(uint32_t width, uint32_t height, uint32_t num, uint3
                    (unsigned)HEAP_COST(bytes));
         return 0;
     }
+    draw_forget(p, bytes);
     memset(p, 0, bytes);
     canvases[i].pixels = p;
     canvases[i].width = (uint16_t)width;
@@ -810,22 +918,40 @@ static void gfx_canvas_free(gw_handle h)
     if (target == h) {
         gfx_set_target(0);
     }
+    draw_flush();
+    draw_forget(canvases[i].pixels, canvases[i].bytes);
     if (!canvases[i].pooled) {
         (void)heap_free(canvases[i].pixels);
     }
     canvases[i].pixels = 0;
 }
-static void gfx_draw_canvas(gw_handle h, const gw_image_draw *d)
+/* Canvas h as an image, with its scale; an empty image when it is not a canvas or is the target. */
+static void canvas_image(gwr_image *img, gw_handle h, uint32_t *n, uint32_t *dn)
 {
     uint32_t i = canvas_slot(h);
-    gwr_image img;
-    uint32_t n = i < MAX_CANVASES ? canvases[i].snum : 1u, dn = i < MAX_CANVASES ? canvases[i].sden : 1u;
-    gwr_image_pixels(&img, i < MAX_CANVASES && h != target ? canvases[i].pixels : 0,
-                     i < MAX_CANVASES ? (uint32_t)frac_px(canvases[i].width, n, dn) : 0,
-                     i < MAX_CANVASES ? (uint32_t)frac_px(canvases[i].height, n, dn) : 0, canvas->bpp);
-    gwr_draw_image_scaled(canvas, &img, n, dn, 0, d);
+    *n = i < MAX_CANVASES ? canvases[i].snum : 1u;
+    *dn = i < MAX_CANVASES ? canvases[i].sden : 1u;
+    gwr_image_pixels(img, i < MAX_CANVASES && h != target ? canvases[i].pixels : 0,
+                     i < MAX_CANVASES ? (uint32_t)frac_px(canvases[i].width, *n, *dn) : 0,
+                     i < MAX_CANVASES ? (uint32_t)frac_px(canvases[i].height, *n, *dn) : 0, canvas->bpp);
 }
-static void gfx_fill_shape(const gw_shape *s) { gwr_fill_shape(canvas, s); }
+static void gfx_draw_canvas(gw_handle h, const gw_image_draw *d)
+{
+    gwr_image img, normal;
+    uint32_t n, dn, nn, ndn;
+    canvas_image(&img, h, &n, &dn);
+    if (is_lit(d)) {
+        canvas_image(&normal, d->normal, &nn, &ndn);
+        if (img.frames != 0 && normal.frames != 0 && nn == n && ndn == dn) {
+            DRAW(canvas, gwr_list_image_lit(l_, canvas_ref(canvas_slot(h)), canvas_ref(canvas_slot(d->normal)), 0, d),
+                 gwr_draw_image_lit(canvas, &img, &normal, n, dn, 0, d));
+            return;
+        }
+    }
+    DRAW(canvas, gwr_list_image_ex(l_, img.frames != 0 ? canvas_ref(canvas_slot(h)) : 0u, 0, d),
+         gwr_draw_image_scaled(canvas, &img, n, dn, 0, d));
+}
+static void gfx_fill_shape(const gw_shape *s) { DRAW(canvas, gwr_list_shape(l_, s), gwr_fill_shape(canvas, s)); }
 static void gfx_canvas_blur(gw_handle h, gw_fixed radius)
 {
     uint32_t i = canvas_slot(h);
@@ -833,14 +959,15 @@ static void gfx_canvas_blur(gw_handle h, gw_fixed radius)
         return;
     }
     uint32_t n = canvases[i].snum, d = canvases[i].sden;
-    gwr_blur(canvas, canvases[i].pixels, frac_px(canvases[i].width, n, d), frac_px(canvases[i].height, n, d), canvas->bpp, n, d,
-             radius);
+    DRAW(canvas, gwr_list_blur(l_, canvas_ref(i), radius),
+         gwr_blur(canvas, canvases[i].pixels, frac_px(canvases[i].width, n, d), frac_px(canvases[i].height, n, d), canvas->bpp, n, d,
+                  radius));
 }
 static void gfx_draw_text_ex(gw_handle font, const char *text, const gw_text_draw *d)
 {
     const gwr_tfont *t = font != 0 && font != GW_FONT_LARGE ? tfont_for(font) : 0;
     if (t != 0) {
-        gwr_draw_text_tfont(canvas, t, text, d);
+        DRAW(canvas, gwr_list_text_ex(l_, draw_tfont(DRAW_REF_ASSET(font, 0), t), text, d), gwr_draw_text_tfont(canvas, t, text, d));
     } else if (d != 0 && d->size >= sizeof(gw_text_draw)) {
         gfx_draw_text(font, d->x >> 16, d->y >> 16, text, d->color);
     }
@@ -858,15 +985,17 @@ static void gfx_draw_pixels(const gw_color *pixels, uint32_t width, uint32_t hei
 {
     gwr_image img;
     gwr_image_pixels(&img, pixels, width, height, 4u);
-    gwr_draw_image_ex(canvas, &img, 0, d);
+    DRAW(canvas, gwr_list_pixels(l_, pixels, width, height, d), gwr_draw_image_ex(canvas, &img, 0, d));
 }
 static void gfx_fill_gradient(gw_rect r, gw_color from, gw_color to, uint32_t flags)
 {
-    gwr_fill_gradient(canvas, r, from, to, flags);
+    DRAW(canvas, gwr_list_gradient(l_, r, from, to, flags), gwr_fill_gradient(canvas, r, from, to, flags));
 }
 static void gfx_draw_tile_layer(const gw_tile_layer *l)
 {
-    gwr_draw_tile_layer(canvas, l != 0 && l->size >= sizeof(gw_tile_layer) ? image(l->tiles) : 0, l);
+    const gwr_image *img = l != 0 && l->size >= sizeof(gw_tile_layer) ? image(l->tiles) : 0;
+    DRAW(canvas, gwr_list_tile_layer(l_, draw_image(img != 0 ? image_ref(l->tiles, img) : 0u, img, 1, 1), l, (uint32_t)canvas->lh),
+         gwr_draw_tile_layer(canvas, img, l));
 }
 
 /* ---- input ---- */
@@ -1245,7 +1374,8 @@ static gw_handle as_open(const char *name)
     return 0;
 }
 /* Releases a cached asset: images and bitmap fonts go back to the heap and are read from the card again when next drawn. An
- * asset that failed to cache (not enough heap) loses that mark, so it is tried again. HD images go back to HD memory.
+ * asset that failed to cache (not enough heap) loses that mark, so it is tried again. HD images stay in HD memory until
+ * something else needs the space, so an image that is drawn again soon does not have to be read again.
  * Sounds are not released: the mixer plays from a command queue and may still read that memory after a stop. Smooth fonts are
  * not released either (there are few, and they are always needed).
  * Snapshots hold the heap and the cache table together, so the two still match after a rollback; HD memory is not rolled
@@ -1265,11 +1395,16 @@ static void as_close(gw_handle h)
     }
 #if HAL_SCALED_SCREEN
     if (in_pool(cache[h - 1])) {
-        pool_drop(h);
+        for (uint32_t i = 0; i < pool_block_count; i++) {
+            if (pool_blocks[i].owner == h) {
+                pool_blocks[i].idle = ++pool_closed;
+            }
+        }
         cache[h - 1] = 0;
         return;
     }
 #endif
+    draw_flush();
     heap_free(cache[h - 1]);
     cache[h - 1] = 0;
 }
@@ -1470,7 +1605,34 @@ static uint32_t sys_height(void) { return (uint32_t)screen_h; }
  * since the game started. */
 static uint32_t draw_last, draw_peak, draw_peak_frame;
 static api_frame_times last_times; /* time spent in each part of the last frame, used for logging slow frames */
+static pace draw_pace;             /* budget 0: the budget stays as the device has it */
+
+static uint32_t draw_budget_now(void)
+{
+    return draw_pace.budget != 0u ? draw_pace.budget : (uint32_t)((uint64_t)hal_device_info()->draw_budget * 60u / fps);
+}
 static uint32_t heap_size;
+
+/* The effects of the game (runtime/effects.h). While the game runs they are only turned off, because effects that come and
+ * go look worse than having one less; a new screen mode starts over. */
+static uint32_t effects_on, effects_seen, layer_pixels;
+static void screen_changed(void)
+{
+    layer_pixels = (uint32_t)canvas->width * (uint32_t)canvas->height;
+    effects_seen = 0;
+}
+static int32_t sys_effect_on(const gw_effect_list *list, uint32_t i)
+{
+    device_queried = 1;
+    if (list == 0 || list->size < sizeof(gw_effect_list) || list->cost == 0 || i >= list->count || i >= GW_EFFECTS_MAX || canvas->bpp != 4u) {
+        return 0;
+    }
+    const uint32_t fixed = hal_device_info()->effects_fixed;
+    const uint32_t fit = fixed != 0u ? fixed & ~EFFECTS_FIXED : effects_fit(list, layer_pixels, draw_budget_now());
+    effects_on = effects_seen ? effects_on & fit : fit;
+    effects_seen = 1;
+    return (int32_t)(effects_on >> i & 1u);
+}
 
 int api_device_queried(void) { return device_queried; }
 int api_language_queried(void) { return language_queried; }
@@ -1499,7 +1661,7 @@ static uint32_t sys_info(uint32_t key)
     case GW_INFO_EFFECTS:
         return hal_device_info()->effects;
     case GW_INFO_DRAW_BUDGET:
-        return (uint32_t)((uint64_t)hal_device_info()->draw_budget * 60u / fps);
+        return draw_budget_now();
     case GW_INFO_DRAW_LAST:
         return draw_last;
     case GW_INFO_DENSITY:
@@ -1511,6 +1673,8 @@ static uint32_t sys_info(uint32_t key)
         screen_game_scale(&n, &d);
         return (uint32_t)((uint64_t)n * 65536u / d);
     }
+    case GW_INFO_HD_MEMORY:
+        return tfont_pooled() ? pool_size() : 0u;
     default:
         return 0;
     }
@@ -1613,7 +1777,7 @@ const api_draw_part *api_draw_parts(void) { return peak_parts; }
     }
 static const char *image_kind(const gw_image_draw *d)
 {
-    int moved = d != 0 && d->size >= sizeof(gw_image_draw) &&
+    int moved = d != 0 && d->size >= GW_IMAGE_DRAW_LEAST &&
                 (d->angle != 0 || (d->scale_x != 0 && d->scale_x != GW_FX_ONE) || (d->scale_y != 0 && d->scale_y != GW_FX_ONE));
     return moved ? "rotated or scaled image" : "image";
 }
@@ -1659,7 +1823,7 @@ static const gw_storage_api storage = {sizeof(gw_storage_api), st_load, st_save}
 static const gw_time_api timeapi = {sizeof(gw_time_api), tm_frame, tm_random, tm_seed};
 static const gw_mem_api mem = {sizeof(gw_mem_api), mem_alloc, mem_free, mem_heap_free};
 static const gw_sys_api sys = {sizeof(gw_sys_api), sys_exit, sys_width, sys_height, sys_buttons, sys_info, sys_device,
-                                sys_layout, sys_menu_key};
+                                sys_layout, sys_menu_key, sys_effect_on};
 static const gw_debug_api debug = {sizeof(gw_debug_api), dbg_log, dbg_cycles, dbg_export};
 static const gw_match_api match_api = {sizeof(gw_match_api), mt_info, mt_end, mt_set_seat_data, mt_check, mt_online};
 static const gw_api api = {GW_ABI_MAJOR, GW_ABI_MINOR, sizeof(gw_api), &gfx, &input, &audio, &assets,
@@ -1750,13 +1914,16 @@ const gw_api *api_start(loaded_game *g, const char *path, gwr_canvas *c, uint32_
     memset(canvases, 0, sizeof(canvases)); /* the pixels of the canvases were in the heap, and heap_init has
                                             * already reclaimed all of it */
 #if HAL_SCALED_SCREEN
-    pool_block_count = pool_peak = 0; /* reclaim all HD memory too */
+    pool_block_count = pool_peak = pool_closed = pool_reads = 0; /* reclaim all HD memory too */
 #endif
+    draw_reset();
     target = 0;
     screen_w = canvas->width;
     screen_h = canvas->height;
+    screen_changed();
     entry_fn = g->entry;
     fps = g->header.fps;
+    pace_start(&draw_pace, hal_device_info()->live_budget ? (uint32_t)((uint64_t)hal_device_info()->draw_budget * 60u / fps) : 0u);
     frame_count = 0;
     rumble_left = 0;
     buttons_now = buttons_prev = 0;
@@ -1821,14 +1988,17 @@ void api_system_volume_changed(void)
 uint32_t api_screen_mode(uint32_t mode)
 {
     gfx_set_target(0);
+    draw_here();
     uint32_t m = screen_set_mode(mode);
     screen_w = canvas->lw;
     screen_h = canvas->lh;
+    screen_changed();
     return m;
 }
 
 int32_t api_event(gw_event ev, uint32_t arg)
 {
+    draw_here(); /* events draw directly */
     int32_t rc = entry_fn(cur_api, ev, arg);
     gfx_set_target(0); /* back to the screen after the event: the system goes on to show it or
                         * to draw the system menu */
@@ -1883,6 +2053,7 @@ static int run_frame(void)
     canvas->cost = 0;
     parts_reset();
     uint32_t t0 = hal_micros();
+    draw_begin(canvas, hal_draw_bands(), !in_match); /* a match copies the canvases for every snapshot */
     entry_fn(cur_api, GW_EVENT_UPDATE, 0);
     rumble_frame();
     uint32_t t1 = hal_micros();
@@ -1890,6 +2061,7 @@ static int run_frame(void)
         entry_fn(cur_api, GW_EVENT_RENDER, 0);
     }
     gfx_set_target(0); /* switches back to the screen automatically when RENDER ends */
+    draw_end();
     uint32_t t2 = hal_micros();
     draw_last = canvas->cost;
     if (draw_last > draw_peak) {
@@ -1903,7 +2075,8 @@ static int run_frame(void)
         pack_stop(); /* found while reading ahead */
     }
     last_times.update = t1 - t0;
-    last_times.render = t2 - t1;
+    last_times.render = t2 - t1 + draw_gpu_micros();
+    last_times.gpu = draw_gpu_micros();
     last_times.music = hal_micros() - t2;
     return exit_requested;
 }
@@ -1922,9 +2095,11 @@ void api_render(void)
     parts_reset();
     uint32_t t0 = hal_micros();
     frame_count--; /* RENDER sees the same frame number as in run_frame (where it has not been increased yet) */
+    draw_begin(canvas, hal_draw_bands(), !in_match); /* a match copies the canvases for every snapshot */
     entry_fn(cur_api, GW_EVENT_RENDER, 0);
     frame_count++;
     gfx_set_target(0);
+    draw_end();
     draw_last = canvas->cost;
     if (draw_last > draw_peak) {
         draw_peak = draw_last;
@@ -2098,6 +2273,18 @@ uint32_t api_draw_last(void)
     return draw_last;
 }
 
+void api_pace(uint32_t work)
+{
+    if (pace_frame(&draw_pace, work, last_times.render, draw_last, 1000000u / fps)) {
+        log_printf("game: frames take too long, draw budget now %u\n", (unsigned)draw_pace.budget);
+    }
+}
+
+uint32_t api_pace_budget(void)
+{
+    return (uint32_t)((uint64_t)draw_pace.budget * fps / 60u);
+}
+
 void api_last_frame_times(api_frame_times *out)
 {
     *out = last_times;
@@ -2105,6 +2292,7 @@ void api_last_frame_times(api_frame_times *out)
 
 void api_stop(void)
 {
+    draw_stop();
     records_flush(); /* records reported while the game was exiting */
     api_rumble_stop();
     for (uint32_t v = 0; v < GWM_VOICES; v++) {
@@ -2172,12 +2360,15 @@ void api_peaks(api_peak_info *out)
 {
     out->draw = draw_peak;
     out->draw_frame = draw_peak_frame;
-    out->draw_budget = (uint32_t)((uint64_t)hal_device_info()->draw_budget * 60u / fps);
+    out->draw_budget = draw_budget_now();
+    out->effects_on = effects_seen ? effects_on : 0u;
+    out->pixels = layer_pixels;
     out->heap = heap_peak();
     out->heap_size = heap_size;
 #if HAL_SCALED_SCREEN
     out->hd = pool_peak;
     out->hd_size = pool_size();
+    out->hd_reads = pool_reads;
 #else
     out->hd = out->hd_size = 0;
 #endif

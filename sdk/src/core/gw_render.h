@@ -68,6 +68,15 @@ typedef struct gwr_canvas {
                                                  * below), limited to UINT32_MAX */
     const struct gwr_costs *costs;              /* Weights for counting the draw cost (the set that was
                                                  * selected at gwr_init) */
+#ifndef GWR_RGB565_ONLY
+    uint8_t dry;                                /* Not 0: only count the draw cost, exactly as when drawing, and touch
+                                                 * no pixels (pixels and stage may be NULL). Used while the drawing is
+                                                 * recorded (gw_list.h); only on 4-byte canvases with
+                                                 * GWR_COSTS_STD */
+    struct gwr_sink *sink;                      /* Not NULL: hand over primitives instead of writing pixels (gwr_sink
+                                                 * below). Needs stage at every scale; only on 4-byte canvases */
+    const struct gwr_canvas *whole;             /* Inside the renderer: the canvas this one stands in for */
+#endif
     uint32_t *stage;                            /* Scratch area when the scale is greater than 1: lw x lh values */
     int32_t dirty_x0, dirty_y0, dirty_x1, dirty_y1; /* Range of the canvas that one drawing operation has drawn (for
                                                      * the scratch area, in logical pixels) */
@@ -77,6 +86,74 @@ typedef struct gwr_canvas {
         uint32_t p32[256];
     } palette;
 } gwr_canvas;
+
+#ifndef GWR_RGB565_ONLY
+/* What a canvas with a sink draws (gwr_canvas.sink, used to draw with a GPU: gw_gpu.h): positions are already clipped and
+ * in physical pixels, with the same rounding as when the renderer writes the pixels itself. Everything the pointers
+ * lead to is only valid during the call.
+ * FILL: color. SHAPE: fill_shape. IMAGE: one frame sampled at physical pixels. GLYPH: smooth text. BLOCK: what one of
+ * the original drawing functions has left in the scratch area, each value covers a whole logical pixel.
+ * BLUR: blur the canvas whose pixels are u.blur.pixels. */
+enum { GWR_PRIM_FILL, GWR_PRIM_SHAPE, GWR_PRIM_IMAGE, GWR_PRIM_GLYPH, GWR_PRIM_BLOCK, GWR_PRIM_BLUR };
+/* The light of an IMAGE. For each light 12 values, the same numbers the CPU works with (lit_light in gw_render.c):
+ *   a lamp: x, y (physical pixels), 127 * 4096 / radius, height in 1/127 of the radius (above 0);
+ *   a direction: to the light, 0; halfway between the light and the player, 0;
+ *   then for both, from the 9th on: blue, green, red. */
+typedef struct gwr_lit {
+    const gwr_image *normal;            /* the normal map, laid out like the image */
+    const uint8_t *pixels;              /* this frame */
+    uint32_t count;                     /* 1..GW_LIGHTS_MAX */
+    int16_t light[GW_LIGHTS_MAX][12];
+} gwr_lit;
+
+typedef struct gwr_prim {
+    uint32_t kind;
+    int32_t x0, y0, x1, y1; /* The pixels to look at: [x0, x1) x [y0, y1), never empty (0 for BLUR) */
+    uint32_t blend, weight; /* GW_BLEND_*; 0..256 (256 without blending) */
+    uint32_t color;         /* FILL, GLYPH; IMAGE with GW_DRAW_TINT */
+    union {
+        struct {
+            uint8_t kind, edge_curve, paint, paint_curve;
+            uint8_t opacity0, opacity1;     /* of the two colors */
+            uint32_t color0, color1;
+            float ax, ay, bx, by, cx, cy;   /* RECT: center, half width and height; CIRCLE: center; LINE: both ends;
+                                             * TRIANGLE: three corners, the inside on the right of each edge */
+            float r, stroke, feather;
+            float gx, gy, gdx, gdy;         /* LINEAR: start and direction; RADIAL: center, and the radius in gdx */
+        } shape;
+        struct {
+            const gwr_image *img;
+            const uint8_t *pixels;          /* this frame */
+            uint32_t frame;
+            const uint32_t *palette;        /* indexed images: index i has palette[i]; 0 and above limit is not drawn */
+            uint32_t limit;
+            uint32_t flags;                 /* GW_FLIP_*, GW_DRAW_KEYED, _TINT, _SMOOTH */
+            int32_t sx, sy, sw, sh;         /* the block of the frame */
+            float x, y, ox, oy;             /* the origin on the target, and in the block */
+            const gwr_lit *lit;             /* NULL: without light */
+            uint32_t logical;               /* the target is looked at in whole logical pixels: all of x, y, dx, dy are
+                                             * logical, taken at the center of the logical pixel */
+            float m00, m01, m10, m11;       /* target to block: u = m00 * dx + m01 * dy + ox, v = m10 * dx + m11 * dy + oy */
+        } image;
+        struct {
+            const uint8_t *bits;            /* w x h coverage values, each enlarged to k x k pixels */
+            int32_t w, h, x, y;             /* the top left corner on the target */
+            int32_t k, r;                   /* r > 0: the outline, the largest coverage within r */
+        } glyph;
+        struct {
+            const uint32_t *pixels;         /* the value of the logical pixel (x, y); GWR_STAGE_EMPTY is not drawn */
+            int32_t stride, x, y, w, h;
+        } block;
+        struct {
+            void *pixels;
+            int32_t width, height, r;
+        } blur;
+    } u;
+} gwr_prim;
+typedef struct gwr_sink {
+    void (*put)(struct gwr_sink *s, const gwr_canvas *c, const gwr_prim *p); /* the target is the canvas with c->pixels */
+} gwr_sink;
+#endif
 
 /* The physical pixel on whose edge the logical coordinate v (can be negative) lies: round(v * snum / sden), which is
  * v * snum for whole-number scales. */
@@ -124,6 +201,8 @@ static inline int64_t gwr_px(const gwr_canvas *c, int64_t v)
  *     when hd_copy_div is not 0, 1:1 true-color images and HD canvases on a 32-bit canvas (not flipped left to right,
  *     not tinted) cost less: an opaque copy is 1 unit per hd_copy_div pixels, opaque with blending or a color key is
  *     hd_copy per pixel, and with alpha hd_copy_rgba per pixel;
+ *     lit images add 1 unit per hd_light_div pixels of the bounding box, and again for every light, counting only where a
+ *     lamp reaches;
  *     smooth text tfont_k * px + tfont_a for the whole block of each glyph, and for an outline that times (2r + 1) *
  *     tfont_outline. */
 typedef struct gwr_costs {
@@ -132,7 +211,7 @@ typedef struct gwr_costs {
     uint32_t blit_k, blit_a, blit_row, xform_k, xform_a, xform_drawn;
     uint32_t dot_k, dot_a, font_k, font_a, grad_k, grad_a, tile_k, tile_a, tile_run, tile_empty, tile_row;
     uint32_t shape_px, shape_grad, shape_feather, shape_stroke, shape_sum, shape_blend, shape_edge, shape_line_edge;
-    uint32_t hd_k, hd_a, hd_xform, hd_smooth[2], hd_copy_div, hd_copy, hd_copy_rgba, blur, tfont_k, tfont_a, tfont_outline;
+    uint32_t hd_k, hd_a, hd_xform, hd_smooth[2], hd_copy_div, hd_copy, hd_copy_rgba, hd_light_div, blur, tfont_k, tfont_a, tfont_outline;
 } gwr_costs;
 
 /* The sets of weights (draw_costs in the device profile file profile.json):
@@ -279,6 +358,11 @@ void gwr_resample_rgba(const uint32_t *src, uint32_t sw, uint32_t sh, uint32_t *
  * is the same with 1 / 1. */
 void gwr_draw_image_scaled(gwr_canvas *c, const gwr_image *img, uint32_t inum, uint32_t iden, uint32_t frame,
                            const gw_image_draw *d);
+/* The same, lit by the lights in d with the normal map normal (rules at gw_image_draw; d must be long enough to have
+ * them). Drawn without light when normal is NULL or does not have the size, frames and scale of img. Every pixel depends
+ * only on its position on the target, not on the clip rectangle, so a picture can be drawn in bands. */
+void gwr_draw_image_lit(gwr_canvas *c, const gwr_image *img, const gwr_image *normal, uint32_t inum, uint32_t iden,
+                        uint32_t frame, const gw_image_draw *d);
 void gwr_fill_shape(gwr_canvas *c, const gw_shape *s);
 /* Blur a block of pixels (width x height native values of bpp bytes each, scale snum / sden) (rules at canvas_blur in
  * gw_api.h); the draw cost is counted on c. */

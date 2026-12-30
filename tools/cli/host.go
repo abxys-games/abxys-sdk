@@ -136,7 +136,7 @@ func compileHost(dir string, prog hostProgram, extra []string) (string, *problem
 	}
 	// The portable runtime: the implementation of gw_api and the system services it uses, from the same source
 	// as the firmware. simulator/port.c is its port to the desktop.
-	runtime := []string{"runtime/api.c", "runtime/records.c", "runtime/stream.c", "runtime/pack.c", "services/audio.c", "services/log.c",
+	runtime := []string{"runtime/api.c", "runtime/draw.c", "runtime/records.c", "runtime/stream.c", "runtime/pack.c", "services/audio.c", "services/log.c",
 		"services/save.c", "services/screen.c", "services/settings.c"}
 	for _, f := range runtime {
 		sdkSrcs = append(sdkSrcs, filepath.Join(sdk, "firmware", filepath.FromSlash(f)))
@@ -564,7 +564,8 @@ func (h *hostProc) state() (map[string][]byte, error) {
 type hostStats struct {
 	Draw, DrawFrame, DrawBudget uint32
 	Heap, HeapSize              uint32
-	HD, HDSize                  uint32     // HD memory (0 when not used)
+	HD, HDSize, HDReads         uint32     // HD memory (0 when not used) and how often an HD image was read
+	EffectsOn, Pixels           uint32     // the declared effects that are on, and how many pixels one layer has
 	Parts                       []drawPart // the most expensive items of the frame with the highest draw cost, most expensive first
 }
 
@@ -606,7 +607,9 @@ func (h *hostProc) stats() (hostStats, error) {
 	for _, line := range body {
 		if n, _ := fmt.Sscanf(line, "stats %d %d %d %d %d", &s.Draw, &s.DrawFrame, &s.DrawBudget, &s.Heap, &s.HeapSize); n == 5 {
 			found = true
-		} else if n, _ := fmt.Sscanf(line, "hd %d %d", &s.HD, &s.HDSize); n == 2 {
+		} else if n, _ := fmt.Sscanf(line, "hd %d %d %d", &s.HD, &s.HDSize, &s.HDReads); n == 3 {
+			continue
+		} else if n, _ := fmt.Sscanf(line, "effects %x %d", &s.EffectsOn, &s.Pixels); n == 2 {
 			continue
 		} else if f := strings.Split(line, "\t"); len(f) == 6 && f[0] == "part" {
 			cost, _ := strconv.ParseUint(f[1], 10, 32)

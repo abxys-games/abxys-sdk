@@ -413,7 +413,7 @@ func runHeadless(bin string, args []string, frames int, shots []shotSpec, sheet 
 		}
 	}
 	if s, err := h.stats(); err == nil {
-		res.Peak = &testPeak{Draw: s.Draw, DrawFrame: s.DrawFrame, DrawBudget: s.DrawBudget, DrawParts: s.Parts, Heap: s.Heap, HeapSize: s.HeapSize, HD: s.HD, HDSize: s.HDSize}
+		res.Peak = &testPeak{Draw: s.Draw, DrawFrame: s.DrawFrame, DrawBudget: s.DrawBudget, DrawParts: s.Parts, Heap: s.Heap, HeapSize: s.HeapSize, HD: s.HD, HDSize: s.HDSize, HDReads: s.HDReads}
 	}
 	st, err := h.state()
 	if err != nil {

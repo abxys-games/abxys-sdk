@@ -56,6 +56,7 @@ type platform struct {
 	DrawBudget uint32 `json:"draw_budget"` // draw budget per frame at 60 frames per second; the value of gnw-zelda if omitted
 	DrawCosts  string `json:"draw_costs"`  // weights for counting draw work ("std" or "gnw", see sdk/src/core/gw_render.h); "std" if omitted
 	GameRAM    uint32 `json:"game_ram"`
+	HDMemory   int    `json:"hd_memory"` // HD memory in MB that a game may fill on this device (GW_INFO_HD_MEMORY); if omitted, what every device with this screen has
 	MaxStack   uint32 `json:"max_stack"`
 	// Has a rumble motor (gw_rumble): the settings of the Host Runtime then have Vibration, as on the device.
 	Rumble bool `json:"rumble"`
@@ -75,6 +76,9 @@ type platform struct {
 	// Screen mode of this run ("pixel", "hd" or "native"). If empty, the highest mode that the game has and the
 	// device supports (screenMode).
 	ScreenMode string `json:"-"`
+	// Only in gw test: exactly these effects of the game are on (bits in hexadecimal; empty: the system decides), and the
+	// file that gets the draw cost of every frame.
+	EffectsOn, DrawLog string `json:"-"`
 	// System language (GW_LANG_*, an index into languageCodes), read by the game with gw_language(); --language
 	// of gw run.
 	Language int `json:"-"`
@@ -369,6 +373,9 @@ func loadPlatform(id string) (*platform, error) {
 	if p.DrawCosts == "" {
 		p.DrawCosts = "std"
 	}
+	if p.HDMemory < 0 || p.HDMemory > 1024 {
+		return nil, fmt.Errorf("device description %s: hd_memory must be 0..1024 (MB)", id)
+	}
 	if p.DrawCosts != "std" && p.DrawCosts != "gnw" {
 		return nil, fmt.Errorf("device description %s: draw_costs must be \"std\" or \"gnw\"", id)
 	}
@@ -403,6 +410,15 @@ func (p *platform) hostArgs() []string {
 	args := []string{"--screen", fmt.Sprintf("%dx%d", p.Screen[0], p.Screen[1]), "--buttons", fmt.Sprintf("%x", p.buttonMask()),
 		"--game-ram", strconv.FormatUint(uint64(p.GameRAM), 10), "--effects", strconv.Itoa(p.Effects),
 		"--draw-budget", strconv.FormatUint(uint64(p.DrawBudget), 10), "--draw-costs", p.DrawCosts, "--device", device}
+	if p.EffectsOn != "" {
+		args = append(args, "--effects-on", p.EffectsOn)
+	}
+	if p.DrawLog != "" {
+		args = append(args, "--draw-log", p.DrawLog)
+	}
+	if p.HDMemory != 0 {
+		args = append(args, "--hd-memory", strconv.Itoa(p.HDMemory))
+	}
 	if p.ModernWidth != 0 {
 		args = append(args, "--width", strconv.Itoa(p.ModernWidth))
 	}

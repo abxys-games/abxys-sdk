@@ -1,5 +1,5 @@
 /* Snake: steer the snake with the d-pad to eat apples; hitting a wall or itself ends the game.
- * States: title (START or A to begin) -> play -> game over (START or A to play again).
+ * States: title (START or A to begin) -> play -> game over (START or A to play again). START pauses.
  * The best score and the number of games played are kept in save slot 0. */
 #include <gw/gw.h>
 #include <stdio.h>
@@ -33,6 +33,8 @@ static cell body[MAX_LEN];
 static int len, dir, next_dir, score, state, timer;
 static cell food;
 static save_data save;
+static int32_t paused, countdown; /* countdown: frames left of the 3, 2, 1 after a pause */
+#define COUNT_STEP 30 /* frames for each of 3, 2, 1 */
 
 static int on_snake(cell c, int count)
 {
@@ -62,6 +64,7 @@ static void new_game(void)
     dir = next_dir = DIR_RIGHT;
     score = 0;
     timer = 0;
+    paused = countdown = 0;
     place_food();
     gw_stop_music();
     state = STATE_PLAY;
@@ -132,6 +135,22 @@ void game_init(void)
     state = STATE_TITLE;
 }
 
+/* System events. Waking from sleep shows the pause, as START does; closing the system menu goes straight back, with a
+ * countdown so that the hands are on the buttons again. */
+void game_event(gw_event ev, uint32_t arg)
+{
+    (void)arg;
+    if (state != STATE_PLAY) {
+        return;
+    }
+    if (ev == GW_EVENT_RESUME) {
+        paused = 1;
+        countdown = 0;
+    } else if (ev == GW_EVENT_MENU_CLOSED && !paused) {
+        countdown = 3 * COUNT_STEP;
+    }
+}
+
 void game_update(void)
 {
     uint32_t pressed = gw_pressed(), held = gw_held();
@@ -139,6 +158,13 @@ void game_update(void)
         if (pressed & (GW_BUTTON_START | GW_BUTTON_A)) {
             new_game();
         }
+    } else if (pressed & GW_BUTTON_START) {
+        paused = !paused; /* also during the countdown */
+        countdown = paused ? 0 : 3 * COUNT_STEP;
+    } else if (paused) {
+        /* nothing moves */
+    } else if (countdown > 0) {
+        countdown--;
     } else {
         int want = turn(dir, held);
         if (want >= 0) {
@@ -150,6 +176,8 @@ void game_update(void)
     }
     gw_export_int("state", state);
     gw_export_int("score", score);
+    gw_export_int("paused", paused);
+    gw_export_int("countdown", countdown);
     gw_export_int("length", len);
     gw_export_int("head_x", body[0].x);
     gw_export_int("head_y", body[0].y);
@@ -298,6 +326,13 @@ void game_render(void)
     }
     draw_food(&v);
     draw_snake(&v);
+    if (paused || countdown > 0) {
+        gw_shape panel = gw_shape_rect(fx(cx - 60 * k), fx(v.oy + 78 * k), GW_FX(120) * k, GW_FX(44) * k, GW_FX(10) * k, GW_BLACK);
+        panel.fade0 = 64;
+        gw_fill_shape(&panel);
+        snprintf(line, sizeof(line), "%d", (int)((countdown + COUNT_STEP - 1) / COUNT_STEP));
+        text(v.title, cx, v.oy + 80 * k, CENTER, paused ? "Paused" : line, GW_WHITE);
+    }
     if (state == STATE_OVER) {
         gw_shape panel = gw_shape_rect(fx(cx - 85 * k), fx(v.oy + 72 * k), GW_FX(170) * k, GW_FX(64) * k, GW_FX(10) * k, GW_BLACK);
         panel.fade0 = 64; /* translucent, the field shows through */

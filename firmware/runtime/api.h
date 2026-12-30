@@ -89,10 +89,16 @@ void api_rumble_stop(void);
 uint32_t api_frames(void);
 /* Draw cost of the frame that has just finished (the same as GW_INFO_DRAW_LAST), used for logging slow frames. */
 uint32_t api_draw_last(void);
+/* After each frame of a game that is played (not a replay): how long the update and the drawing took, in microseconds.
+ * Lowers GW_INFO_DRAW_BUDGET when it takes too long (runtime/pace.h). api_pace_budget is what it is now, for 60 frames
+ * per second; 0 when it cannot change. */
+void api_pace(uint32_t work);
+uint32_t api_pace_budget(void);
 /* Microseconds spent in each part of the frame that has just finished: update and render of the game, and refilling
  * the music stream (reading the card). */
 typedef struct api_frame_times {
     uint32_t update, render, music;
+    uint32_t gpu; /* the part of render that another process took to pass the frame on to the GPU */
 } api_frame_times;
 void api_last_frame_times(api_frame_times *out);
 /* Hash of the state exported by the game: in the byte order of the keys, each key, a 0 byte, the 4-byte little-endian
@@ -108,8 +114,10 @@ int api_state_dropped(const char **first);
  * devices without it) and stack (devices only, 0 on the desktop). */
 typedef struct api_peak_info {
     uint32_t draw, draw_frame, draw_budget;
+    uint32_t effects_on; /* one bit for each declared effect that is on now */
+    uint32_t pixels;     /* physical pixels of the picture of the game: one layer (gw_effect_list in gw_api.h) */
     uint32_t heap, heap_size;
-    uint32_t hd, hd_size;
+    uint32_t hd, hd_size, hd_reads; /* hd_reads: how many times an HD image was read from the package */
     uint32_t stack, stack_limit;
 } api_peak_info;
 void api_peaks(api_peak_info *out);

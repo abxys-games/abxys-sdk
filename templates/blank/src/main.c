@@ -5,6 +5,7 @@
 #include "game.h"
 
 static int32_t x = 112, y = 112; /* position in the field */
+static int32_t paused;
 
 void move_player(int32_t *px, int32_t *py, uint32_t held)
 {
@@ -24,11 +25,26 @@ void game_init(void)
     gw_preload_all(ASSET_COUNT); /* load fonts and sounds into memory now, so that no frame has to read the card */
 }
 
+/* Waking from sleep shows the pause, as START does. */
+void game_event(gw_event ev, uint32_t arg)
+{
+    (void)arg;
+    if (ev == GW_EVENT_RESUME) {
+        paused = 1;
+    }
+}
+
 void game_update(void)
 {
-    move_player(&x, &y, gw_held());
+    if (gw_pressed() & GW_BUTTON_START) {
+        paused = !paused;
+    }
+    if (!paused) {
+        move_player(&x, &y, gw_held());
+    }
     gw_export_int("x", x);
     gw_export_int("y", y);
+    gw_export_int("paused", paused);
 }
 
 /* The picture is drawn with shapes (gw_fill_shape) and smooth text, not pixel art and bitmap fonts: the hd and native
@@ -47,7 +63,7 @@ void game_render(void)
     gw_clear(GW_RGB(0x0E, 0x14, 0x1F));
     gw_fill_rect(ox, 0, FIELD_W * k, FIELD_H * k, GW_RGB(0x1B, 0x2A, 0x45));
     gw_text_draw d = gw_text_draw_new(gw_fx_from_int(ox + 8 * k), GW_FX(6) * k, GW_RGB(0xC8, 0xD4, 0xE6));
-    gw_text_ex(font, "Use the arrow keys", &d);
+    gw_text_ex(font, paused ? "Paused" : "Use the arrow keys", &d);
     /* The character: a dark brown outline, a dark side and a light side, three circles for flat shading, plus two eyes. */
     gw_fixed cx = gw_fx_from_int(ox + (x + PLAYER_SIZE / 2) * k), cy = gw_fx_from_int((y + PLAYER_SIZE / 2) * k);
     gw_color line = GW_RGB(0x3A, 0x22, 0x18);

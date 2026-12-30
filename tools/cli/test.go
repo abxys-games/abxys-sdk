@@ -55,6 +55,10 @@ type testCase struct {
 	// The run on any screen that used the largest part of the draw budget (Peak is only for the script's own
 	// platform).
 	DrawHighest *drawHighest `json:"draw_highest,omitempty"`
+	// What the effects declared in game.json really cost on the script's own platform.
+	Effects []effectUse `json:"effects,omitempty"`
+	// How the script ran on its own platform and on the device of --platform.
+	Devices []deviceUse `json:"devices,omitempty"`
 	// Sheets written by the sheet command of the test script.
 	Sheets []string      `json:"sheets,omitempty"`
 	took   time.Duration // processor time of all runs added together
@@ -72,6 +76,11 @@ type testPeak struct {
 	HeapSize  uint32     `json:"heap_size"`         // heap declared in game.json (on the G&W: memory.gnw_heap, if given)
 	HD        uint32     `json:"hd,omitempty"`      // highest HD memory use (HD canvases, HD images, smooth glyphs); omitted when not used
 	HDSize    uint32     `json:"hd_size,omitempty"` // size of HD memory
+	// How many times an HD image was read from the package. Each takes time on the device; an image that is closed and drawn
+	// again is only read again if its space was needed.
+	HDReads uint32 `json:"hd_reads,omitempty"`
+	// For checkEffects: the declared effects that are on, and how many pixels one layer has.
+	effectsOn, pixels uint32
 }
 
 // drawHighest is the frame that used the largest part of the draw budget after a script has run on all the
@@ -106,6 +115,9 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 	fs.Bool("headless", true, "accepted for compatibility; tests always run headless")
 	only := fs.String("only", "", "run only the tests with these names, separated by commas: the file name without .test, or a unit test's name "+
 		"(* matches anything); run them all before you are done")
+	device := fs.String("platform", "", "compare each test script on its own platform and on this device (a name or a profile.json): the exported "+
+		"state must be the same; the report has how much of the draw budget each one uses and where effects are cut to stay within it. "+
+		"The other checks are left out, so run the tests without it before you are done")
 	pos, code, done := parseArgs(fs, "test", args, 1, stdout, stderr)
 	if done {
 		return code
@@ -125,9 +137,26 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 		out.fail(exitFailed, *p)
 		return finish()
 	}
+	var other *platform
+	if *device != "" {
+		var err error
+		if other, err = loadPlatform(*device); err != nil {
+			out.fail(exitUsage, platformProblem(*device, err))
+			return finish()
+		}
+		if p := other.checkTier(m, 0); p != nil {
+			out.fail(exitFailed, *p)
+			return finish()
+		}
+		res.Notes = append(res.Notes, "only compared the scripts with "+other.ID+" (--platform)")
+	}
 	if stale, err := outdatedAgents(dir, m); err == nil && len(stale) > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("%s %s not what gw %s writes: run 'gw agents' to update the instructions",
 			strings.Join(stale, ", "), isAre(len(stale)), Version))
+	}
+	if !pausesOnWake(dir) {
+		res.Notes = append(res.Notes, "the game does not handle GW_EVENT_RESUME: every game must show its own pause when the handheld "+
+			"wakes up from sleep (see game_event in AGENTS.md); test it with 'sleep' in a script")
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "tests", "*.test"))
 	sort.Strings(files)
@@ -199,7 +228,7 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 		}
 		for i, j := range jobs {
 			if j.script != "" {
-				jobs[i].run = func() *testCase { return runTestFile(dir, j.script, bin, repeat, m, assets, *update, *record) }
+				jobs[i].run = func() *testCase { return runTestFile(dir, j.script, bin, repeat, m, assets, *update, *record, other) }
 			}
 		}
 	}
@@ -402,10 +431,13 @@ func printTests(w io.Writer, res *testResult) {
 			for _, s := range tc.Sheets {
 				fmt.Fprintf(w, "     sheet %s\n", s)
 			}
+			printEffects(w, tc)
+			printDevices(w, tc)
 			printValues(w, tc)
 			continue
 		}
 		fmt.Fprintf(w, "FAIL %s\n", tc.Name)
+		printEffects(w, tc)
 		if tc.Kind == "script" && tc.Peak != nil && tc.Peak.DrawBudget != 0 {
 			fmt.Fprintf(w, "     %s\n", strings.TrimPrefix(peakText(tc), ", "))
 		}
@@ -432,7 +464,7 @@ func printTests(w io.Writer, res *testResult) {
 // runTestFile runs a test script. After a failed expect or snapshot it continues; it stops when the game
 // reports an error, crashes or exits early. bin does the complete run, and repeat (hostRepeat) does the other
 // checks.
-func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache, update bool, record string) *testCase {
+func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache, update bool, record string, other *platform) *testCase {
 	name := strings.TrimSuffix(filepath.Base(file), ".test")
 	rel, _ := filepath.Rel(dir, file)
 	tc := &testCase{Kind: "script", Name: name, File: filepath.ToSlash(rel), Updated: []string{}, Failures: []testFailure{}, Values: []string{},
@@ -470,10 +502,27 @@ func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache,
 		tc.Failures = append(tc.Failures, testFailure{Command: "screen " + script.screen, Message: prob.Message})
 		return tc
 	}
+	if other != nil {
+		logs, err := os.MkdirTemp("", "gw-device-")
+		if err != nil {
+			tc.Failures = append(tc.Failures, testFailure{Message: err.Error()})
+			return tc
+		}
+		defer os.RemoveAll(logs)
+		plat.DrawLog = filepath.Join(logs, "own")
+	}
 	states, ok, queried := run.play(plat, nil)
 	ok = checkDrawBudget(tc, tc.Peak, plat.ID) && ok
 	tc.Passed = ok
 	if !ok {
+		return tc
+	}
+	if other != nil {
+		if miss := script.pressed() &^ other.buttonMask(); miss != 0 {
+			tc.Values = append(tc.Values, "not run on "+other.ID+", which does not have all the buttons that the script presses")
+			return tc
+		}
+		tc.Passed = run.onDevice(plat, other, states)
 		return tc
 	}
 	// The runs below only check and do not affect each other, so list them and run them at the same time.
@@ -590,7 +639,18 @@ func runTestFile(dir, file, bin, repeat string, m *manifest, assets *assetCache,
 			why: "what gw_effects() and gw_info() return may change what is drawn or played, never the game state"}
 		runs = append(runs, crossRun{other, check, ""})
 	}
-	tc.Passed = run.cross(runs)
+	var logs []string
+	if m.Effects != nil && plat.runTier(m) == "modern" {
+		more, files, cleanup, err := run.effectRuns(plat, states)
+		if err != nil {
+			tc.Failures = append(tc.Failures, testFailure{Command: "effects", Message: err.Error()})
+			tc.Passed = false
+			return tc
+		}
+		defer cleanup()
+		runs, logs = append(runs, more...), files
+	}
+	tc.Passed = run.cross(runs) && (logs == nil || run.checkEffects(plat, logs))
 	return tc
 }
 
@@ -899,6 +959,8 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 		p.DrawBudget, p.HeapSize = st.DrawBudget, st.HeapSize
 		p.Heap = max(p.Heap, st.Heap)
 		p.HD, p.HDSize = max(p.HD, st.HD), max(p.HDSize, st.HDSize)
+		p.HDReads = max(p.HDReads, st.HDReads)
+		p.effectsOn, p.pixels = st.EffectsOn, st.Pixels
 	}
 	restart := func() error {
 		queried = queried || h.queried
@@ -1255,9 +1317,13 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 				fail(c, err.Error(), "", "")
 				ok = false
 			}
-		case "menu":
-			recEvents = append(recEvents, replayEvent{uint32(len(recFrames)), gwEventMenuClosed})
-			if err := h.event(gwEventMenuClosed); err != nil {
+		case "menu", "sleep":
+			ev := gwEventMenuClosed
+			if c.op == "sleep" {
+				ev = gwEventResume
+			}
+			recEvents = append(recEvents, replayEvent{uint32(len(recFrames)), uint32(ev)})
+			if err := h.event(ev); err != nil {
 				fail(c, err.Error(), "", "")
 				ok = false
 			}

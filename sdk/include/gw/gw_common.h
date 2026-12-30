@@ -21,7 +21,7 @@
 /* ABI version. There is no compatibility guarantee before the official release: a change raises the version, and old
  * game packages are compiled again (docs/sdk-and-abi.md). */
 #define GW_ABI_MAJOR 2u
-#define GW_ABI_MINOR 18u
+#define GW_ABI_MINOR 21u
 
 /* Profiles (docs/sdk-and-abi.md): declared by the game in its manifest and written into the
  * header of the game package. */

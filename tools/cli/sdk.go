@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/abxys-games/abxys-sdk"
 	"github.com/abxys-games/abxys-sdk/internal/toolchain"
@@ -41,9 +42,13 @@ func sdkRoot() (string, error) {
 		base = os.TempDir()
 	}
 	dir := filepath.Join(base, "sdk", Version+"-"+hex.EncodeToString(h.Sum(nil))[:12])
-	if _, err := os.Stat(filepath.Join(dir, ".complete")); err == nil {
+	if used, err := os.Stat(filepath.Join(dir, ".complete")); err == nil {
+		if now := time.Now(); now.Sub(used.ModTime()) > time.Hour {
+			_ = os.Chtimes(filepath.Join(dir, ".complete"), now, now)
+		}
 		return dir, nil
 	}
+	pruneSDKs(filepath.Dir(dir), time.Now().Add(-sdkKeep))
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return "", err
 	}
@@ -71,4 +76,28 @@ func sdkRoot() (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+// sdkKeep is how long an unpacked source tree stays after its last use. A tree that is needed again is unpacked again.
+const sdkKeep = 24 * time.Hour
+
+// pruneSDKs deletes the trees in base (one per gw build, about 50 MB each) that were last used before the given time.
+// The time of .complete is the time of the last use; a tree without it was never finished.
+func pruneSDKs(base string, before time.Time) {
+	entries, _ := os.ReadDir(base)
+	for _, e := range entries {
+		dir := filepath.Join(base, e.Name())
+		used, err := os.Stat(filepath.Join(dir, ".complete"))
+		if err != nil {
+			used, err = os.Stat(dir)
+		}
+		if err != nil || !e.IsDir() || !used.ModTime().Before(before) {
+			continue
+		}
+		// Rename first, so that another gw never finds half a tree.
+		old := filepath.Join(base, "old-"+e.Name())
+		if os.Rename(dir, old) == nil {
+			_ = os.RemoveAll(old)
+		}
+	}
 }

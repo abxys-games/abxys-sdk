@@ -64,7 +64,8 @@ typedef struct gwp_code {
     uint32_t init_count;   /* Number of entries in .init_array */
     uint32_t reserved[3];  /* gw writes the number of bytes of instructions into entry 0 (the rest is data), used by
                             * the platform checks and the sandbox on handhelds. 0 in packages built by gw 0.2.29 or
-                            * earlier */
+                            * earlier. Entry 1 holds flags for the system, not part of the interface for games
+                            * (LOADER_CODE_* in firmware/runtime/loader.h) */
 } gwp_code;
 
 /* Content of the signature section. gw pack writes a placeholder section whose algorithm is GWP_SIG_NONE; when the

@@ -27,6 +27,68 @@ static gw_color rgb(uint32_t r, uint32_t g, uint32_t b)
 #define WIDE(c) ((c)->bpp == 4u)
 #endif
 
+/* The canvas only counts the draw cost and writes no pixels (gwr_canvas.dry). */
+#ifdef GWR_RGB565_ONLY
+#define DRY(c) 0
+#else
+#define DRY(c) ((c)->dry != 0)
+#endif
+
+/* The canvas hands over primitives instead of writing pixels (gwr_sink). */
+#ifdef GWR_RGB565_ONLY
+#define SINK(c) 0
+#else
+#define SINK(c) ((c)->sink != NULL)
+static gwr_prim prim(const gwr_canvas *c, uint32_t kind, int64_t x0, int64_t y0, int64_t x1, int64_t y1)
+{
+    gwr_prim p;
+    memset(&p, 0, sizeof(p));
+    p.kind = kind;
+    p.x0 = (int32_t)x0;
+    p.y0 = (int32_t)y0;
+    p.x1 = (int32_t)x1;
+    p.y1 = (int32_t)y1;
+    p.blend = c->blend;
+    p.weight = c->blend == GW_BLEND_NONE ? 256u : c->blend_weight;
+    return p;
+}
+/* A block of a true-color image drawn by one of the original drawing functions: the pixels may be a canvas of which only
+ * the sink has the newest ones, so it is not drawn into the scratch area. c is the stand-in canvas of the logical size, all
+ * coordinates are logical, m is in 16.16. */
+static void put_logical(const gwr_canvas *c, const gwr_image *img, uint32_t frame, const int32_t block[4], const int64_t range[4],
+                        int64_t x, int64_t y, int32_t ox, int32_t oy, const int64_t m[4], uint32_t flags, uint32_t tint)
+{
+    const gwr_canvas *w = c->whole;
+    const float F = 1.0f / 65536.0f;
+    gwr_prim p = prim(w, GWR_PRIM_IMAGE, gwr_px(w, range[0]), gwr_px(w, range[1]), gwr_px(w, range[2]), gwr_px(w, range[3]));
+    p.color = tint;
+    p.u.image.img = img;
+    p.u.image.pixels = img->pixels + (size_t)frame * img->width * img->height * img->colors;
+    p.u.image.frame = frame;
+    p.u.image.flags = flags;
+    p.u.image.sx = block[0];
+    p.u.image.sy = block[1];
+    p.u.image.sw = block[2];
+    p.u.image.sh = block[3];
+    p.u.image.x = (float)x;
+    p.u.image.y = (float)y;
+    p.u.image.ox = (float)ox;
+    p.u.image.oy = (float)oy;
+    p.u.image.logical = 1;
+    p.u.image.m00 = (float)m[0] * F;
+    p.u.image.m01 = (float)m[1] * F;
+    p.u.image.m10 = (float)m[2] * F;
+    p.u.image.m11 = (float)m[3] * F;
+    w->sink->put(w->sink, w, &p);
+}
+static void put_fill(const gwr_canvas *c, int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint32_t v)
+{
+    gwr_prim p = prim(c, GWR_PRIM_FILL, x0, y0, x1, y1);
+    p.color = v;
+    c->sink->put(c->sink, c, &p);
+}
+#endif
+
 static inline uint32_t pack565(gw_color c)
 {
     return ((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu);
@@ -80,7 +142,7 @@ const gwr_costs gwr_costs_table[2] = {
     /* GWR_COSTS_STD: from measurements on the RG34XX */
     {.call = 32, .clear_div = 4, .fill = {1, 1, 1, 1}, .px = {1, 3, 3, 3}, .blit_k = 1, .xform_k = 2, .dot_k = 1, .font_k = 1, .grad_k = 2,
      .tile_k = 1, .tile_row = 8, .shape_px = 4, .shape_grad = 2, .shape_feather = 2, .shape_stroke = 2, .hd_k = 2,
-     .hd_smooth = {7, 12}, .hd_copy_div = 4, .hd_copy = 1, .hd_copy_rgba = 2, .blur = 12, .tfont_k = 2, .tfont_outline = 1},
+     .hd_smooth = {7, 12}, .hd_copy_div = 4, .hd_copy = 1, .hd_copy_rgba = 2, .hd_light_div = 2, .blur = 12, .tfont_k = 2, .tfont_outline = 1},
     /* GWR_COSTS_GNW: from measurements with gnwcal on the G&W; 1 unit is about 2.3 cycles */
     {.call = 100, .span = 40, .clear_div = 1, .fill = {1, 6, 7, 10}, .px = {1, 6, 7, 10}, .line_px = 12, .circle_row = 100, .tri_row = 75,
      .blit_k = 1, .blit_a = 3, .blit_row = 36, .xform_k = 1, .xform_a = 5, .xform_drawn = 16, .dot_k = 1, .dot_a = 22,
@@ -123,6 +185,11 @@ GWR_COLD void gwr_init(gwr_canvas *c, void *pixels, int32_t width, int32_t heigh
     c->blend_weight = WIDE(c) ? 256u : 32u;
     c->cost = 0;
     c->costs = selected_costs;
+#ifndef GWR_RGB565_ONLY
+    c->dry = 0;
+    c->sink = NULL;
+    c->whole = NULL;
+#endif
     gw_color pal[256];
     gwr_default_palette(pal);
     gwr_set_palette(c, pal, 0, 256);
@@ -256,6 +323,37 @@ static ALWAYS_INLINE uint32_t blend_px(int wide, uint32_t mode, uint32_t a, uint
     return (uint16_t)((r > 31u ? 31u : r) << 11 | (g > 63u ? 63u : g) << 5 | (b > 31u ? 31u : b));
 }
 
+#ifndef GWR_RGB565_ONLY
+/* ---- Lit images (gw_light in gw_api.h) ----
+ * Everything is in units of 1/127. For each light: k is how directly the light falls on the surface; the light added is
+ * the color of the picture times the sum of k times the color of the light, and highlights add the color of the light
+ * itself. */
+typedef struct lit_light {
+    int32_t point;         /* a lamp whose direction and distance are worked out at each pixel */
+    int32_t x, y, h, inv;  /* the lamp: physical pixels, height in 1/127 of the radius, 127 * 4096 / radius */
+    int32_t l[3], s[3];    /* a direction: to the light, and halfway between the light and the player */
+    int32_t c[3];          /* blue, green, red */
+    uint8_t w[128];        /* a lamp: by (u * u + v * v) >> 7, how far away it is on the picture: the falloff divided by
+                            * the distance to the lamp, so that the direction to it counts as 127 long */
+} lit_light;
+
+typedef struct lit_job {
+    const gwr_image *map;
+    const uint32_t *normal; /* start of the frame */
+    int turned;             /* the normals have to be turned with the image: */
+    int32_t m[4];           /* target x = m[0] * nx + m[1] * ny, y = m[2] * nx + m[3] * ny, in 1/65536 */
+    int alpha;              /* the normal map has alpha */
+    uint32_t count;
+    uint64_t area;          /* pixels to work out, added up over the lights: a lamp only counts where it reaches */
+    lit_light light[GW_LIGHTS_MAX];
+} lit_job;
+
+#define LIT_CHUNK 64 /* pixels lit at a time */
+#define LIT_FAR 116  /* w is 0 from here on */
+
+static ALWAYS_INLINE int32_t lit_clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+#endif
+
 #if defined(__aarch64__) && defined(__ARM_NEON) && !defined(GWR_RGB565_ONLY) && !defined(GWR_NO_SIMD)
 #define GWR_NEON
 #include "gw_render_neon.h"
@@ -288,6 +386,9 @@ static ALWAYS_INLINE uint32_t blend_px(int wide, uint32_t mode, uint32_t a, uint
 /* Write the n pixels starting at pixel i with the same native value v. */
 static void row_fill(gwr_canvas *c, int64_t i, int64_t n, uint32_t v)
 {
+    if (DRY(c)) {
+        return;
+    }
     uint32_t a = c->blend_weight;
 #ifdef GWR_NEON
     if (WIDE(c)) {
@@ -349,7 +450,7 @@ static void row_fill(gwr_canvas *c, int64_t i, int64_t n, uint32_t v)
 static void row_index(gwr_canvas *c, int64_t i, const uint8_t *src, int32_t step, int64_t n, const void *pal,
                       uint32_t limit, int tinted, uint32_t tint)
 {
-    if (limit == 0) {
+    if (limit == 0 || DRY(c)) {
         return;
     }
     uint32_t a = c->blend_weight;
@@ -443,6 +544,7 @@ static void stage_begin(const gwr_canvas *c, gwr_canvas *p)
     p->scale = 1;
     p->snum = p->sden = 1;
     p->stage = NULL;
+    p->sink = NULL;
     p->clip_x0 = p->lclip_x0 = c->lclip_x0;
     p->clip_y0 = p->lclip_y0 = c->lclip_y0;
     p->clip_x1 = p->lclip_x1 = c->lclip_x1;
@@ -460,10 +562,25 @@ static void stage_end(gwr_canvas *c, const gwr_canvas *p)
     uint64_t logical = p->cost > c->costs->call ? p->cost - c->costs->call : 0u;
     charge(c, c->costs->call, 1);
     charge(c, logical * c->snum * c->snum / ((uint64_t)c->sden * c->sden), 1);
-    if (p->dirty_x0 >= p->dirty_x1 || p->dirty_y0 >= p->dirty_y1) {
+    if (DRY(c) || p->dirty_x0 >= p->dirty_x1 || p->dirty_y0 >= p->dirty_y1) {
         return;
     }
     int32_t lw = p->width;
+    if (SINK(c)) {
+        int32_t x = p->dirty_x0, y = p->dirty_y0, w = p->dirty_x1 - x, h = p->dirty_y1 - y;
+        gwr_prim q = prim(c, GWR_PRIM_BLOCK, gwr_px(c, x), gwr_px(c, y), gwr_px(c, x + w), gwr_px(c, y + h));
+        q.u.block.pixels = c->stage + (int64_t)y * lw + x;
+        q.u.block.stride = lw;
+        q.u.block.x = x;
+        q.u.block.y = y;
+        q.u.block.w = w;
+        q.u.block.h = h;
+        c->sink->put(c->sink, c, &q);
+        for (int32_t k = 0; k < h; k++) {
+            memset(c->stage + (int64_t)(y + k) * lw + x, 0xFF, (size_t)w * 4u); /* GWR_STAGE_EMPTY */
+        }
+        return;
+    }
     if (c->sden > 1u) {
         /* Fractional scale: the logical pixel (x, y) is enlarged to the block [px(x), px(x + 1)) x [px(y),
          * px(y + 1)); some blocks are one pixel wider than others, with no gaps between neighbors */
@@ -518,7 +635,7 @@ static void stage_end(gwr_canvas *c, const gwr_canvas *p)
  * enlarges it, and returns. */
 #define STAGED(call)                                                                                                   \
     do {                                                                                                               \
-        if (c->scale > 1u) {                                                                                           \
+        if (c->scale > 1u || SINK(c)) {                                                                                \
             gwr_canvas p_;                                                                                             \
             stage_begin(c, &p_);                                                                                       \
             call;                                                                                                      \
@@ -532,6 +649,19 @@ void gwr_clear(gwr_canvas *c, gw_color color)
 {
     uint32_t n = (uint32_t)(c->width * c->height), v = gwr_native(c, color);
     charge(c, c->costs->call + n / c->costs->clear_div, 1);
+    if (DRY(c)) {
+        return;
+    }
+#ifndef GWR_RGB565_ONLY
+    if (SINK(c)) {
+        gwr_prim p = prim(c, GWR_PRIM_FILL, 0, 0, c->width, c->height);
+        p.blend = GW_BLEND_NONE;
+        p.weight = 256;
+        p.color = v;
+        c->sink->put(c->sink, c, &p);
+        return;
+    }
+#endif
     if (WIDE(c)) {
         uint32_t *d = (uint32_t *)c->pixels, i = 0;
 #ifdef GWR_NEON
@@ -550,7 +680,7 @@ void gwr_clear(gwr_canvas *c, gw_color color)
 
 void gwr_fill_rect(gwr_canvas *c, gw_rect r, gw_color color_in)
 {
-    if (c->scale > 1u) {
+    if (c->scale > 1u || SINK(c)) {
         /* With a scale greater than 1 the scratch area is not needed: the clip rectangle lies on the borders of
          * logical pixels, so the logical rectangle is clipped first, then converted to physical pixels and written
          * directly row by row with the blend mode.
@@ -567,6 +697,14 @@ void gwr_fill_rect(gwr_canvas *c, gw_rect r, gw_color color_in)
         }
         charge(c, (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0) * c->snum * c->snum / ((uint64_t)c->sden * c->sden), 1);
         int64_t px0 = gwr_px(c, x0), px1 = gwr_px(c, x1);
+#ifndef GWR_RGB565_ONLY
+        if (SINK(c)) {
+            if (!DRY(c)) {
+                put_fill(c, px0, gwr_px(c, y0), px1, gwr_px(c, y1), v);
+            }
+            return;
+        }
+#endif
         for (int64_t py = gwr_px(c, y0), py1 = gwr_px(c, y1); py < py1; py++) {
             row_fill(c, py * c->width + px0, px1 - px0, v);
         }
@@ -661,7 +799,7 @@ void gwr_draw_line(gwr_canvas *c, int32_t ax, int32_t ay, int32_t bx, int32_t by
     uintptr_t w = (uintptr_t)c->width, m = (uintptr_t)(m0 + dir * i0);
     uintptr_t idx = steep ? m * w + (uintptr_t)sv : (uintptr_t)sv * w + m;
     uintptr_t mstep = steep ? (uintptr_t)dir * w : (uintptr_t)dir, sstep = steep ? 1u : w;
-    int direct = c->blend == GW_BLEND_NONE, wide = WIDE(c);
+    int direct = c->blend == GW_BLEND_NONE && !DRY(c), wide = WIDE(c); /* row_fill skips a dry canvas */
     acc -= q * den;
     for (int64_t i = i0; i <= i1; i++) {
         if (sv >= slo && sv < shi) {
@@ -960,6 +1098,16 @@ static void blit(gwr_canvas *c, const gwr_image *img, uint32_t frame, int32_t sx
     const gwr_costs *k = c->costs;
     charge(c, (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0), k->blit_k * pixel_weight(c) + k->blit_a);
     charge(c, (uint64_t)(y1 - y0), k->blit_row);
+    if (DRY(c)) {
+        return;
+    }
+#ifndef GWR_RGB565_ONLY
+    if (SINK(c)) {
+        const int64_t one[4] = {65536, 0, 0, 65536};
+        put_logical(c, img, frame, (const int32_t[4]){sx, sy, sw, sh}, (const int64_t[4]){x0, y0, x1, y1}, x, y, 0, 0, one, flags, tint);
+        return;
+    }
+#endif
     if (img->first_char == 0) {
         blit_rgb(c, img, sx, sy, sw, sh, x, y, x0, x1, y0, y1, flags, tint);
         return;
@@ -1019,7 +1167,7 @@ void gwr_draw_image(gwr_canvas *c, const gwr_image *img, uint32_t frame, int32_t
 static void image_ex(gwr_canvas *c, const gwr_image *img, uint32_t frame, const gw_image_draw *d)
 {
     call_cost(c);
-    if (img == NULL || d == NULL || frame >= img->frames || d->size < sizeof(gw_image_draw)) {
+    if (img == NULL || d == NULL || frame >= img->frames || d->size < GW_IMAGE_DRAW_LEAST) {
         return;
     }
     /* The block to draw: intersected with the whole frame. */
@@ -1076,6 +1224,9 @@ static void image_ex(gwr_canvas *c, const gwr_image *img, uint32_t frame, const 
     }
     touch(c, x0, y0, x1, y1);
     charge(c, (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0), c->costs->xform_k * pixel_weight(c) + c->costs->xform_a);
+    if (DRY(c)) {
+        return; /* xform_drawn is 0 in the weights that dry canvases are used with */
+    }
     uint64_t inside = 0; /* pixels whose sample falls inside the block (including transparent ones): counted with
                           * xform_drawn at the end */
     /* Inverse transform (16.16): the offset (dx, dy) from (x, y) on the screen corresponds in the block to
@@ -1085,6 +1236,13 @@ static void image_ex(gwr_canvas *c, const gwr_image *img, uint32_t frame, const 
      * floor(v); if it is outside the block, nothing is drawn. */
     int64_t inv_x = ((int64_t)1 << 32) / scale_x, inv_y = ((int64_t)1 << 32) / scale_y;
     int64_t m00 = (cs * inv_x) >> 16, m01 = (sn * inv_x) >> 16, m10 = (-sn * inv_y) >> 16, m11 = (cs * inv_y) >> 16;
+#ifndef GWR_RGB565_ONLY
+    if (SINK(c)) {
+        put_logical(c, img, frame, (const int32_t[4]){sx, sy, sw, sh}, (const int64_t[4]){x0, y0, x1, y1}, x, y, ox, oy,
+                    (const int64_t[4]){m00, m01, m10, m11}, flags, tint);
+        return;
+    }
+#endif
     const uint8_t *src = img->pixels + (uint32_t)frame * (uint32_t)(img->width * img->height);
     int tinted = (flags & GW_DRAW_TINT) != 0;
     uint32_t limit;
@@ -1135,7 +1293,7 @@ static void image_ex(gwr_canvas *c, const gwr_image *img, uint32_t frame, const 
     charge(c, inside, c->costs->xform_drawn);
 }
 
-static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t dd, uint32_t frame, const gw_image_draw *d);
+static void image_hd(gwr_canvas *c, const gwr_image *img, const gwr_image *normal, uint32_t dn, uint32_t dd, uint32_t frame, const gw_image_draw *d);
 
 void gwr_draw_image_ex(gwr_canvas *c, const gwr_image *img, uint32_t frame, const gw_image_draw *d)
 {
@@ -1144,17 +1302,32 @@ void gwr_draw_image_ex(gwr_canvas *c, const gwr_image *img, uint32_t frame, cons
 
 /* Draw at physical pixels if the scale of the source is greater than 1 or sampling at physical pixels is requested
  * (GW_DRAW_SUBPIXEL, GW_DRAW_SMOOTH), or if the image has alpha; otherwise draw in the original way. */
-void gwr_draw_image_scaled(gwr_canvas *c, const gwr_image *img, uint32_t inum, uint32_t iden, uint32_t frame,
-                           const gw_image_draw *d)
+void gwr_draw_image_lit(gwr_canvas *c, const gwr_image *img, const gwr_image *normal, uint32_t inum, uint32_t iden,
+                        uint32_t frame, const gw_image_draw *d)
 {
     int rgba = img != NULL && img->first_char == 0 && img->colors == GWR_RGBA;
-    if (d != NULL && d->size >= sizeof(gw_image_draw) &&
-        (rgba || inum > iden || (d->flags & (GW_DRAW_SUBPIXEL | GW_DRAW_SMOOTH)) != 0)) {
-        image_hd(c, img, inum, iden, frame, d);
+    if (d != NULL && d->size >= GW_IMAGE_DRAW_LEAST &&
+        (rgba || inum > iden || normal != NULL || (d->flags & (GW_DRAW_SUBPIXEL | GW_DRAW_SMOOTH)) != 0)) {
+        image_hd(c, img, normal, inum, iden, frame, d);
         return;
     }
+#ifndef GWR_RGB565_ONLY
+    if (SINK(c) && img != NULL && img->first_char == 0) {
+        gwr_canvas p;
+        stage_begin(c, &p);
+        p.sink = c->sink;
+        p.whole = c;
+        image_ex(&p, img, frame, d);
+        return; /* nothing was drawn into the scratch area */
+    }
+#endif
     STAGED(image_ex(&p_, img, frame, d));
     image_ex(c, img, frame, d);
+}
+
+void gwr_draw_image_scaled(gwr_canvas *c, const gwr_image *img, uint32_t inum, uint32_t iden, uint32_t frame, const gw_image_draw *d)
+{
+    gwr_draw_image_lit(c, img, NULL, inum, iden, frame, d);
 }
 
 void gwr_draw_tiles(gwr_canvas *c, const gwr_image *tiles, const uint8_t *map, uint32_t map_w,
@@ -1216,6 +1389,9 @@ static void glyph_rows(gwr_canvas *c, const uint16_t *rows, int32_t width, int32
         }
     }
     charge(c, dots, c->costs->dot_k * pixel_weight(c) + c->costs->dot_a);
+    if (DRY(c)) {
+        return;
+    }
     uint32_t a = c->blend_weight;
 #define BIT(gx, gy) ((rows[gy] >> (width - 1 - (gx))) & 1u)
     DISPATCH(GLYPH_DOTS)
@@ -1312,6 +1488,9 @@ static uint32_t dither565(const int32_t v[3], uint32_t t)
  * classic profile; otherwise all four are the same). Expanded by pixel format and blend mode. */
 static void gradient_line(gwr_canvas *c, int horizontal, int64_t o, int64_t q0, int64_t q1, const uint32_t col[4])
 {
+    if (DRY(c)) {
+        return;
+    }
     uint32_t a = c->blend_weight;
     int64_t stride = horizontal ? c->width : 1;
 #define LINE(T, W, M)                                                                                                  \
@@ -2327,6 +2506,39 @@ void gwr_fill_shape(gwr_canvas *c, const gw_shape *sh)
         charge(c, (uint64_t)(px1 - px0) * (uint64_t)(py1 - py0), k->shape_px + extra + (pixel_weight(c) - 1u) * k->shape_blend);
         charge(c, (uint64_t)((px1 - px0) + (py1 - py0)), sh->kind == GW_SHAPE_LINE ? k->shape_line_edge : k->shape_edge);
     }
+    if (DRY(c)) {
+        return;
+    }
+#ifndef GWR_RGB565_ONLY
+    if (SINK(c)) {
+        const float F = 1.0f / 256.0f;
+        gwr_prim p = prim(c, GWR_PRIM_SHAPE, px0, py0, px1, py1);
+        int tri = sh->kind == GW_SHAPE_TRIANGLE;
+        p.u.shape.kind = sh->kind;
+        p.u.shape.edge_curve = sh->edge_curve;
+        p.u.shape.paint = sh->paint;
+        p.u.shape.paint_curve = sh->paint_curve;
+        p.u.shape.opacity0 = (uint8_t)f.op0;
+        p.u.shape.opacity1 = (uint8_t)f.op1;
+        p.u.shape.color0 = f.solid;
+        p.u.shape.color1 = gwr_native(c, sh->color1);
+        p.u.shape.ax = (float)(tri ? g.vx[0] : g.ax) * F;
+        p.u.shape.ay = (float)(tri ? g.vy[0] : g.ay) * F;
+        p.u.shape.bx = (float)(tri ? g.vx[1] : g.bx) * F;
+        p.u.shape.by = (float)(tri ? g.vy[1] : g.by) * F;
+        p.u.shape.cx = (float)g.vx[2] * F;
+        p.u.shape.cy = (float)g.vy[2] * F;
+        p.u.shape.r = tri ? 0.0f : (float)g.r * F;
+        p.u.shape.stroke = (float)stroke * F;
+        p.u.shape.feather = (float)feather * F;
+        p.u.shape.gx = (float)f.gx0 * F;
+        p.u.shape.gy = (float)f.gy0 * F;
+        p.u.shape.gdx = (float)(sh->paint == GW_PAINT_RADIAL ? f.gr : f.gdx) * F;
+        p.u.shape.gdy = (float)f.gdy * F;
+        c->sink->put(c->sink, c, &p);
+        return;
+    }
+#endif
 #ifdef GWR_NEON
     if (neon_shape(c, &g, &f, px0, px1, py0, py1)) {
         return;
@@ -2419,6 +2631,170 @@ static inline uint32_t src_rgb(const gwr_canvas *c, const gwr_image *img, const 
 
 #define MF 20 /* number of fractional bits of the fixed-point inverse transform */
 
+#ifndef GWR_RGB565_ONLY
+/* ---- Lit images: the rules are at lit_light above ---- */
+/* A pixel of the normal map as the rows below want it: turned with the image, with alpha. */
+static uint32_t lit_normal(const lit_job *t, uint32_t n)
+{
+    n = t->alpha ? n : n | 0x80000000u;
+    if (t->turned) {
+        int32_t x = (int32_t)(n >> 16 & 255u) - 128, y = (int32_t)(n >> 8 & 255u) - 128;
+        int32_t tx = (int32_t)(((int64_t)x * t->m[0] + (int64_t)y * t->m[1] + 32768) >> 16);
+        int32_t ty = (int32_t)(((int64_t)x * t->m[2] + (int64_t)y * t->m[3] + 32768) >> 16);
+        n = (n & 0xFF0000FFu) | (uint32_t)(lit_clamp(tx, -128, 127) + 128) << 16 | (uint32_t)(lit_clamp(ty, -128, 127) + 128) << 8;
+    }
+    return n;
+}
+
+#ifndef GWR_NEON /* gw_render_neon.h has it as neon_lit */
+/* Light n pixels: base is the picture (its top byte is kept), normal comes from lit_normal, (px, py) is the first pixel
+ * on the target. solid and flat are added to every pixel of base and normal: 0xFF000000 and 0x80000000 for those without
+ * alpha. This is the standard; the NEON version gives the same bits. */
+static void lit_row_c(const lit_job *t, uint32_t *out, const uint32_t *base, uint32_t solid, const uint32_t *normal, uint32_t flat,
+                      int32_t n, int32_t px, int32_t py)
+{
+    for (int32_t i = 0; i < n; i++) {
+        const uint32_t b = base[i] | solid, m = normal[i] | flat;
+        if (m >> 24 == 0) {
+            out[i] = b;
+            continue;
+        }
+        const int32_t nx = (int32_t)(m >> 16 & 255u) - 128, ny = (int32_t)(m >> 8 & 255u) - 128, nz = (int32_t)(m & 255u) - 128;
+        const int32_t gloss = lit_clamp((int32_t)(m >> 24) - 128, 0, 127);
+        int32_t sum[3] = {0, 0, 0}, shine[3] = {0, 0, 0};
+        for (uint32_t q = 0; q < t->count; q++) {
+            const lit_light *g = &t->light[q];
+            int32_t k, s = 0;
+            if (g->point) {
+                const int32_t u = lit_clamp((int32_t)(((int64_t)(g->x - (px + i)) * g->inv) >> 12), -127, 127);
+                const int32_t v = lit_clamp((int32_t)(((int64_t)(g->y - py) * g->inv) >> 12), -127, 127);
+                /* with a normal that is 127 long the sum stays below 32767 */
+                const int32_t off = (u * u + v * v) >> 7, dot = lit_clamp(nx * u + ny * v + nz * g->h, 0, 32767);
+                k = lit_clamp((dot >> 5) * (off < LIT_FAR ? g->w[off] : 0) >> 8, 0, 255);
+            } else {
+                k = lit_clamp((nx * g->l[0] + ny * g->l[1] + nz * g->l[2]) >> 7, 0, 255);
+                s = lit_clamp((nx * g->s[0] + ny * g->s[1] + nz * g->s[2]) >> 7, 0, 127);
+                for (int p = 0; p < 5; p++) {
+                    s = s * s >> 7;
+                }
+                s = s * gloss >> 7;
+            }
+            for (int c = 0; c < 3; c++) {
+                sum[c] += k * g->c[c] >> 7;
+                shine[c] += s * g->c[c] >> 7;
+            }
+        }
+        uint32_t v = b & 0xFF000000u;
+        for (int c = 0; c < 3; c++) {
+            const int32_t w = (int32_t)(b >> (8 * c) & 255u);
+            v |= (uint32_t)lit_clamp(w + (w * lit_clamp(sum[c], 0, 255) >> 7) + shine[c], 0, 255) << (8 * c);
+        }
+        out[i] = v;
+    }
+}
+#endif
+
+/* The same for at most LIT_CHUNK pixels, drawn onto dp with the blend mode and the weight aw of its opacity. */
+static void lit_row(const lit_job *t, uint32_t *dp, const uint32_t *base, uint32_t solid, const uint32_t *normal, uint32_t flat, int32_t n,
+                    int32_t px, int32_t py, uint32_t mode, uint32_t aw)
+{
+    uint32_t lit[LIT_CHUNK];
+    int64_t k = 0;
+#ifdef GWR_NEON
+    if (mode == GW_BLEND_NONE) {
+        neon_lit(t, dp, base, solid, normal, flat, n, px, py, 1);
+        return;
+    }
+    neon_lit(t, lit, base, solid, normal, flat, n, px, py, 0);
+    k = neon_rgba(dp, lit, n, mode, aw);
+#else
+    lit_row_c(t, lit, base, solid, normal, flat, n, px, py);
+#endif
+    for (; k < n; k++) {
+        const uint32_t a = lit[k] >> 24;
+        if (a != 0) {
+            dp[k] = blend_cov(1, mode, aw, a + (a >> 7), dp[k], lit[k] & 0xFFFFFFu);
+        }
+    }
+}
+
+/* (x, y, z) made 127 long. */
+static void lit_unit(int64_t x, int64_t y, int64_t z, int32_t out[3])
+{
+    const int64_t len = max64((int64_t)isqrt64((uint64_t)(x * x + y * y + z * z)), 1);
+    out[0] = (int32_t)(x * 127 / len);
+    out[1] = (int32_t)(y * 127 / len);
+    out[2] = (int32_t)(z * 127 / len);
+}
+
+/* Prepare the lights of d for a drawing around (cx, cy) that covers x0 to x1 and y0 to y1 of the target (physical pixels).
+ * Lights that do nothing there are left out. */
+static void lit_lights(lit_job *t, const gwr_canvas *c, const gw_image_draw *d, int64_t cx, int64_t cy, int64_t x0, int64_t x1, int64_t y0,
+                       int64_t y1)
+{
+    t->count = 0;
+    t->area = 0;
+    for (uint32_t i = 0; d->lights != NULL && i < d->light_count && i < GW_LIGHTS_MAX; i++) {
+        const gw_light *from = &d->lights[i];
+        lit_light *g = &t->light[t->count];
+        uint32_t power = from->strength > 65536u ? 65536u : from->strength;
+        int64_t x = from->x, y = from->y, z = from->z;
+        uint64_t area = (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0);
+        g->point = 0;
+        if (from->radius > 0) {
+            const int64_t radius = clamp64((int64_t)from->radius * c->snum / c->sden, 16 << 16, (int64_t)4000 << 16) >> 12; /* 20.4 */
+            g->x = (int32_t)clamp64(((x + (int64_t)c->origin_x * 65536) * c->snum / c->sden) >> 16, -16000, 16000);
+            g->y = (int32_t)clamp64(((y + (int64_t)c->origin_y * 65536) * c->snum / c->sden) >> 16, -16000, 16000);
+            const int64_t high = clamp64((z * c->snum / c->sden) >> 12, radius / 4 + 1, radius);
+            g->h = (int32_t)(high * 127 / radius);
+            g->inv = (int32_t)(127 * 4096 * 16 / radius);
+            g->point = (d->flags & GW_DRAW_LIT_WHOLE) == 0;
+            if (g->point) {
+                const int64_t reach = radius / 16 + 2, w = min64(x1, g->x + reach) - max64(x0, g->x - reach);
+                const int64_t h = min64(y1, g->y + reach) - max64(y0, g->y - reach);
+                if (w <= 0 || h <= 0) {
+                    continue;
+                }
+                area = (uint64_t)w * (uint64_t)h;
+            }
+            for (int32_t e = 0; g->point && e < 128; e++) {
+                const int32_t far = (127 - e) * (127 - e) >> 7;
+                g->w[e] = (uint8_t)lit_clamp(far * 127 / (2 * (int32_t)isqrt64((uint64_t)(e * 128 + g->h * g->h))), 0, 255);
+            }
+            if (!g->point) { /* the same falloff as at a pixel, once, from the middle of the image */
+                const int64_t dx = g->x - cx, dy = g->y - cy;
+                const int64_t u = clamp64((dx * g->inv) >> 12, -127, 127), v = clamp64((dy * g->inv) >> 12, -127, 127);
+                int64_t far = max64(127 - ((u * u + v * v) >> 7), 0);
+                far = far * far >> 7;
+                power = (uint32_t)(power * (uint64_t)far / 127u);
+                x = u;
+                y = v;
+                z = g->h;
+            }
+        }
+        if (!g->point) {
+            x = clamp64(x, -(1 << 30), 1 << 30);
+            y = clamp64(y, -(1 << 30), 1 << 30);
+            z = clamp64(z, -(1 << 30), 1 << 30);
+            if (x == 0 && y == 0 && z == 0) {
+                z = 1;
+            }
+            lit_unit(x, y, z, g->l);
+            lit_unit(g->l[0], g->l[1], g->l[2] + 127, g->s);
+        }
+        int32_t most = 0;
+        for (int q = 0; q < 3; q++) {
+            g->c[q] = (int32_t)min64((int64_t)(from->color >> (8 * q) & 255u) * power >> 8, 255);
+            most = g->c[q] > most ? g->c[q] : most;
+        }
+        if (most != 0) {
+            t->count++;
+            t->area += area;
+        }
+    }
+}
+#endif
+
 /* One drawing operation of image_hd: the source, the range of the target to draw and the inverse transform
  * (explained in image_hd). */
 typedef struct hd_job {
@@ -2430,7 +2806,70 @@ typedef struct hd_job {
     int keyed, tinted, fx, fy;
     int64_t x0, x1, y0, y1, X, Y, m00, m01, m10, m11, ox, oy;
     int32_t sx, sy, sw, sh;
+#ifndef GWR_RGB565_ONLY
+    const lit_job *lit; /* NULL: without light */
+    uint32_t frame;
+#endif
 } hd_job;
+
+#ifndef GWR_RGB565_ONLY
+/* Pixels of a lit image that is scaled or turned, collected until a run is full and then lit together. */
+typedef struct lit_run {
+    uint32_t color[LIT_CHUNK], normal[LIT_CHUNK]; /* the normals as they are in the normal map */
+    uint16_t cov[LIT_CHUNK];
+    int32_t n; /* pixels so far, from first on */
+    int64_t first;
+} lit_run;
+
+static void lit_flush(const hd_job *j, lit_run *r, uint32_t *row, int64_t py, uint32_t mode)
+{
+    const uint32_t aw = j->c->blend_weight;
+    uint32_t *dp = row + r->first, lit[LIT_CHUNK];
+    int32_t k = 0;
+    if (r->n == 0) {
+        return;
+    }
+#ifdef GWR_NEON
+    k = (int32_t)neon_lit_from(j->lit, r->color, r->normal, r->color, r->normal, 0, r->n, 0, 0, 0u);
+#endif
+    for (; k < r->n; k++) {
+        r->normal[k] = lit_normal(j->lit, r->normal[k]);
+    }
+    k = 0;
+#ifdef GWR_NEON
+    neon_lit(j->lit, lit, r->color, 0u, r->normal, 0u, r->n, (int32_t)r->first, (int32_t)py, 0);
+    for (; k + 4 <= r->n; k += 4) {
+        vst1q_u32(dp + k, neon_cover(mode, aw, vmovl_u16(vld1_u16(r->cov + k)), vld1q_u32(dp + k), vandq_u32(vld1q_u32(lit + k), NEON_RGB)));
+    }
+#else
+    lit_row_c(j->lit, lit, r->color, 0u, r->normal, 0u, r->n, (int32_t)r->first, (int32_t)py);
+#endif
+    for (; k < r->n; k++) {
+        if (r->cov[k] != 0) {
+            dp[k] = blend_cov(1, mode, aw, r->cov[k], dp[k], lit[k] & 0xFFFFFFu);
+        }
+    }
+    r->n = 0;
+}
+
+static ALWAYS_INLINE void lit_add(const hd_job *j, lit_run *r, uint32_t *row, int64_t px, int64_t py, uint32_t mode, uint32_t rgb, uint32_t cov,
+                                  uint32_t normal)
+{
+    if (r->n != 0 && px - r->first >= LIT_CHUNK) {
+        lit_flush(j, r, row, py, mode);
+    }
+    if (r->n == 0) {
+        r->first = px;
+    }
+    for (; r->n < px - r->first; r->n++) { /* pixels in between that are not drawn */
+        r->color[r->n] = r->normal[r->n] = 0u;
+        r->cov[r->n] = 0;
+    }
+    r->color[r->n] = rgb | 0xFF000000u;
+    r->normal[r->n] = normal;
+    r->cov[r->n++] = (uint16_t)cov;
+}
+#endif
 
 /* Sample row by row, blend and write. wide and mode are constants (the caller expands them by the pixel format of the
  * canvas and the blend mode).
@@ -2448,8 +2887,13 @@ static ALWAYS_INLINE void hd_rows(const hd_job *j, int wide, uint32_t mode, int 
         int64_t V = ((j->m10 * DX + j->m11 * DY) >> 16) + j->oy * ((int64_t)1 << MF);
         void *row = (uint8_t *)c->pixels + (size_t)(py * c->width) * (wide ? 4u : 2u);
 #ifdef GWR_NEON
-        int four = wide && smooth && !j->keyed && img->first_char == 0 && img->colors != 2u, flipped = j->fx || j->fy;
+        int four = wide && smooth && !j->keyed && j->lit == NULL && img->first_char == 0 && img->colors != 2u, flipped = j->fx || j->fy;
         int64_t next = j->x0; /* try a group of 4 again starting at this pixel */
+#endif
+#ifndef GWR_RGB565_ONLY
+        lit_run run;
+        run.n = 0;
+        run.first = 0;
 #endif
         for (int64_t px = j->x0; px < j->x1; px++, U += j->m00, V += j->m10) {
             uint32_t rgb, cov;
@@ -2572,6 +3016,15 @@ static ALWAYS_INLINE void hd_rows(const hd_job *j, int wide, uint32_t mode, int 
                 }
             }
             uint32_t v = j->tinted ? j->tint : rgb;
+#ifndef GWR_RGB565_ONLY
+            if (wide && j->lit != NULL) {
+                int64_t u = clamp64(U >> MF, 0, sw - 1), w = clamp64(V >> MF, 0, sh - 1);
+                u = j->fx ? sw - 1 - u : u;
+                w = j->fy ? sh - 1 - w : w;
+                lit_add(j, &run, row, px, py, mode, rgb, cov, j->lit->normal[(j->sy + w) * W + j->sx + u]);
+                continue;
+            }
+#endif
             if (wide) {
                 uint32_t *dp = (uint32_t *)row + px;
                 *dp = blend_cov(1, mode, aw, cov, *dp, v);
@@ -2580,6 +3033,9 @@ static ALWAYS_INLINE void hd_rows(const hd_job *j, int wide, uint32_t mode, int 
                 *dp = (uint16_t)blend_cov(0, mode, aw, cov, *dp, pack565(v));
             }
         }
+#ifndef GWR_RGB565_ONLY
+        lit_flush(j, &run, (uint32_t *)row, py, mode);
+#endif
     }
 }
 
@@ -2607,6 +3063,30 @@ static ALWAYS_INLINE void hd_copy_rows(const hd_job *j, int64_t Xi, int64_t Yi, 
         v = j->fy ? sh - 1 - v : v;
         int64_t u0 = px0 - Xi + j->ox, base = (j->sy + v) * W + j->sx;
         void *row = (uint8_t *)c->pixels + (size_t)(py * c->width) * (wide ? 4u : 2u);
+#ifndef GWR_RGB565_ONLY
+        if (wide && j->lit != NULL) { /* true color only (image_hd) */
+            const uint32_t *sp = (const uint32_t *)(const void *)j->frame_px + base, *np = j->lit->normal + base;
+            const uint32_t solid = img->colors == 4u ? 0xFF000000u : 0u;
+            const uint32_t flat = j->lit->alpha ? 0u : 0x80000000u;
+            uint32_t from[LIT_CHUNK], facing[LIT_CHUNK];
+            const int direct = !j->fx && !j->keyed && !j->lit->turned; /* read as it is */
+            for (int64_t px = px0; px < px1; px += LIT_CHUNK) {
+                const int64_t n = min64(px1 - px, LIT_CHUNK), u = u0 + (px - px0);
+                int64_t ready = 0;
+#ifdef GWR_NEON
+                ready = direct ? 0 : neon_lit_from(j->lit, from, facing, sp, np, j->fx ? sw - 1 - u : u, n, j->fx, j->keyed, solid);
+#endif
+                for (int64_t k = ready; k < n && !direct; k++) {
+                    const int64_t at = j->fx ? sw - 1 - (u + k) : u + k;
+                    from[k] = j->keyed && (sp[at] & 0xFFFFFFu) == GW_COLOR_KEY ? 0u : sp[at] | solid;
+                    facing[k] = lit_normal(j->lit, np[at]);
+                }
+                lit_row(j->lit, (uint32_t *)row + px, direct ? sp + u : from, direct ? solid : 0u, direct ? np + u : facing, direct ? flat : 0u,
+                        (int32_t)n, (int32_t)px, (int32_t)py, mode, aw);
+            }
+            continue;
+        }
+#endif
         if (plain && wide) { /* the top byte of the source may not be 0 (gw_color values from the game); it is
                               * cleared, as when sampling */
             const uint32_t *sp = (const uint32_t *)(const void *)j->frame_px + base + u0;
@@ -2670,12 +3150,86 @@ static ALWAYS_INLINE void hd_copy_rows(const hd_job *j, int64_t Xi, int64_t Yi, 
     }
 }
 
+#ifndef GWR_RGB565_ONLY
+static gwr_lit lit_values(const lit_job *t)
+{
+    gwr_lit to;
+    memset(&to, 0, sizeof(to));
+    to.normal = t->map;
+    to.pixels = (const uint8_t *)t->normal;
+    to.count = t->count;
+    for (uint32_t i = 0; i < t->count; i++) {
+        const lit_light *g = &t->light[i];
+        int16_t *v = to.light[i];
+        if (g->point) {
+            v[0] = (int16_t)g->x;
+            v[1] = (int16_t)g->y;
+            v[2] = (int16_t)g->inv;
+            v[3] = (int16_t)g->h;
+        }
+        for (int q = 0; q < 3; q++) {
+            if (!g->point) {
+                v[q] = (int16_t)g->l[q];
+                v[4 + q] = (int16_t)g->s[q];
+            }
+            v[8 + q] = (int16_t)g->c[q];
+        }
+    }
+    return to;
+}
+
+/* The same drawing operation as a primitive. */
+static void put_image(const hd_job *j, int64_t X, int64_t Y, int smooth)
+{
+    const float F = 1.0f / 65536.0f, M = 1.0f / (float)(1 << MF);
+    gwr_prim p = prim(j->c, GWR_PRIM_IMAGE, j->x0, j->y0, j->x1, j->y1);
+    if (j->x0 >= j->x1 || j->y0 >= j->y1) {
+        return;
+    }
+    p.color = j->tint;
+    p.u.image.img = j->img;
+    p.u.image.pixels = j->frame_px;
+    p.u.image.frame = j->frame;
+    p.u.image.palette = (const uint32_t *)j->pal;
+    p.u.image.limit = j->limit;
+    p.u.image.flags = (j->fx ? GW_FLIP_X : 0u) | (j->fy ? GW_FLIP_Y : 0u) | (j->keyed ? GW_DRAW_KEYED : 0u) |
+                      (j->tinted ? GW_DRAW_TINT : 0u) | (smooth ? GW_DRAW_SMOOTH : 0u);
+    p.u.image.sx = j->sx;
+    p.u.image.sy = j->sy;
+    p.u.image.sw = j->sw;
+    p.u.image.sh = j->sh;
+    p.u.image.x = (float)X * F;
+    p.u.image.y = (float)Y * F;
+    p.u.image.ox = (float)j->ox;
+    p.u.image.oy = (float)j->oy;
+    p.u.image.m00 = (float)j->m00 * M;
+    p.u.image.m01 = (float)j->m01 * M;
+    p.u.image.m10 = (float)j->m10 * M;
+    p.u.image.m11 = (float)j->m11 * M;
+    gwr_lit lit;
+    if (j->lit != NULL) {
+        lit = lit_values(j->lit);
+        p.u.image.lit = &lit;
+    }
+    j->c->sink->put(j->c->sink, j->c, &p);
+}
+#endif
+
 /* hd_copy_rows expanded by pixel format and blend mode. */
 #ifdef GWR_RGB565_ONLY
 ALWAYS_INLINE /* called only once there */
 #endif
 static void hd_copy(const hd_job *j, int64_t Xi, int64_t Yi, int wide)
 {
+#ifndef GWR_RGB565_ONLY
+    if (SINK(j->c)) {
+        hd_job k = *j;
+        k.m00 = k.m11 = (int64_t)1 << MF;
+        k.m01 = k.m10 = 0;
+        put_image(&k, Xi * 65536, Yi * 65536, 0);
+        return;
+    }
+#endif
     switch (j->c->blend) {
     case GW_BLEND_ALPHA: wide ? hd_copy_rows(j, Xi, Yi, 1, GW_BLEND_ALPHA) : hd_copy_rows(j, Xi, Yi, 0, GW_BLEND_ALPHA); break;
     case GW_BLEND_ADD: wide ? hd_copy_rows(j, Xi, Yi, 1, GW_BLEND_ADD) : hd_copy_rows(j, Xi, Yi, 0, GW_BLEND_ADD); break;
@@ -2688,7 +3242,7 @@ static void hd_copy(const hd_job *j, int64_t Xi, int64_t Yi, int wide)
  * round(v * dn / dd), the same as gwr_px. */
 static int64_t src_px(int64_t v, int64_t dn, int64_t dd) { return dd == 1 ? v * dn : floor_div(v * dn * 2 + dd, 2 * dd); }
 
-static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t dd, uint32_t frame, const gw_image_draw *d)
+static void image_hd(gwr_canvas *c, const gwr_image *img, const gwr_image *normal, uint32_t dn, uint32_t dd, uint32_t frame, const gw_image_draw *d)
 {
     call_cost(c);
     if (img == NULL || frame >= img->frames || dd < 1u || dn < dd || dn > 6u * dd) {
@@ -2778,6 +3332,23 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
     } else {
         charge(c, area, smooth ? k->hd_smooth[c->blend != GW_BLEND_NONE] : k->hd_k * pixel_weight(c) + k->hd_a + (xform ? k->hd_xform : 0u));
     }
+#ifndef GWR_RGB565_ONLY
+    lit_job lit;
+    lit.count = 0;
+    if (normal != NULL && WIDE(c) && (d->flags & GW_DRAW_TINT) == 0 && img->first_char == 0 &&
+        (img->colors == 4u || img->colors == GWR_RGBA) && normal->first_char == 0 && (normal->colors == 4u || normal->colors == GWR_RGBA) &&
+        normal->width == img->width && normal->height == img->height && normal->frames == img->frames) {
+        lit_lights(&lit, c, d, (2 * X + minx + maxx) >> 17, (2 * Y + miny + maxy) >> 17, x0, x1, y0, y1);
+        if (lit.count != 0 && k->hd_light_div != 0) {
+            charge(c, (area + lit.area) / k->hd_light_div, 1u);
+        }
+    }
+#else
+    (void)normal;
+#endif
+    if (DRY(c)) {
+        return;
+    }
     /* Inverse transform: the offset (dx, dy) from the origin on the target (physical pixels) corresponds in the
      * source to
      *   u = (dx*cos + dy*sin) / scale_x * (D*S) / (DD*s) + ox, v = (-dx*sin + dy*cos) / scale_y * (D*S) / (DD*s) + oy
@@ -2799,6 +3370,9 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
     j.c = c;
     j.img = img;
     j.frame_px = frame_px;
+#ifndef GWR_RGB565_ONLY
+    j.frame = frame;
+#endif
     j.pal = pal;
     j.limit = limit;
     j.keyed = img->first_char == 0 && (d->flags & GW_DRAW_KEYED) != 0;
@@ -2825,6 +3399,21 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
     /* Expanded once by pixel format and blend mode (the parameters are constants, so after inlining only one
      * algorithm is left); the result is the same as testing them for every pixel. */
     int wide = WIDE(c);
+#ifndef GWR_RGB565_ONLY
+    j.lit = NULL;
+    if (lit.count != 0) {
+        const int32_t fx = j.fx != (scale_x < 0) ? -1 : 1, fy = j.fy != (scale_y < 0) ? -1 : 1;
+        lit.map = normal;
+        lit.normal = (const uint32_t *)(const void *)normal->pixels + (size_t)frame * normal->width * normal->height;
+        lit.alpha = normal->colors == GWR_RGBA;
+        lit.turned = angle != 0 || fx < 0 || fy < 0;
+        lit.m[0] = (int32_t)cs * fx;
+        lit.m[1] = (int32_t)-sn * fy;
+        lit.m[2] = (int32_t)sn * fx;
+        lit.m[3] = (int32_t)cs * fy;
+        j.lit = &lit;
+    }
+#endif
     if (copy) {
         int64_t Xi = X >> 16, Yi = Y >> 16;
 #ifndef GWR_RGB565_ONLY /* the G&W always draws at scale 1 */
@@ -2865,6 +3454,12 @@ static void image_hd(gwr_canvas *c, const gwr_image *img, uint32_t dn, uint32_t 
         hd_copy(&j, Xi, Yi, wide);
         return;
     }
+#ifndef GWR_RGB565_ONLY
+    if (SINK(c)) {
+        put_image(&j, X, Y, smooth);
+        return;
+    }
+#endif
 #ifdef GWR_NEON /* with NEON, nearest and bilinear sampling are expanded separately: in one shared loop, nearest
                  * sampling would be a tenth slower */
 #define ROWS(M) (!wide ? hd_rows(&j, 0, M, smooth) : smooth ? hd_rows(&j, 1, M, 1) : hd_rows(&j, 1, M, 0))
@@ -3056,6 +3651,20 @@ void gwr_blur(gwr_canvas *c, void *pixels, int32_t width, int32_t height, uint32
     }
     r = min64(r, 64);
     charge(c, (uint64_t)width * (uint64_t)height, c->costs->blur);
+    if (DRY(c)) {
+        return;
+    }
+#ifndef GWR_RGB565_ONLY
+    if (SINK(c)) {
+        gwr_prim p = prim(c, GWR_PRIM_BLUR, 0, 0, 0, 0);
+        p.u.blur.pixels = pixels;
+        p.u.blur.width = width;
+        p.u.blur.height = height;
+        p.u.blur.r = (int32_t)r;
+        c->sink->put(c->sink, c, &p);
+        return;
+    }
+#endif
 #ifdef GWR_RGB565_ONLY
     (void)bpp;
     blur_all(pixels, 0, width, height, (int32_t)r);
@@ -3449,6 +4058,15 @@ static void tfont_fill(gwr_canvas *c, int64_t x0, int64_t y0, int64_t x1, int64_
         return;
     }
     charge(c, (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0), pixel_weight(c));
+    if (DRY(c)) {
+        return;
+    }
+#ifndef GWR_RGB565_ONLY
+    if (SINK(c)) {
+        put_fill(c, x0, y0, x1, y1, v);
+        return;
+    }
+#endif
     for (int64_t y = y0; y < y1; y++) {
         for (int64_t x = x0; x < x1; x++) {
             put_cov(c, y * c->width + x, 256u, v);
@@ -3469,6 +4087,24 @@ static void tfont_glyph(gwr_canvas *c, const uint8_t *bits, int64_t w, int64_t h
         return;
     }
     charge(c, (uint64_t)(cx1 - cx0) * (uint64_t)(cy1 - cy0), (c->costs->tfont_k * pixel_weight(c) + c->costs->tfont_a) * (uint32_t)(2 * r + 1) * (r > 0 ? c->costs->tfont_outline : 1u));
+    if (DRY(c)) {
+        return;
+    }
+#ifndef GWR_RGB565_ONLY
+    if (SINK(c)) {
+        gwr_prim p = prim(c, GWR_PRIM_GLYPH, cx0, cy0, cx1, cy1);
+        p.color = v;
+        p.u.glyph.bits = bits;
+        p.u.glyph.w = (int32_t)w;
+        p.u.glyph.h = (int32_t)h;
+        p.u.glyph.x = (int32_t)x0;
+        p.u.glyph.y = (int32_t)y0;
+        p.u.glyph.k = (int32_t)k;
+        p.u.glyph.r = (int32_t)r;
+        c->sink->put(c->sink, c, &p);
+        return;
+    }
+#endif
     if (r == 0) {
         /* No outline: each row is written expanded by blend mode (the same as put_cov pixel by pixel); when k is 1,
          * pixels are read directly by index */
