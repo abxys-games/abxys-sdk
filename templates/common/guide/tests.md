@@ -64,7 +64,7 @@ press@1 a            # press a button for seat 1 (also hold@1 right 10); without
 leave@1              # seat 1 leaves from the next frame on: the game receives GW_EVENT_SEAT_LEFT
 ```
 
-Scripts with a match are also run once with each human seat as the local one; the state passed to `gw_match_check` must be the same. The report contains the result given to `gw_match_end`.
+Scripts with a match are also run once with each human seat as the local one; the state passed to `gw_match_check` must be the same. The report contains the result given to `gw_match_end`. A game with `netplay` also gets one test per mode, `online/<mode>`, without a script (see `guide/online.md`).
 
 After a failed `expect` or `snapshot` the script goes on, and the report lists all failures and the output of `print` / `watch` (`values` of each test in `gw test --json`).
 

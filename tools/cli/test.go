@@ -39,7 +39,7 @@ type testFailure struct {
 }
 
 type testCase struct {
-	Kind     string        `json:"kind"` // "unit" (one GW_TEST in tests/*_test.c) or "script" (tests/*.test)
+	Kind     string        `json:"kind"` // "unit" (one GW_TEST in tests/*_test.c), "script" (tests/*.test) or "online" (match_check.go)
 	Name     string        `json:"name"`
 	File     string        `json:"file"`
 	Passed   bool          `json:"passed"`
@@ -188,8 +188,12 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 			where = fmt.Sprintf("%s:%d (%s)", first.File, first.Line, tc.Name)
 			fix = "fix the game, or the unit test if the new behavior is intended"
 		}
-		out.fail(exitFailed, problem{Code: "test.failed", Message: fmt.Sprintf("%s: %s: %s", where, first.Command, first.Message),
-			Fix: fix})
+		what := first.Command + ": " + first.Message
+		if tc.Kind == "online" { // no script, so no command either
+			where, what = fmt.Sprintf("%s at frame %d", tc.Name, first.Frame), first.Message
+			fix = "fix the game: the rules for online play are in guide/online.md"
+		}
+		out.fail(exitFailed, problem{Code: "test.failed", Message: where + ": " + what, Fix: fix})
 	}
 	var jobs []testJob
 	if len(units) > 0 {
@@ -208,6 +212,11 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 	for _, f := range files {
 		jobs = append(jobs, testJob{name: strings.TrimSuffix(filepath.Base(f), ".test"), script: f})
 	}
+	if m.Netplay != nil && other == nil {
+		for i := range m.Netplay.Modes {
+			jobs = append(jobs, testJob{name: "online/" + m.Netplay.Modes[i].ID, mode: &m.Netplay.Modes[i]})
+		}
+	}
 	if *only != "" {
 		all := len(jobs)
 		if jobs, p = selectTests(jobs, *only); p != nil {
@@ -216,7 +225,7 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 		}
 		res.Notes = append(res.Notes, fmt.Sprintf("ran only %d of %d tests (--only)", len(jobs), all))
 	}
-	if slices.ContainsFunc(jobs, func(j testJob) bool { return j.script != "" }) {
+	if slices.ContainsFunc(jobs, func(j testJob) bool { return j.script != "" || j.mode != nil }) {
 		bin, p := buildHost(dir, false)
 		var repeat string
 		if p == nil {
@@ -227,6 +236,9 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 			return finish()
 		}
 		for i, j := range jobs {
+			if j.mode != nil {
+				jobs[i].run = func() *testCase { return runOnlineTest(repeat, m, assets, j.mode) }
+			}
 			if j.script != "" {
 				jobs[i].run = func() *testCase { return runTestFile(dir, j.script, bin, repeat, m, assets, *update, *record, other) }
 			}
@@ -238,9 +250,11 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 	return finish()
 }
 
-// testJob is one test: one in the unit test program, or one test script (script is its file).
+// testJob is one test: one in the unit test program, one test script (script is its file), or the match that gw
+// test plays by itself in an online mode (mode).
 type testJob struct {
 	name, script string
+	mode         *netMode
 	run          func() *testCase
 }
 
@@ -443,6 +457,10 @@ func printTests(w io.Writer, res *testResult) {
 		}
 		printValues(w, tc)
 		for _, f := range tc.Failures {
+			if tc.Kind == "online" {
+				fmt.Fprintf(w, "     at frame %d: %s\n", f.Frame, f.Message)
+				continue
+			}
 			fmt.Fprintf(w, "     %s:%d at frame %d: %s\n     %s\n", tc.File, f.Line, f.Frame, f.Command, f.Message)
 			if f.Expected != "" || f.Actual != "" {
 				fmt.Fprintf(w, "     expected %s, actual %s\n", f.Expected, f.Actual)

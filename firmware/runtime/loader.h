@@ -50,6 +50,9 @@ const char *loader_policy_text(void);
 typedef struct loaded_game {
     gwp_header header;
     uintptr_t base;         /* the load base */
+    uintptr_t data_start;   /* the first page after the instructions, which are read-only in the sandbox: everything the
+                             * game can change is from here on. The load base when the package does not say where the
+                             * instructions end */
     uint32_t image_size;    /* code and data */
     uint32_t bss_size;
     uint32_t relocs;
@@ -78,6 +81,9 @@ int loader_load(const char *path, uintptr_t base, uintptr_t limit, loaded_game *
  * game that may only run in the sandbox it splits off the sandbox process (hal_sandbox_start), and all later steps
  * happen inside it. A game that must not run is not handled here: loader_load refuses it and gives the reason. */
 void loader_enter_sandbox(const char *path);
+/* In the process outside the sandbox: may this game play online (docs/sandbox.md)? A package with a signature may; one
+ * that the player copied to the card may not, nor may a trial: it would end in the middle of a match. */
+int loader_may_play_online(void);
 /* After loader_load: how many seconds of the trial are left this time; 0 when it is not a trial. */
 uint32_t loader_trial_left(void);
 /* Trial time is counted by the process outside the sandbox with its own clock (seconds counts from this launch); gw

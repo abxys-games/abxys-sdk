@@ -54,8 +54,8 @@ static uint32_t frame_count, buttons_now, buttons_prev, fps, audio_base;
 static int exit_requested;
 static gw_rng rng;
 static uint32_t rng_seed;
-static uintptr_t mem_base, mem_end; /* code, data, BSS and heap of the game (saved as one block for
-                                     * recomputing after a rollback) */
+static uintptr_t mem_start, mem_end; /* data, BSS and heap of the game (saved as one block for
+                                      * recomputing after a rollback) */
 static uint8_t game_volume = 255;
 static uint8_t music_volume; /* set_music_volume, 255 at the start of every game */
 
@@ -1901,7 +1901,7 @@ const gw_api *api_start(loaded_game *g, const char *path, gwr_canvas *c, uint32_
     state_dropped_key[0] = '\0';
     heap_size = (uint32_t)(g->heap_end - g->heap_start);
     heap_init(g->heap_start, heap_size);
-    mem_base = g->base;
+    mem_start = g->data_start;
     mem_end = g->heap_end;
     /* For a game without an id (one linked statically into the Host Runtime) the caller chooses the save directory
      * with save_select_dir. */
@@ -2110,11 +2110,11 @@ void api_render(void)
 }
 
 /* ---- Snapshots for rollback (docs/netplay.md, local prediction) ----
- * A snapshot is the whole state of the game between two frames: the game region from its load base to the end of the heap
- * (code included, written back as is) plus the system state that game logic depends on (snap_head below). Left out: the mixer
- * and the motor (replayed frames send no commands), HD memory (only a cache, see api_snapshot_load), exported state (only for
- * tests) and statistics such as draw cost. Not supported when the game is linked into the system (desktop), because its data
- * is not in one block. */
+ * A snapshot is the whole state of the game between two frames: the game region from the end of the instructions (they
+ * never change, and in the sandbox their pages cannot be written) to the end of the heap, plus the system state that game
+ * logic depends on (snap_head below). Left out: the mixer and the motor (replayed frames send no commands), HD memory
+ * (only a cache, see api_snapshot_load), exported state (only for tests) and statistics such as draw cost. Not supported
+ * when the game is linked into the system (desktop), because its data is not in one block. */
 typedef struct snap_head {
     uint32_t frame_count, buttons_now, buttons_prev;
     int32_t exit_requested;
@@ -2145,7 +2145,7 @@ uint32_t api_snapshot_size(void)
 #if HAL_STATIC_GAME
     return 0;
 #else
-    return mem_end > mem_base ? SNAP_HEAD + (((uint32_t)(mem_end - mem_base) + 15u) & ~15u) : 0u;
+    return mem_end > mem_start ? SNAP_HEAD + (((uint32_t)(mem_end - mem_start) + 15u) & ~15u) : 0u;
 #endif
 }
 
@@ -2180,7 +2180,7 @@ void api_snapshot_save(void *buf)
     memcpy(h->palette, &canvas->palette, sizeof(h->palette));
     heap_save(&h->heap);
     memcpy(h->cache, cache, sizeof(cache));
-    memcpy((uint8_t *)buf + SNAP_HEAD, (const void *)mem_base, (size_t)(mem_end - mem_base));
+    memcpy((uint8_t *)buf + SNAP_HEAD, (const void *)mem_start, (size_t)(mem_end - mem_start));
 #else
     (void)buf;
 #endif
@@ -2251,7 +2251,7 @@ void api_snapshot_load(const void *buf)
         }
     }
 #endif
-    memcpy((void *)mem_base, (const uint8_t *)buf + SNAP_HEAD, (size_t)(mem_end - mem_base));
+    memcpy((void *)mem_start, (const uint8_t *)buf + SNAP_HEAD, (size_t)(mem_end - mem_start));
 #else
     (void)buf;
 #endif

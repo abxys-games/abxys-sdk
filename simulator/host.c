@@ -170,10 +170,13 @@ int host_match_result(gw_match_result *out)
     return api_match_result(out);
 }
 
+/* Headless "draw 0|1": frames run without RENDER, as when a handheld catches up in an online match. */
+static int no_render;
+
 int host_frame_seats(const uint16_t *seats)
 {
     uint64_t f = api_frames();
-    exit_requested = api_frame_seats(seats);
+    exit_requested = api_frame_seats_ex(seats, no_render ? API_FRAME_NO_RENDER : 0u);
     return frame_done(f);
 }
 
@@ -373,6 +376,9 @@ static int headless(void)
                 record_frame();
             }
             fprintf(reply, "ok %u%s\n", api_frames(), ex ? " exit" : "");
+        } else if (sscanf(line, "draw %u", &n) == 1) {
+            no_render = n == 0;
+            fprintf(reply, "ok\n");
         } else if (strcmp(line, "match") == 0) {
             gw_match_result r;
             uint32_t count, chain = api_match_check(&count);

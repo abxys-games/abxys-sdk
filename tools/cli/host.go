@@ -478,6 +478,16 @@ func (h *hostProc) seats(n int, buttons []uint16) (frames int, exited bool, err 
 	return frames, len(f) > 2 && f[2] == "exit", err
 }
 
+// draw turns RENDER on or off for the frames that seats runs from now on.
+func (h *hostProc) draw(on bool) error {
+	n := 0
+	if on {
+		n = 1
+	}
+	_, _, err := h.request(fmt.Sprintf("draw %d", n))
+	return err
+}
+
 // matchState is the chain of state hashes of a match (gw_match_check) and the result reported by the game
 // (gw_match_end).
 type matchState struct {

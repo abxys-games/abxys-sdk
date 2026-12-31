@@ -29,6 +29,9 @@ void draw_end(void);
 uint32_t draw_path(void);
 /* The microseconds that passing the last frame on to the GPU took outside of this process. */
 uint32_t draw_gpu_micros(void);
+/* TEMP(gpu-why): the launch is over: leave one line on whether the GPU drew it and why not (hal_gpu_tell). An empty one
+ * if tell is 0, or where there is no GPU to draw with. */
+void draw_gpu_why(int tell);
 
 /* ---- The newest pixels of the screen and the canvases can be on the GPU ---- */
 /* Bring them all here, and expect them to be changed here: call it before drawing directly or copying them. */
@@ -79,6 +82,7 @@ void draw_target(uint32_t ref);
 #define draw_end() ((void)0)
 #define draw_path() 0u
 #define draw_gpu_micros() 0u
+#define draw_gpu_why(tell) ((void)0)
 #define draw_here() ((void)0)
 #define draw_forget(p, bytes) ((void)0)
 #define draw_reset() ((void)0)

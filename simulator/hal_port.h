@@ -10,6 +10,10 @@
 #ifndef HAL_STATIC_GAME
 #define HAL_STATIC_GAME 1
 #endif
+#if !HAL_STATIC_GAME
+/* Snapshots for rollback in online matches (the libretro core, the Android app); pages never written take no memory */
+#define HAL_ROLLBACK_MEMORY (64u * 1024u * 1024u)
+#endif
 #ifndef HAL_PROFILE
 #define HAL_PROFILE GW_PROFILE_ANY
 #endif

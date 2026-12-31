@@ -55,7 +55,7 @@
       "required": ["kind", "name", "file", "passed", "frames", "restarts", "updated", "failures", "log"],
       "additionalProperties": false,
       "properties": {
-        "kind": { "enum": ["unit", "script"], "description": "unit: one GW_TEST in tests/<name>_test.c, named <file stem>/<test name>; script: one tests/<name>.test" },
+        "kind": { "enum": ["unit", "script", "online"], "description": "unit: one GW_TEST in tests/<name>_test.c, named <file stem>/<test name>; script: one tests/<name>.test; online: one match that gw test plays by itself, named online/<mode id> (file is empty)" },
         "name": { "type": "string" },
         "file": { "type": "string" },
         "passed": { "type": "boolean" },

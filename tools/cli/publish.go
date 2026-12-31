@@ -182,10 +182,6 @@ func loadListing(dir string, m *manifest) (*listing, []problem) {
 	if len(m.Screenshots) == 0 {
 		out = append(out, bad("game.json lists no \"screenshots\""))
 	}
-	if m.Netplay != nil {
-		out = append(out, problem{Code: "publish.netplay", Message: "games made by players cannot use online play yet",
-			Fix: "remove \"netplay\" from game.json and the online entry from the game's menu"})
-	}
 	return l, out
 }
 

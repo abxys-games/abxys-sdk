@@ -375,6 +375,12 @@ int hal_sandbox_active(void); /* This process is in the sandbox */
 uint32_t hal_sandbox_seconds(void); /* In the sandbox: seconds since this launch of the game, by the clock of the
                                      * process outside (sleep and standby do not count) */
 
+/* The online match of a game in the sandbox (apps/online.h): asks the process outside, which talks to the match server,
+ * to do op, and returns its answer. Both sides exchange data in the block, ONLINE_BLOCK_BYTES of shared memory that the
+ * game can write as well. */
+int32_t hal_sandbox_online(uint32_t op, uint32_t arg);
+void *hal_sandbox_online_block(void);
+
 /* How long the frames of one launch took (docs/device-api.md, plays). frames is 0 when there is nothing to report. */
 typedef struct {
     uint32_t frames, slow; /* slow: update and drawing together took longer than one frame */

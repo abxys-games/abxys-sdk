@@ -57,6 +57,7 @@ static const char *mount_prefix[MOUNTS], *mount_dir[MOUNTS];
 #include <unistd.h>
 
 #include "apps/game.h"
+#include "apps/online.h"
 #include "apps/shell.h"
 #include "apps/ui.h"
 #include "parallel.h"
@@ -957,18 +958,34 @@ int hal_sandbox_start(const char *path, const char *id)
 int hal_sandbox_lock(void) { return -1; }
 int hal_sandbox_active(void) { return 0; }
 uint32_t hal_sandbox_seconds(void) { return 0; }
+int32_t hal_sandbox_online(uint32_t op, uint32_t arg)
+{
+    (void)op;
+    (void)arg;
+    return -1;
+}
+void *hal_sandbox_online_block(void) { return NULL; }
 hal_run_times *hal_run_times_shared(void)
 {
     static hal_run_times own;
     return &own;
 }
 #else
-enum { ASK_SLEEP };
+enum { ASK_SLEEP, ASK_ONLINE }; /* ASK_ONLINE and up: the online match (apps/online.h) */
 static char sandbox_path[192];
+
+/* What the memory shared with the sandbox holds. The game can write all of it. */
+typedef struct {
+    hal_run_times times;
+    _Alignas(8) uint8_t online[ONLINE_BLOCK_BYTES];
+} port_block;
+_Static_assert(sizeof(port_block) <= SANDBOX_SHARED, "port_block must fit in the shared memory");
 
 static int32_t sandbox_do(uint32_t op, uint32_t arg)
 {
-    (void)arg;
+    if (op >= ASK_ONLINE) {
+        return online_outside(op - ASK_ONLINE, arg);
+    }
     if (op == ASK_SLEEP) {
         sandbox_pause(1);
         hal_sleep();
@@ -979,8 +996,9 @@ static int32_t sandbox_do(uint32_t op, uint32_t arg)
 }
 
 /* The game in the sandbox has ended. The boot arguments are in shared memory and were written by the game, so only
- * "back to the main menu" and "open itself again" are accepted. A game that ended without notice (a crash, or a
- * system call that is not allowed) goes back to the main menu. */
+ * "back to the main menu", "open itself again", "buy itself" and "find opponents for itself" are accepted
+ * (shell_args_from_sandbox). A game that ended without notice (a crash, or a system call that is not allowed) goes back
+ * to the main menu. */
 __attribute__((noreturn)) static void sandbox_ended(int status, const void *shared)
 {
     (void)shared;
@@ -1000,9 +1018,11 @@ uint32_t hal_sandbox_seconds(void) { return sandbox_seconds(); }
 hal_run_times *hal_run_times_shared(void)
 {
     static hal_run_times own; /* games that do not run in the sandbox */
-    void *shared = sandbox_shared();
-    return shared != NULL ? shared : &own;
+    port_block *b = sandbox_shared();
+    return b != NULL ? &b->times : &own;
 }
+int32_t hal_sandbox_online(uint32_t op, uint32_t arg) { return sandbox_request(ASK_ONLINE + op, arg); }
+void *hal_sandbox_online_block(void) { return ((port_block *)sandbox_shared())->online; }
 int hal_sandbox_judge(int (*fn)(const char *path, char *reason, uint32_t cap), const char *path, char *reason, uint32_t cap)
 {
     return sandbox_judge(fn, path, reason, cap);
