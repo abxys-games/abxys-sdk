@@ -48,11 +48,13 @@ int api_frame_seats_ex(const uint16_t *in, uint32_t flags);
 /* RENDER the frame that was computed last (with the same frame number as in run_frame). */
 void api_render(void);
 /* Snapshot for recomputing after a rollback: the whole state of the game between two frames (all memory of the
- * game region plus the parts of the system that take part in game logic). The size is fixed once api_start has
- * run; 0 means that this platform does not support it (the desktop, where game and system are linked statically).
+ * game region that was ever used plus the parts of the system that take part in game logic). api_snapshot_size is what
+ * a snapshot takes now: it grows when the game uses more of its heap than ever before, up to api_snapshot_max. 0 means
+ * that this platform does not support it (the desktop, where game and system are linked statically).
  * load goes back to the state at the time of saving, and the frames after it can be computed from there without
  * sending sound commands. */
 uint32_t api_snapshot_size(void);
+uint32_t api_snapshot_max(void);
 void api_snapshot_save(void *buf);
 void api_snapshot_load(const void *buf);
 /* The state hash chain in the snapshot (count, chain) and the result reported by the game: if there is one, it is

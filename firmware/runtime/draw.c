@@ -58,8 +58,8 @@ static uint32_t pass_cost(uint32_t from, uint32_t to)
 
 /* ---- The GPU (gw_gpu.h) ----
  * It has its own copy of the screen, the canvases, the images and the glyphs, and draws a whole frame or nothing: a frame
- * it cannot draw is drawn here. Whether it keeps up is only known from the outside: a GPU that is still busy with the
- * frame before too often is slower than the threads, and this launch goes on without it. */
+ * it cannot draw is drawn here. Whether it keeps up is only known from the outside: a GPU that falls
+ * behind too often is slower than the threads, and this launch goes on without it. */
 #define GPU_ROOM (384ull * 1024 * 1024) /* textures; more than the HD memory of a game */
 #define GPU_ROWS 400                    /* smaller pictures are cheap to draw and only cost the transfer */
 #define GPU_FAILURES 3u

@@ -2111,8 +2111,9 @@ void api_render(void)
 
 /* ---- Snapshots for rollback (docs/netplay.md, local prediction) ----
  * A snapshot is the whole state of the game between two frames: the game region from the end of the instructions (they
- * never change, and in the sandbox their pages cannot be written) to the end of the heap, plus the system state that game
- * logic depends on (snap_head below). Left out: the mixer and the motor (replayed frames send no commands), HD memory
+ * never change, and in the sandbox their pages cannot be written) to the highest place of the heap used so far, plus the
+ * system state that game logic depends on (snap_head below). Left out: the heap that was never used (copying it would
+ * take most of the time and space, as games ask for much more than they use), the mixer and the motor (replayed frames send no commands), HD memory
  * (only a cache, see api_snapshot_load), exported state (only for tests) and statistics such as draw cost. Not supported
  * when the game is linked into the system (desktop), because its data is not in one block. */
 typedef struct snap_head {
@@ -2140,12 +2141,23 @@ typedef struct snap_head {
 } snap_head;
 #define SNAP_HEAD (((uint32_t)sizeof(snap_head) + 15u) & ~15u)
 
+#define SNAP_SIZE(end) ((end) > mem_start ? SNAP_HEAD + (((uint32_t)((end) - mem_start) + 15u) & ~15u) : 0u)
+
 uint32_t api_snapshot_size(void)
 {
 #if HAL_STATIC_GAME
     return 0;
 #else
-    return mem_end > mem_start ? SNAP_HEAD + (((uint32_t)(mem_end - mem_start) + 15u) & ~15u) : 0u;
+    return SNAP_SIZE(heap_reach());
+#endif
+}
+
+uint32_t api_snapshot_max(void)
+{
+#if HAL_STATIC_GAME
+    return 0;
+#else
+    return SNAP_SIZE(mem_end);
 #endif
 }
 
@@ -2180,7 +2192,7 @@ void api_snapshot_save(void *buf)
     memcpy(h->palette, &canvas->palette, sizeof(h->palette));
     heap_save(&h->heap);
     memcpy(h->cache, cache, sizeof(cache));
-    memcpy((uint8_t *)buf + SNAP_HEAD, (const void *)mem_start, (size_t)(mem_end - mem_start));
+    memcpy((uint8_t *)buf + SNAP_HEAD, (const void *)mem_start, (size_t)(heap_reach() - mem_start));
 #else
     (void)buf;
 #endif
@@ -2220,6 +2232,7 @@ void api_snapshot_load(const void *buf)
     canvas->blend = h->blend;
     canvas->blend_weight = h->blend_weight;
     memcpy(&canvas->palette, h->palette, sizeof(h->palette));
+    uintptr_t used_now = heap_reach();
     heap_load(&h->heap);
     for (uint32_t i = 0; i < API_MAX_ASSETS; i++) {
 #if HAL_SCALED_SCREEN
@@ -2251,7 +2264,11 @@ void api_snapshot_load(const void *buf)
         }
     }
 #endif
-    memcpy((void *)mem_start, (const uint8_t *)buf + SNAP_HEAD, (size_t)(mem_end - mem_start));
+    memcpy((void *)mem_start, (const uint8_t *)buf + SNAP_HEAD, (size_t)(heap_reach() - mem_start));
+    if (used_now > heap_reach()) {
+        /* Heap that was first used after the snapshot: empty again, so a recomputed frame finds what the frame found */
+        memset((void *)heap_reach(), 0, (size_t)(used_now - heap_reach()));
+    }
 #else
     (void)buf;
 #endif
