@@ -12,17 +12,22 @@
 #define GLYPHS 8192u      /* a power of 2 */
 #define HEADS 1024u       /* a power of 2 */
 #define SHEET_MAX (4u * 1024u * 1024u) /* bytes: up to this, all frames of an image share one texture */
-#define SETTLED 30u     /* frames without drawing on a canvas until it is brought back */
+#define SETTLED 120u    /* frames without drawing on a canvas until it is brought back */
+#define COPYING 4u      /* frames until a copy is taken: the GPU is at most two behind, or it is not used */
+#define SCREEN_CMDS 8192u
+#define SPARE_MAX (256u * 256u) /* pixels: larger canvases are not worth another texture */
+#define SPARES 48u      /* so many in one go */
 #define NONE 0xFFFFFFFFu
 #define NO_UNIT GWR_GPU_UNITS
 
-enum { UNUSED, SCREEN, CANVAS, IMAGE, PAGE };
+enum { UNUSED, SCREEN, CANVAS, IMAGE, PAGE, SPARE /* was a canvas; for the next one of its size */ };
 enum { SAME, CPU_NEWER, GPU_NEWER }; /* where the newest pixels of the screen or a canvas are */
 typedef struct {
     const uint8_t *key; /* the pixels */
     uint32_t extra;     /* image: tells apart palettes and frames */
     uint32_t next;      /* in the list of its head */
     uint32_t used, drawn; /* the frame it was last used in, and a canvas was last drawn on */
+    uint32_t shown;     /* == go: the screen draws from it, in what is kept back */
     uint32_t bytes;
     uint16_t w, h;
     uint16_t cols;      /* image: frames next to each other */
@@ -57,6 +62,9 @@ struct gwr_gpu {
     /* the open draw instruction */
     uint32_t first, count, multiply, units[GWR_GPU_UNITS], unit_count;
     uint32_t target;
+    /* What is drawn on the screen is kept back until everything else is done. at: the target of the other instructions. */
+    uint32_t at, go, spares, screen_count, screen_cmds[SCREEN_CMDS];
+    uint32_t copying, copy_frame; /* 0, or the canvas that is on its way back, and since when */
 };
 
 uint32_t gwr_gpu_size(void) { return (uint32_t)((sizeof(gwr_gpu) + 7u) & ~7u); }
@@ -67,7 +75,13 @@ static void close_draw(gwr_gpu *g)
 {
     gwr_gpu_frame *f = g->f;
     if (g->count != 0) { /* there is always room for this one: see need */
-        uint32_t *w = f->cmds + f->cmd_count;
+        uint32_t *n = g->target == 0 ? &g->screen_count : &f->cmd_count;
+        uint32_t *w = (g->target == 0 ? g->screen_cmds : f->cmds) + *n;
+        if (g->target != 0 && g->target != g->at) {
+            *w++ = GWR_GPU_TARGET;
+            *w++ = g->at = g->target;
+            *n += 2u;
+        }
         w[0] = GWR_GPU_DRAW;
         w[1] = g->first;
         w[2] = g->count;
@@ -75,31 +89,53 @@ static void close_draw(gwr_gpu *g)
         for (uint32_t i = 0; i < GWR_GPU_UNITS; i++) {
             w[4u + i] = i < g->unit_count ? g->units[i] : 0u;
         }
-        f->cmd_count += 4u + GWR_GPU_UNITS;
+        *n += 4u + GWR_GPU_UNITS;
     }
     g->first = f->quad_count;
     g->count = 0;
     g->unit_count = 0;
 }
 
+/* Now the screen: what comes after this may change what it draws from. */
+static void draw_screen(gwr_gpu *g)
+{
+    gwr_gpu_frame *f = g->f;
+    close_draw(g);
+    if (g->screen_count != 0) {
+        if (g->at != 0) {
+            f->cmds[f->cmd_count++] = GWR_GPU_TARGET;
+            f->cmds[f->cmd_count++] = g->at = 0;
+        }
+        memcpy(f->cmds + f->cmd_count, g->screen_cmds, (size_t)g->screen_count * 4u);
+        f->cmd_count += g->screen_count;
+        g->screen_count = 0;
+    }
+    g->go++;
+    g->spares = 0;
+}
+
+static void changes(gwr_gpu *g, uint32_t t)
+{
+    if (t == 0 || g->tex[t].shown == g->go) {
+        draw_screen(g);
+    }
+}
+
 static void restart(gwr_gpu *g)
 {
     g->f->cmd_count = g->f->quad_count = g->f->data_count = g->f->light_count = 0;
     g->first = g->count = g->unit_count = 0;
+    g->at = g->screen_count = g->spares = 0;
+    g->go++;
 }
 
 static int run_part(gwr_gpu *g)
 {
-    close_draw(g);
+    draw_screen(g);
     if (g->f->cmd_count != 0 && !g->failed && g->run(g->user) != 0) {
         g->failed = 1;
     }
     restart(g);
-    if (g->target != 0) {
-        g->f->cmds[0] = GWR_GPU_TARGET;
-        g->f->cmds[1] = g->target;
-        g->f->cmd_count = 2;
-    }
     return g->failed ? -1 : 0;
 }
 
@@ -108,7 +144,8 @@ static int run_part(gwr_gpu *g)
 static void need(gwr_gpu *g, uint32_t cmds, uint32_t quads, uint32_t bytes)
 {
     const gwr_gpu_frame *f = g->f;
-    if (f->cmd_count + cmds + 2u * (4u + GWR_GPU_UNITS) > GWR_GPU_CMDS || f->quad_count + quads > GWR_GPU_QUADS ||
+    if (g->screen_count + 2u * (4u + GWR_GPU_UNITS) > SCREEN_CMDS ||
+        f->cmd_count + g->screen_count + cmds + 2u * (8u + GWR_GPU_UNITS) > GWR_GPU_CMDS || f->quad_count + quads > GWR_GPU_QUADS ||
         bytes > GWR_GPU_DATA - f->data_count) {
         (void)run_part(g);
     }
@@ -139,7 +176,7 @@ static uint32_t find(gwr_gpu *g, const void *key, uint32_t extra)
 
 static void unlink_texture(gwr_gpu *g, uint32_t t)
 {
-    if (g->tex[t].kind == SCREEN || g->tex[t].kind == PAGE) {
+    if (g->tex[t].kind == SCREEN || g->tex[t].kind == PAGE || g->tex[t].kind == SPARE) {
         return;
     }
     uint32_t *at = &g->heads[head_of(g->tex[t].key)];
@@ -149,6 +186,13 @@ static void unlink_texture(gwr_gpu *g, uint32_t t)
     if (*at == t) {
         *at = g->tex[t].next;
     }
+}
+
+static void link_texture(gwr_gpu *g, uint32_t t)
+{
+    uint32_t *head = &g->heads[head_of(g->tex[t].key)];
+    g->tex[t].next = *head;
+    *head = t;
 }
 
 static void drop(gwr_gpu *g, uint32_t t)
@@ -162,7 +206,14 @@ static void drop(gwr_gpu *g, uint32_t t)
     if (g->target == t) {
         close_draw(g);
         g->target = 0;
+    }
+    changes(g, t);
+    if (g->at == t) {
         CMD(g, GWR_GPU_TARGET, 0);
+        g->at = 0;
+    }
+    if (g->copying == t) {
+        g->copying = 0;
     }
     CMD(g, GWR_GPU_FREE, t);
     unlink_texture(g, t);
@@ -170,12 +221,12 @@ static void drop(gwr_gpu *g, uint32_t t)
     memset(&g->tex[t], 0, sizeof(g->tex[t]));
 }
 
-/* The image not used for the longest time; NONE if all have been used in this frame. */
+/* The image or spare texture not used for the longest time; NONE if all have been used in this frame. */
 static uint32_t oldest(const gwr_gpu *g)
 {
     uint32_t best = NONE, age = 0;
     for (uint32_t t = 1; t < GWR_GPU_TEXTURES; t++) {
-        if (g->tex[t].kind == IMAGE && g->frame - g->tex[t].used > age) {
+        if ((g->tex[t].kind == IMAGE || g->tex[t].kind == SPARE) && g->frame - g->tex[t].used > age) {
             age = g->frame - g->tex[t].used;
             best = t;
         }
@@ -214,10 +265,8 @@ static uint32_t make(gwr_gpu *g, uint32_t kind, const void *key, uint32_t extra,
     x->cols = 1;
     x->kind = (uint8_t)kind;
     x->next = NONE;
-    if (kind != PAGE) {
-        uint32_t *head = &g->heads[head_of(key)];
-        x->next = *head;
-        *head = t;
+    if (kind != PAGE && kind != SPARE) {
+        link_texture(g, t);
     }
     g->held += bytes;
     CMD(g, GWR_GPU_TEXTURE, t, format, w, h);
@@ -262,6 +311,9 @@ static uint32_t unit(gwr_gpu *g, uint32_t t)
     if (g->unit_count == GWR_GPU_UNITS) {
         close_draw(g);
     }
+    if (g->target == 0) {
+        g->tex[t].shown = g->go;
+    }
     g->units[g->unit_count] = t;
     return g->unit_count++;
 }
@@ -284,6 +336,9 @@ static int place(gwr_gpu *g, atlas *a, uint32_t format, uint32_t w, uint32_t h, 
             *again = 1;
         }
         close_draw(g); /* it draws from what was there before */
+        if (a->t[a->page] != 0) {
+            changes(g, a->t[a->page]);
+        }
     }
     if (a->t[a->page] == 0) {
         uint32_t made = make(g, PAGE, NULL, 0, ATLAS, ATLAS, format);
@@ -323,10 +378,68 @@ static uint32_t canvas_texture(gwr_gpu *g, const void *pixels, uint32_t w, uint3
                     close_draw(g);
                 }
             }
+            changes(g, t);
             send_pixels(g, t, (const uint32_t *)pixels, w, h);
         }
         g->tex[t].where = SAME;
     }
+    return t;
+}
+
+/* The canvas t is about to be drawn on: returns the texture to do that in. */
+static uint32_t draw_on(gwr_gpu *g, uint32_t t, int whole)
+{
+    texture *x = &g->tex[t];
+    uint32_t n = 1;
+    if (t != 0 && x->shown == g->go) {
+        if ((uint32_t)x->w * x->h > SPARE_MAX || g->spares == SPARES) {
+            draw_screen(g);
+        } else {
+            while (n < GWR_GPU_TEXTURES && !(g->tex[n].kind == SPARE && g->tex[n].w == x->w && g->tex[n].h == x->h && g->tex[n].shown != g->go)) {
+                n++;
+            }
+            if (n == GWR_GPU_TEXTURES) {
+                n = make(g, SPARE, NULL, 0, x->w, x->h, GWR_GPU_COLOR);
+                if (n == NONE) {
+                    return NONE;
+                }
+            }
+            if (x->shown != g->go) { /* making it has already drawn the screen */
+                return draw_on(g, t, whole);
+            }
+            close_draw(g);
+            unlink_texture(g, t);
+            g->tex[n] = *x;
+            g->tex[n].shown = g->go - 1u;
+            link_texture(g, n);
+            x->kind = SPARE;
+            x->key = NULL;
+            g->spares++;
+            if (!whole) { /* what is not drawn over stays */
+                gwr_gpu_quad *q;
+                g->target = n;
+                need(g, 0, 1, 0);
+                q = &g->f->quads[g->f->quad_count];
+                memset(q, 0, sizeof(*q));
+                q->rect[2] = q->c[2] = (float)x->w;
+                q->rect[3] = q->c[3] = (float)x->h;
+                q->a[0] = q->a[3] = 1.0f;
+                q->weight = 256.0f;
+                q->kind = GWR_QUAD_NEAREST;
+                q->flags = GWR_QUAD_OPAQUE;
+                g->first = g->f->quad_count++;
+                g->count = 1;
+                g->multiply = 0;
+                q->unit = (uint8_t)unit(g, t);
+            }
+            t = n;
+        }
+    }
+    if (g->copying == t) {
+        g->copying = 0; /* that copy is old now */
+    }
+    g->tex[t].where = GPU_NEWER;
+    g->tex[t].drawn = g->frame;
     return t;
 }
 
@@ -480,7 +593,7 @@ static const glyph *find_glyph(gwr_gpu *g, const gwr_prim *p)
     uint32_t w = (uint32_t)p->u.glyph.w * k + 2u * r, h = (uint32_t)p->u.glyph.h * k + 2u * r, t, x, y;
     int again = 0;
     if (g->glyph_count >= GLYPHS / 4u * 3u) {
-        close_draw(g);
+        draw_screen(g);
         g->glyph_atlas.page = g->glyph_atlas.x = g->glyph_atlas.y = g->glyph_atlas.row = 0;
         forget_glyphs(g);
     }
@@ -542,26 +655,23 @@ static void put(gwr_sink *s, const gwr_canvas *c, const gwr_prim *p)
     }
     if (p->kind == GWR_PRIM_BLUR) {
         uint32_t t = canvas_texture(g, p->u.blur.pixels, (uint32_t)p->u.blur.width, (uint32_t)p->u.blur.height, 0);
+        t = t != NONE ? draw_on(g, t, 0) : NONE;
         if (t != NONE) {
             close_draw(g);
             CMD(g, GWR_GPU_BLUR, t, (uint32_t)p->u.blur.r);
-            g->tex[t].where = GPU_NEWER;
-            g->tex[t].drawn = g->frame;
         }
         return;
     }
     int whole = p->kind == GWR_PRIM_FILL && p->weight == 256u && (p->blend == GW_BLEND_NONE || p->blend == GW_BLEND_ALPHA) &&
                 p->x0 == 0 && p->y0 == 0 && p->x1 == c->width && p->y1 == c->height;
     uint32_t to = canvas_texture(g, c->pixels, (uint32_t)c->width, (uint32_t)c->height, whole);
+    to = to != NONE ? draw_on(g, to, whole) : NONE;
     if (to == NONE) {
         return;
     }
-    g->tex[to].where = GPU_NEWER;
-    g->tex[to].drawn = g->frame;
     if (to != g->target) {
         close_draw(g);
         g->target = to;
-        CMD(g, GWR_GPU_TARGET, to);
     }
 
     gwr_gpu_quad q;
@@ -698,6 +808,7 @@ void gwr_gpu_lost(gwr_gpu *g)
     g->tex[0].where = CPU_NEWER;
     g->held = 0;
     g->target = 0;
+    g->copying = 0;
     g->failed = 0;
     restart(g);
     g->f->cmds[0] = GWR_GPU_RESET;
@@ -767,16 +878,17 @@ int gwr_gpu_play(gwr_gpu *g, const gwr_canvas *screen, const gwr_res *res, uint3
         bad = end == 0 || gwr_list_play(&p, words, at, end) != 0;
         at = end;
     }
-    close_draw(g);
+    draw_screen(g);
     g->words = g->words_end = NULL;
     return bad || g->failed ? -1 : 0;
 }
 
 static int fetch_one(gwr_gpu *g, uint32_t t)
 {
+    g->copying = g->copying == t ? 0u : g->copying;
     texture *x = &g->tex[t];
     uint32_t rows = GWR_GPU_DATA / 4u / x->w, *to = (uint32_t *)(void *)(uintptr_t)x->key;
-    int bad = g->f->data_count != 0 ? run_part(g) : 0; /* data is about to be written by the other side */
+    int bad = g->f->data_count != 0 || g->screen_count != 0 ? run_part(g) : 0; /* data is about to be written by the other side */
     for (uint32_t y = 0; y < x->h && bad == 0; y += rows) {
         uint32_t n = x->h - y < rows ? x->h - y : rows, count = n * x->w;
         CMD(g, GWR_GPU_READ, t, y, n, 0);
@@ -794,6 +906,7 @@ int gwr_gpu_fetch(gwr_gpu *g)
     if (g->failed) { /* what could not be carried out is thrown away; what was drawn before may still be there */
         g->failed = 0;
         g->target = 0;
+        g->copying = 0;
         restart(g);
     }
     int bad = run_part(g);
@@ -805,11 +918,40 @@ int gwr_gpu_fetch(gwr_gpu *g)
     return bad;
 }
 
+/* The copy that was begun some frames ago. */
+static void take_copy(gwr_gpu *g)
+{
+    texture *x = &g->tex[g->copying];
+    uint32_t count = (uint32_t)x->w * x->h, *to = (uint32_t *)(void *)(uintptr_t)x->key;
+    int bad = g->f->data_count != 0 ? run_part(g) : 0;
+    if (bad == 0) {
+        CMD(g, GWR_GPU_COPIED, count * 4u);
+        bad = run_part(g);
+    }
+    for (uint32_t i = 0; i < count && bad == 0; i++) {
+        to[i] = g->f->data[i] & 0xFFFFFFu;
+    }
+    x->where = bad == 0 ? SAME : x->where;
+    g->copying = 0;
+}
+
 void gwr_gpu_settle(gwr_gpu *g)
 {
+    if (g->copying != 0) {
+        if (g->frame - g->copy_frame >= COPYING) {
+            take_copy(g);
+        }
+        return;
+    }
     for (uint32_t t = 1; t < GWR_GPU_TEXTURES && !g->failed; t++) {
         if (g->tex[t].kind == CANVAS && g->tex[t].where == GPU_NEWER && g->frame - g->tex[t].drawn > SETTLED) {
-            (void)fetch_one(g, t);
+            if ((uint32_t)g->tex[t].w * g->tex[t].h > GWR_GPU_DATA / 4u) {
+                (void)fetch_one(g, t);
+            } else {
+                CMD(g, GWR_GPU_COPY, t);
+                g->copying = t;
+                g->copy_frame = g->frame;
+            }
             return;
         }
     }
@@ -847,6 +989,7 @@ void gwr_gpu_touched(gwr_gpu *g, const void *pixels)
         texture *x = &g->tex[t];
         if ((x->kind == SCREEN || x->kind == CANVAS) && (pixels == NULL || pixels == x->key)) {
             x->where = CPU_NEWER;
+            g->copying = g->copying == t ? 0u : g->copying;
         }
     }
 }
@@ -862,7 +1005,7 @@ void gwr_gpu_forget(gwr_gpu *g, const void *from, uint64_t len)
     }
     for (uint32_t i = 0; i < GLYPHS; i++) {
         if (g->glyphs[i].bits != NULL && g->glyphs[i].bits < b && g->glyphs[i].bits + g->glyphs[i].len > a) {
-            close_draw(g); /* rare enough to draw them all again */
+            draw_screen(g); /* rare enough to draw them all again */
             g->glyph_atlas.page = g->glyph_atlas.x = g->glyph_atlas.y = g->glyph_atlas.row = 0;
             forget_glyphs(g);
             break;

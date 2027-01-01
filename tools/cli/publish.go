@@ -285,7 +285,7 @@ func cmdPublish(args []string, stdout, stderr io.Writer) int {
 	}
 	res.Version = m.Version
 
-	packed, ok := testAndPack(dir, out, &res.Tests, stderr)
+	packed, ok := packAndTest(dir, "publish", out, &res.Tests, stderr)
 	if !ok {
 		return finish()
 	}

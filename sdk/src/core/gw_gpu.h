@@ -6,6 +6,10 @@
  * for each canvas and for the screen where the newest pixels are; gwr_gpu_fetch brings them back, and what was drawn by
  * the CPU in the meantime is sent again when it is needed.
  *
+ * The GPUs of phones draw a target tile by tile and load and store all of it whenever the target changes. So what is
+ * drawn on the screen comes last, in one go: the canvases never need the screen. A small canvas that the screen has been
+ * drawn from and that is then drawn on again continues in another texture; with a large one the screen is drawn so far.
+ *
  * All pixels and colors are 0xAARRGGBB, that is B, G, R, A in memory. The GPU treats them as R, G, B, A and never has
  * to swap anything except when it shows the picture. Row 0 is the top row everywhere. */
 #ifndef GW_GPU_H
@@ -31,6 +35,8 @@ enum {
     GWR_GPU_DRAW,        /* first, count, multiply, then GWR_GPU_UNITS texture numbers (0: none) */
     GWR_GPU_BLUR,        /* t, r: like gwr_blur, r in pixels */
     GWR_GPU_READ,        /* t, y, h, offset: copy rows of a color texture to data */
+    GWR_GPU_COPY,        /* t: begin to copy a color texture to where the next instruction finds it, without waiting */
+    GWR_GPU_COPIED,      /* bytes: what the last COPY copied, to the start of data; waits if it is not done yet */
     GWR_GPU_FREE,        /* t */
     GWR_GPU_RESET,       /* free all textures but the screen (the first one of a new runtime) */
     GWR_GPU_OPS
@@ -95,7 +101,8 @@ void gwr_gpu_begin(gwr_gpu *g);
  * were when the CPU last had them. */
 int gwr_gpu_fetch(gwr_gpu *g);
 /* Bring back one canvas that has not been drawn on for a while, if there is one: should the GPU lose everything, what is
- * drawn only once is still there. Call it once per frame, before drawing. */
+ * drawn only once is still there. It takes a few frames, so that nothing has to wait for the GPU. Call it once per frame,
+ * before drawing. */
 void gwr_gpu_settle(gwr_gpu *g);
 /* Read the screen of the GPU without storing it, and count the pixels that are off by more than most in some component
  * from those the CPU has drawn. UINT32_MAX if it could not be read. */

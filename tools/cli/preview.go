@@ -253,7 +253,7 @@ func cmdPreview(args []string, stdout, stderr io.Writer) int {
 			return fail(*p)
 		}
 		res.Version = m.Version
-		packed, ok := testAndPack(dir, out, &res.Tests, stderr)
+		packed, ok := packAndTest(dir, "", out, &res.Tests, stderr)
 		if !ok {
 			return finish()
 		}
@@ -284,7 +284,7 @@ func cmdPreview(args []string, stdout, stderr io.Writer) int {
 	}
 	res.Version = m.Version
 
-	packed, ok := testAndPack(dir, out, &res.Tests, stderr)
+	packed, ok := packAndTest(dir, "preview", out, &res.Tests, stderr)
 	if !ok {
 		return finish()
 	}
@@ -355,18 +355,38 @@ func raiseVersion(dir string, m *manifest, latest, cmd string, stderr io.Writer)
 	return old, nil
 }
 
-// testAndPack runs the tests and builds the package. It returns true only if both succeed. passed is the number
-// of tests that passed.
-func testAndPack(dir string, out *output, passed *int, stderr io.Writer) (*packResult, bool) {
+// maxPackage is the largest package of a player's game that ABXYS takes (the same limit as in the service).
+const maxPackage = 256 << 20
+
+// packAndTest builds the package and runs the tests. It returns true only if both succeed. passed is the number
+// of tests that passed. upload is the command that will upload the package, or empty: a package that ABXYS does
+// not take is found here, before the tests, which can take minutes.
+func packAndTest(dir, upload string, out *output, passed *int, stderr io.Writer) (*packResult, bool) {
+	fmt.Fprintln(stderr, "packing...")
+	var packed packResult
+	if !sub(cmdPack, dir, out, stderr, &packed) {
+		return nil, false
+	}
+	if p := tooLarge(packed.Size, upload); upload != "" && p != nil {
+		out.fail(exitFailed, *p)
+		return nil, false
+	}
 	fmt.Fprintln(stderr, "running the tests...")
 	var tests testResult
 	if !sub(cmdTest, dir, out, stderr, &tests) {
 		return nil, false
 	}
 	*passed = tests.Summary.Passed
-	fmt.Fprintf(stderr, "%d tests passed; packing...\n", *passed)
-	var packed packResult
-	return &packed, sub(cmdPack, dir, out, stderr, &packed)
+	fmt.Fprintf(stderr, "%d tests passed\n", *passed)
+	return &packed, true
+}
+
+func tooLarge(size int, cmd string) *problem {
+	if size <= maxPackage {
+		return nil
+	}
+	return &problem{Code: cmd + ".size", Message: fmt.Sprintf("the package is %.1f MiB, more than the %d MiB that ABXYS takes", float64(size)/(1<<20), maxPackage>>20),
+		Fix: "make the largest files in assets/ smaller, then run 'gw " + cmd + "' again"}
 }
 
 func printPreview(w io.Writer, r *previewResult) {
