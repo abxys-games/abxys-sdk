@@ -355,8 +355,11 @@ func raiseVersion(dir string, m *manifest, latest, cmd string, stderr io.Writer)
 	return old, nil
 }
 
-// maxPackage is the largest package of a player's game that ABXYS takes (the same limit as in the service).
-const maxPackage = 256 << 20
+// The largest packages that ABXYS takes (the same limits as in the service): a player's game, and its G&W version.
+const (
+	maxPackage    = 256 << 20
+	maxGnwPackage = 16 << 20
+)
 
 // packAndTest builds the package and runs the tests. It returns true only if both succeed. passed is the number
 // of tests that passed. upload is the command that will upload the package, or empty: a package that ABXYS does
@@ -367,7 +370,7 @@ func packAndTest(dir, upload string, out *output, passed *int, stderr io.Writer)
 	if !sub(cmdPack, dir, out, stderr, &packed) {
 		return nil, false
 	}
-	if p := tooLarge(packed.Size, upload); upload != "" && p != nil {
+	if p := tooLarge(&packed, upload); upload != "" && p != nil {
 		out.fail(exitFailed, *p)
 		return nil, false
 	}
@@ -381,12 +384,20 @@ func packAndTest(dir, upload string, out *output, passed *int, stderr io.Writer)
 	return &packed, true
 }
 
-func tooLarge(size int, cmd string) *problem {
-	if size <= maxPackage {
-		return nil
+func tooLarge(r *packResult, cmd string) *problem {
+	over := func(what string, size, limit int, fix string) *problem {
+		return &problem{Code: cmd + ".size", Message: fmt.Sprintf("%s is %.1f MiB, more than the %d MiB that ABXYS takes", what, float64(size)/(1<<20), limit>>20),
+			Fix: fix + ", then run 'gw " + cmd + "' again"}
 	}
-	return &problem{Code: cmd + ".size", Message: fmt.Sprintf("the package is %.1f MiB, more than the %d MiB that ABXYS takes", float64(size)/(1<<20), maxPackage>>20),
-		Fix: "make the largest files in assets/ smaller, then run 'gw " + cmd + "' again"}
+	if r.Size > maxPackage {
+		return over("the package", r.Size, maxPackage, "make the largest files in assets/ smaller")
+	}
+	for _, v := range r.Devices {
+		if v.Size > maxGnwPackage {
+			return over("the G&W version", v.Size, maxGnwPackage, "make the largest files in assets/ smaller, or leave the G&W version out: remove \"armv7em-dp\" from \"targets\" in game.json")
+		}
+	}
+	return nil
 }
 
 func printPreview(w io.Writer, r *previewResult) {

@@ -16,7 +16,7 @@ import (
 )
 
 // Version is the same as the project VERSION in CMakeLists.txt, checked by a test.
-const Version = "0.2.48"
+const Version = "0.2.49"
 
 // Exit codes, the same for all commands.
 const (
