@@ -55,6 +55,8 @@ type testCase struct {
 	// The run on any screen that used the largest part of the draw budget (Peak is only for the script's own
 	// platform).
 	DrawHighest *drawHighest `json:"draw_highest,omitempty"`
+	// The frame on any screen that changed a large canvas most often after it was drawn to the screen (see canvasNote).
+	CanvasAgain *canvasAgain `json:"canvas_again,omitempty"`
 	// What the effects declared in game.json really cost on the script's own platform.
 	Effects []effectUse `json:"effects,omitempty"`
 	// How the script ran on its own platform and on the device of --platform.
@@ -81,6 +83,15 @@ type testPeak struct {
 	HDReads uint32 `json:"hd_reads,omitempty"`
 	// For checkEffects: the declared effects that are on, and how many pixels one layer has.
 	effectsOn, pixels uint32
+	// For canvasAgain.
+	redrawn, redrawnFrame uint32
+}
+
+// canvasAgain is how often one frame changed a large canvas that it had already drawn to the screen.
+type canvasAgain struct {
+	Times uint32 `json:"times"`
+	Frame uint32 `json:"frame"`
+	On    string `json:"on"` // which screen
 }
 
 // drawHighest is the frame that used the largest part of the draw budget after a script has run on all the
@@ -247,7 +258,28 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 	for _, tc := range runTests(jobs, stderr) {
 		add(tc)
 	}
+	if n := canvasNote(res.Tests); n != "" {
+		res.Notes = append(res.Notes, n)
+	}
 	return finish()
+}
+
+// canvasNote tells when a game keeps drawing on a large canvas that is already on the screen. It works, but a handheld with a phone's
+// GPU then has to load and store the whole screen each time and drops frames. Once in a frame costs little.
+func canvasNote(tests []*testCase) string {
+	var worst *testCase
+	for _, tc := range tests {
+		if tc.CanvasAgain != nil && tc.CanvasAgain.Times > 1 && (worst == nil || tc.CanvasAgain.Times > worst.CanvasAgain.Times) {
+			worst = tc
+		}
+	}
+	if worst == nil {
+		return ""
+	}
+	c := worst.CanvasAgain
+	return fmt.Sprintf("slow on Android handhelds: frame %d of %s on %s changes a large canvas after it was drawn to the screen, %d times in "+
+		"that frame: finish each canvas first and then draw it to the screen once, or use a canvas smaller than a tenth of the picture "+
+		"(see Off-screen canvas in AGENTS.md)", c.Frame, worst.File, c.On, c.Times)
 }
 
 // testJob is one test: one in the unit test program, one test script (script is its file), or the match that gw
@@ -721,6 +753,9 @@ var assetMemoryLine = regexp.MustCompile(`^(?:game: |\[frame \d+\] )((?:no heap 
 // checkDrawBudget checks that the frame with the highest draw cost in a run did not exceed the budget, and
 // records a failure if it did (on is the device).
 func checkDrawBudget(tc *testCase, p *testPeak, on string) bool {
+	if p.redrawn > 0 && (tc.CanvasAgain == nil || p.redrawn > tc.CanvasAgain.Times) {
+		tc.CanvasAgain = &canvasAgain{p.redrawn, p.redrawnFrame, on}
+	}
 	if p.DrawBudget == 0 {
 		return true
 	}
@@ -978,6 +1013,9 @@ func (r *scriptRun) play(plat *platform, check *crossCheck) (states []map[string
 		p.Heap = max(p.Heap, st.Heap)
 		p.HD, p.HDSize = max(p.HD, st.HD), max(p.HDSize, st.HDSize)
 		p.HDReads = max(p.HDReads, st.HDReads)
+		if st.Redrawn > p.redrawn {
+			p.redrawn, p.redrawnFrame = st.Redrawn, st.RedrawnFrame
+		}
 		p.effectsOn, p.pixels = st.EffectsOn, st.Pixels
 	}
 	restart := func() error {

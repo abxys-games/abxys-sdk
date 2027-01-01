@@ -438,6 +438,9 @@ static int headless(void)
             fprintf(reply, "stats %u %u %u %u %u\n", (unsigned)p.draw, (unsigned)p.draw_frame, (unsigned)p.draw_budget,
                     (unsigned)p.heap, (unsigned)p.heap_size);
             fprintf(reply, "effects %x %u\n", (unsigned)p.effects_on, (unsigned)p.pixels);
+            if (p.redrawn != 0) {
+                fprintf(reply, "redrawn %u %u\n", (unsigned)p.redrawn, (unsigned)p.redrawn_frame);
+            }
             if (p.hd != 0) {
                 fprintf(reply, "hd %u %u %u\n", (unsigned)p.hd, (unsigned)p.hd_size, (unsigned)p.hd_reads);
             }

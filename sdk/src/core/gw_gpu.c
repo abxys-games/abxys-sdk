@@ -8,7 +8,8 @@
 
 #define ATLAS 1024u       /* side of the textures that hold many glyphs or blocks */
 #define GLYPH_PAGES 3u
-#define BLOCK_PAGES 3u    /* used in turn: the GPU may still be drawing from the last one */
+#define BLOCK_PAGES 3u    /* one for each frame in turn: the GPU is at most two behind, and a driver copies all of a texture that is still
+                           * drawn from before it changes a part */
 #define GLYPHS 8192u      /* a power of 2 */
 #define HEADS 1024u       /* a power of 2 */
 #define SHEET_MAX (4u * 1024u * 1024u) /* bytes: up to this, all frames of an image share one texture */
@@ -828,9 +829,14 @@ void gwr_gpu_init(gwr_gpu *g, gwr_gpu_frame *frame, uint64_t room, int (*run)(vo
 
 void gwr_gpu_begin(gwr_gpu *g)
 {
+    atlas *a = &g->block_atlas;
     g->frame++;
     g->target = 0;
     restart(g);
+    if (a->x != 0 || a->y != 0) { /* nothing finds a block again */
+        a->x = a->y = a->row = 0;
+        a->page = (a->page + 1u) % a->pages;
+    }
 }
 
 int gwr_gpu_run(gwr_gpu *g) { return run_part(g); }

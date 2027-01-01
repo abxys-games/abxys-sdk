@@ -817,6 +817,46 @@ static uint32_t canvas_ref(uint32_t i)
     return draw_canvas(i, canvases[i].pixels, canvases[i].width, canvases[i].height, canvases[i].snum, canvases[i].sden);
 }
 #endif
+static uint32_t layer_pixels; /* physical pixels of the picture of the game */
+
+/* ---- Canvases that are drawn on again after the screen has used them, for the note of gw test (HAL_DRAW_PARTS) ----
+ * A GPU of a phone has to load the whole screen from memory and store it again when the drawing on it is interrupted. The system draws
+ * the screen last and in one go (docs/render-auto.md), and can't when a large canvas that is already on the screen changes in the
+ * same frame. Small ones don't matter: it keeps another copy. */
+#if HAL_DRAW_PARTS && HAL_SCALED_SCREEN
+static uint32_t shown, redrawn, redrawn_peak, redrawn_frame; /* shown: one bit for each canvas */
+static void canvas_shown(gw_handle h)
+{
+    uint32_t i = canvas_slot(h);
+    if (target == 0 && canvas->bpp == 4u && i < MAX_CANVASES) {
+        shown |= 1u << i;
+    }
+}
+static void canvas_changes(uint32_t i)
+{
+    const canvas_slot_t *s = &canvases[i];
+    uint32_t px = (uint32_t)frac_px(s->width, s->snum, s->sden) * (uint32_t)frac_px(s->height, s->snum, s->sden);
+    /* SPARE_MAX in gw_gpu.c is 256 x 256 pixels: about a tenth of 960 x 640, and an HD canvas grows with the screen */
+    int large = s->snum > s->sden ? px > layer_pixels / 10u : px > 256u * 256u;
+    if ((shown & (1u << i)) != 0 && large) {
+        shown = 0; /* the screen is drawn up to here, whatever it used */
+        redrawn++;
+    }
+}
+static void redrawn_reset(void) { shown = redrawn = 0; }
+static void redrawn_keep(void)
+{
+    if (redrawn > redrawn_peak) {
+        redrawn_peak = redrawn;
+        redrawn_frame = frame_count;
+    }
+}
+#else
+static void canvas_shown(gw_handle h) { (void)h; }
+static void canvas_changes(uint32_t i) { (void)i; }
+static void redrawn_reset(void) {}
+static void redrawn_keep(void) {}
+#endif
 static void gfx_set_target(gw_handle h)
 {
     uint32_t i = canvas_slot(h);
@@ -834,6 +874,9 @@ static void gfx_set_target(gw_handle h)
         screen_sden = canvas->sden;
         screen_lw = canvas->lw;
         screen_lh = canvas->lh;
+    }
+    if (h != 0) {
+        canvas_changes(i);
     }
     draw_target(h != 0 ? canvas_ref(i) : 0u);
     target = h;
@@ -940,8 +983,10 @@ static void gfx_draw_canvas(gw_handle h, const gw_image_draw *d)
     gwr_image img, normal;
     uint32_t n, dn, nn, ndn;
     canvas_image(&img, h, &n, &dn);
+    canvas_shown(h);
     if (is_lit(d)) {
         canvas_image(&normal, d->normal, &nn, &ndn);
+        canvas_shown(d->normal);
         if (img.frames != 0 && normal.frames != 0 && nn == n && ndn == dn) {
             DRAW(canvas, gwr_list_image_lit(l_, canvas_ref(canvas_slot(h)), canvas_ref(canvas_slot(d->normal)), 0, d),
                  gwr_draw_image_lit(canvas, &img, &normal, n, dn, 0, d));
@@ -959,6 +1004,7 @@ static void gfx_canvas_blur(gw_handle h, gw_fixed radius)
         return;
     }
     uint32_t n = canvases[i].snum, d = canvases[i].sden;
+    canvas_changes(i);
     DRAW(canvas, gwr_list_blur(l_, canvas_ref(i), radius),
          gwr_blur(canvas, canvases[i].pixels, frac_px(canvases[i].width, n, d), frac_px(canvases[i].height, n, d), canvas->bpp, n, d,
                   radius));
@@ -1615,7 +1661,7 @@ static uint32_t heap_size;
 
 /* The effects of the game (runtime/effects.h). While the game runs they are only turned off, because effects that come and
  * go look worse than having one less; a new screen mode starts over. */
-static uint32_t effects_on, effects_seen, layer_pixels;
+static uint32_t effects_on, effects_seen;
 static void screen_changed(void)
 {
     layer_pixels = (uint32_t)canvas->width * (uint32_t)canvas->height;
@@ -1942,6 +1988,9 @@ const gw_api *api_start(loaded_game *g, const char *path, gwr_canvas *c, uint32_
     memset(sfx, 0, sizeof(sfx));
     memset(&music, 0, sizeof(music));
     draw_last = draw_peak = draw_peak_frame = 0;
+#if HAL_DRAW_PARTS && HAL_SCALED_SCREEN
+    redrawn_peak = redrawn_frame = 0;
+#endif
     sound_count = 0;
     audio_base = audio_position();
     (void)audio_master(AUDIO_ASAP, settings_volume());
@@ -2052,6 +2101,7 @@ static int run_frame(void)
     }
     canvas->cost = 0;
     parts_reset();
+    redrawn_reset();
     uint32_t t0 = hal_micros();
     draw_begin(canvas, hal_draw_bands(), !in_match); /* a match copies the canvases for every snapshot */
     entry_fn(cur_api, GW_EVENT_UPDATE, 0);
@@ -2069,6 +2119,7 @@ static int run_frame(void)
         draw_peak_frame = frame_count;
         parts_keep();
     }
+    redrawn_keep();
     frame_count++;
     stream_service();
     if (pack_bad()) {
@@ -2380,6 +2431,12 @@ void api_peaks(api_peak_info *out)
     out->draw_budget = draw_budget_now();
     out->effects_on = effects_seen ? effects_on : 0u;
     out->pixels = layer_pixels;
+#if HAL_DRAW_PARTS && HAL_SCALED_SCREEN
+    out->redrawn = redrawn_peak;
+    out->redrawn_frame = redrawn_frame;
+#else
+    out->redrawn = out->redrawn_frame = 0;
+#endif
     out->heap = heap_peak();
     out->heap_size = heap_size;
 #if HAL_SCALED_SCREEN

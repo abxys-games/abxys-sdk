@@ -575,6 +575,7 @@ type hostStats struct {
 	Draw, DrawFrame, DrawBudget uint32
 	Heap, HeapSize              uint32
 	HD, HDSize, HDReads         uint32     // HD memory (0 when not used) and how often an HD image was read
+	Redrawn, RedrawnFrame       uint32     // how often in one frame a large canvas that was already on the screen was drawn on again
 	EffectsOn, Pixels           uint32     // the declared effects that are on, and how many pixels one layer has
 	Parts                       []drawPart // the most expensive items of the frame with the highest draw cost, most expensive first
 }
@@ -618,6 +619,8 @@ func (h *hostProc) stats() (hostStats, error) {
 		if n, _ := fmt.Sscanf(line, "stats %d %d %d %d %d", &s.Draw, &s.DrawFrame, &s.DrawBudget, &s.Heap, &s.HeapSize); n == 5 {
 			found = true
 		} else if n, _ := fmt.Sscanf(line, "hd %d %d %d", &s.HD, &s.HDSize, &s.HDReads); n == 3 {
+			continue
+		} else if n, _ := fmt.Sscanf(line, "redrawn %d %d", &s.Redrawn, &s.RedrawnFrame); n == 2 {
 			continue
 		} else if n, _ := fmt.Sscanf(line, "effects %x %d", &s.EffectsOn, &s.Pixels); n == 2 {
 			continue

@@ -118,6 +118,7 @@ typedef struct api_peak_info {
     uint32_t draw, draw_frame, draw_budget;
     uint32_t effects_on; /* one bit for each declared effect that is on now */
     uint32_t pixels;     /* physical pixels of the picture of the game: one layer (gw_effect_list in gw_api.h) */
+    uint32_t redrawn, redrawn_frame; /* how often in one frame a large canvas that was already on the screen was drawn on again (only on the desktop) */
     uint32_t heap, heap_size;
     uint32_t hd, hd_size, hd_reads; /* hd_reads: how many times an HD image was read from the package */
     uint32_t stack, stack_limit;
