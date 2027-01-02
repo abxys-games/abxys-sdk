@@ -76,39 +76,6 @@ static gwr_gpu *gpu; /* NULL: not used so far */
 static uint32_t gpu_life, gpu_failures, gpu_frames, gpu_late, gpu_micros, gpu_drawn;
 static int gpu_off, on_gpu, checking; /* on_gpu, checking: this frame */
 
-/* TEMP(gpu-why): what is reported with the play, until it is known why a KPA draws with the CPU. */
-static struct {
-    const char *off; /* why it was given up */
-    uint32_t off_at, drawn, late, bad_lists, bad_frames, micros_most, no_gpu, covered, lost, checks, off_by[2];
-    uint64_t micros;
-} why;
-__attribute__((weak)) const char *hal_gpu_note(void) { return ""; } /* what the other process has to say about it */
-__attribute__((weak)) void hal_gpu_tell(const char *line) { (void)line; }
-static void why_off(const char *reason)
-{
-    if (gpu_off && why.off == NULL) {
-        why.off = reason;
-        why.off_at = gpu_drawn;
-    }
-}
-void draw_gpu_why(int tell)
-{
-    char line[288] = "";
-    const char *note = hal_gpu_note();
-    if (tell && note[0] != 0) {
-        const uint32_t n = log_format(line, sizeof(line), "%s at=%u n=%u late=%u us=%u/%u diff=%d/%d bad=%u/%u none=%u covered=%u lost=%u",
-                   why.off != NULL ? why.off : on_gpu ? "on" : why.drawn != 0 ? "paused" : "never", (unsigned)why.off_at,
-                   (unsigned)gpu_drawn, (unsigned)why.late, (unsigned)(why.drawn != 0 ? why.micros / why.drawn : 0u),
-                   (unsigned)why.micros_most, why.checks > 0 ? (int)why.off_by[0] : -1, why.checks > 1 ? (int)why.off_by[1] : -1,
-                   (unsigned)why.bad_lists, (unsigned)why.bad_frames, (unsigned)why.no_gpu, (unsigned)why.covered, (unsigned)why.lost);
-        log_printf("game: gpu %s\n", line);
-        if (n < sizeof(line)) {
-            log_format(line + n, sizeof(line) - n, "; %s", note);
-        }
-    }
-    hal_gpu_tell(line);
-}
-
 static int gpu_run(void *user)
 {
     (void)user;
@@ -131,7 +98,6 @@ static void gpu_sync(void)
     if (life != gpu_life) { /* what was only there is gone; gwr_gpu_settle keeps that small */
         gpu_life = life;
         gwr_gpu_lost(gpu);
-        why.lost++;
         return;
     }
     if (r.state == 0) {
@@ -140,22 +106,15 @@ static void gpu_sync(void)
     gwr_gpu_begin(gpu);
     if (r.state < 0) {
         gpu_failed("could not draw a frame");
-        why.bad_frames++;
-        why_off("frame");
         (void)gwr_gpu_fetch(gpu);
         gwr_gpu_lost(gpu);
         return;
     }
     gpu_micros = r.micros;
     gpu_late += r.late != 0;
-    why.drawn++;
-    why.late += r.late != 0;
-    why.micros += r.micros;
-    why.micros_most = r.micros > why.micros_most ? r.micros : why.micros_most;
     if (++gpu_frames == GPU_WINDOW) {
         if (gpu_late >= GPU_LATE && !gpu_off) {
             gpu_off = 1;
-            why_off("late");
             log_printf("game: the GPU is too slow (%u of %u frames late), drawing goes on without it\n", (unsigned)gpu_late, GPU_WINDOW);
         }
         gpu_frames = gpu_late = 0;
@@ -205,7 +164,6 @@ void draw_reset(void)
         gwr_gpu_lost(gpu);
     }
     gpu_failures = gpu_frames = gpu_late = gpu_micros = gpu_drawn = 0;
-    memset(&why, 0, sizeof(why));
     gpu_off = 0;
 }
 
@@ -218,8 +176,6 @@ static int gpu_begin(const gwr_canvas *c, int allowed)
         gpu_sync();
     }
     if (!allowed || f == NULL || life == 0 || gpu_off || c->bpp != 4u || c->height < GPU_ROWS || screen_covered()) {
-        why.no_gpu += f == NULL || life == 0;
-        why.covered += screen_covered() != 0;
         draw_here();
         if (gpu_off) {
             draw_stop();
@@ -248,8 +204,6 @@ static int gpu_play(void)
         return 0;
     }
     gpu_failed("could not draw a list");
-    why.bad_lists++;
-    why_off("list");
     (void)gwr_gpu_fetch(gpu);
     gwr_gpu_lost(gpu);
     on_gpu = 0;
@@ -261,13 +215,9 @@ static void gpu_check(void)
 {
     const uint32_t off = gwr_gpu_compare(gpu, GPU_OFF_BY);
     checking = 0;
-    if (why.checks < 2u) {
-        why.off_by[why.checks++] = off;
-    }
     if (off > (uint32_t)(screen.width * screen.height) / GPU_OFF_PART) {
         log_printf("game: the GPU draws something else (%d pixels), drawing goes on without it\n", (int)off);
         gpu_off = 1;
-        why_off("diff");
         on_gpu = 0;
         gwr_gpu_touched(gpu, NULL); /* what is here is right */
     }

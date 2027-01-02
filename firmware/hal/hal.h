@@ -386,7 +386,7 @@ typedef struct {
     uint32_t frames, slow; /* slow: update and drawing together took longer than one frame */
     uint32_t work, p99;    /* update and drawing, in microseconds: the average, and what 99 of 100 frames stay within */
     uint32_t draw, render; /* averages per frame: draw units, and the microseconds it took to draw them */
-    uint32_t path;         /* how it was drawn: 0 directly, 1 to 8 in this many bands, 100 by the GPU */
+    uint32_t path;         /* how most frames were drawn: 0 directly, 1 to 8 in this many bands, 100 by the GPU */
     uint32_t budget;       /* the draw budget at the end, for 60 frames per second; 0 when it cannot change */
     uint32_t height;       /* of the picture the game drew, in pixels: a machine that is too slow gets a smaller one */
 } hal_run_times;
